@@ -248,6 +248,26 @@ public class DownloadManager
                 UpdateQueuePositions();
             });
 
+            // Reconcile: completed downloads that have no history entry are added to history now.
+            // This covers novels that were downloaded before history.json existed, or whose
+            // history entry was lost (e.g. reinstall wiped app-data but downloads.json survived
+            // in an external backup, or the EPUB is stored as a content:// URI that the
+            // filesystem scan in ReconstructHistoryFromEpubFiles cannot reach).
+            var completedWithoutHistory = list
+                .Where(i => i.Status == DownloadStatus.Completed &&
+                            !string.IsNullOrWhiteSpace(i.Url) &&
+                            !string.IsNullOrWhiteSpace(i.EpubPath) &&
+                            !HistoryService.Instance.Entries.Any(h =>
+                                string.Equals(h.Url, i.Url, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+
+            foreach (var orphan in completedWithoutHistory)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[DownloadManager] LoadQueueAsync: adding completed item '{orphan.Title}' to history (no existing entry found).");
+                await HistoryService.Instance.AddAsync(orphan);
+            }
+
             if (Downloads.Any(d => d.Status == DownloadStatus.Pending))
                 await ProcessQueueAsync();
         }
