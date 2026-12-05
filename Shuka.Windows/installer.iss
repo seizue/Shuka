@@ -19,6 +19,7 @@ Compression=lzma
 SolidCompression=yes
 PrivilegesRequired=lowest
 WizardStyle=modern
+LicenseFile=..\LICENSE
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

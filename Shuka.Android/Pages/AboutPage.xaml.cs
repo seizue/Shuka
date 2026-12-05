@@ -74,4 +74,10 @@ public partial class AboutPage : ContentPage
         try { await Launcher.Default.OpenAsync(new Uri("https://github.com/seizue/Shuka/issues/new")); }
         catch { await DisplayAlertAsync("Error", "Could not open browser.", "OK"); }
     }
+
+    private async void OnLicenseTapped(object sender, TappedEventArgs e)
+    {
+        try { await Launcher.Default.OpenAsync(new Uri("https://github.com/seizue/Shuka/blob/main/LICENSE")); }
+        catch { await DisplayAlertAsync("Error", "Could not open browser.", "OK"); }
+    }
 }

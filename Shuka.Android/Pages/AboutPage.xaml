@@ -166,6 +166,55 @@
                     </VerticalStackLayout>
                 </Border>
 
+                <!-- Legal -->
+                <Label Text="LEGAL"
+                       FontSize="11"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource AccentLight}"
+                       CharacterSpacing="1.5"
+                       Margin="4,8,0,4" />
+
+                <Border BackgroundColor="{DynamicResource BgCard}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 20"
+                        Padding="0">
+                    <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,16,16,16">
+                        <Border Grid.Column="0"
+                                BackgroundColor="{DynamicResource AccentContainer}"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 12"
+                                WidthRequest="40" HeightRequest="40"
+                                VerticalOptions="Center"
+                                Margin="0,0,14,0">
+                            <Label Text="&#xE90D;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                        </Border>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                            <Label Text="MIT License"
+                                   FontSize="15"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label Text="Open source — free to use and modify"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="2"
+                               Text="{DynamicResource IconOpenExternal}"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}"
+                               VerticalOptions="Center" />
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnLicenseTapped" />
+                        </Grid.GestureRecognizers>
+                    </Grid>
+                </Border>
+
                 <!-- Credits -->
                 <Label Text="BUILT WITH"
                        FontSize="11"
