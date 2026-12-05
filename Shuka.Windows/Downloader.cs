@@ -682,11 +682,12 @@ internal sealed class Downloader
             new Shuka.Core.Adapters.IshukuAdapter(),
             new Shuka.Core.Adapters.FushuwAdapter(),
             new Shuka.Core.Adapters.JpxsAdapter(),
+            new Shuka.Core.Adapters.UukanshuAdapter(),
         ];
         return adapters.FirstOrDefault(a => a.Matches(url))
             ?? throw new Exception(
                 $"No supported adapter for URL: {url}\n" +
-                "Supported sites: 52shuku.net, czbooks.net, dmxs.org, 69shuba.com, quanben.io, situu.cc, yamibo.com, zhenhunxiaoshuo.com, noveldex.io, shubaow.net, sto9.com, ishuku.net, fushuw.org, jpxs123.com");
+                "Supported sites: 52shuku.net, czbooks.net, dmxs.org, 69shuba.com, quanben.io, situu.cc, yamibo.com, zhenhunxiaoshuo.com, noveldex.io, shubaow.net, sto9.com, ishuku.net, fushuw.org, jpxs123.com, uukanshu.cc");
     }
 
     private static string? TryExtractCover(string html, string baseUrl)

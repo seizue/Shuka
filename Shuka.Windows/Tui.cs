@@ -1141,6 +1141,10 @@ internal static class Tui
             "[cyan]jpxs123.com[/]",
             "[dim]https://jpxs123.com/cyjk/11624.html[/]",
             "");
+        table.AddRow(
+            "[cyan]uukanshu.cc[/]",
+            "[dim]https://uukanshu.cc/book/27853/[/]",
+            "");
         AnsiConsole.Write(table);
 
         AnsiConsole.WriteLine();

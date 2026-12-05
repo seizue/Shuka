@@ -25,6 +25,7 @@ public class DiscoverService
         new IshukuBrowse(),
         new FushuwBrowse(),
         new JpxsBrowse(),
+        new UukanshuBrowse(),
     ];
 
     public DiscoverService(ICloudflareBypass? cfBypass = null)

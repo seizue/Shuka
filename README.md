@@ -34,6 +34,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 | [quanben.io](https://www.quanben.io) | `https://www.quanben.io/n/aoshidanshen/list.html` |
 | [shubaow.net](https://www.shubaow.net/) | `https://www.shubaow.net/book/1669.html` |
 | [sto9.com](https://sto9.com) | `https://sto9.com/book/12058.html` |
+| [uukanshu.cc](https://uukanshu.cc) | `https://uukanshu.cc/book/27853/` |
 | [yamibo.com](https://www.yamibo.com/novel/list) | `https://www.yamibo.com/novel/267137` |
 | [Zhenhun Xiaoshuo](https://www.zhenhunxiaoshuo.com/) | `https://www.zhenhunxiaoshuo.com/linshilanggu/` |
 
