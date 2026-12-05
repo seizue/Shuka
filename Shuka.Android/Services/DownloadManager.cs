@@ -1228,6 +1228,9 @@ public class DownloadManager
                     item.StatusText = "Cancelled";
                     item.Status     = DownloadStatus.Cancelled;
                 }
+
+                // The slot this item was holding is now free — let the next pending item start.
+                _ = ProcessQueueAsync();
             });
         }
         catch (Shuka.Core.CloudflareExpiredException ex)
