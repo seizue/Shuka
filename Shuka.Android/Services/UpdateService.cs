@@ -102,6 +102,55 @@ public static class UpdateService
     }
 
     /// <summary>
+    /// Returns true if the app was just updated (version changed since last launch).
+    /// Used to detect when SAF tree URI permissions may have been revoked by Android.
+    /// </summary>
+    public static bool DetectAndRecordVersionChange()
+    {
+        const string PrefKeyLastLaunchVersion = "last_launch_version";
+        string current = InstalledVersion.ToString();
+        string last = Preferences.Default.Get(PrefKeyLastLaunchVersion, "");
+        Preferences.Default.Set(PrefKeyLastLaunchVersion, current);
+        // Return true only when the version actually changed (not first install)
+        return !string.IsNullOrEmpty(last) && last != current;
+    }
+
+#if ANDROID
+    /// <summary>
+    /// Returns true if a SAF tree URI is saved but is no longer valid
+    /// (permission was revoked — typically after an in-app APK update).
+    /// </summary>
+    public static bool IsSafPermissionRevoked()
+    {
+        const string PrefKeyDownloadTreeUri = "download_tree_uri";
+        string treeUriStr = Preferences.Default.Get(PrefKeyDownloadTreeUri, "");
+        if (string.IsNullOrWhiteSpace(treeUriStr)) return false;
+
+        try
+        {
+            var ctx = global::Android.App.Application.Context;
+            var cr = ctx.ContentResolver!;
+            var persistedPerms = cr.PersistedUriPermissions;
+            if (persistedPerms == null) return true;
+
+            foreach (var perm in persistedPerms)
+            {
+                if (perm.Uri != null &&
+                    string.Equals(perm.Uri.ToString(), treeUriStr, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false; // still valid
+                }
+            }
+            return true; // URI saved but not in persisted permissions — revoked
+        }
+        catch
+        {
+            return false;
+        }
+    }
+#endif
+
+    /// <summary>
     /// Returns true if a cached newer version is known without hitting the network.
     /// Used for the badge on app startup.
     /// </summary>
@@ -116,8 +165,9 @@ public static class UpdateService
     /// <summary>
     /// Downloads the APK to the cache directory and triggers the system installer.
     /// Reports progress 0.0–1.0 via <paramref name="progress"/>.
+    /// Returns false if the install-unknown-apps permission is missing (settings opened instead).
     /// </summary>
-    public static async Task DownloadAndInstallAsync(
+    public static async Task<bool> DownloadAndInstallAsync(
         ReleaseInfo release,
         IProgress<double>? progress = null,
         Action<string>? log = null,
@@ -125,6 +175,27 @@ public static class UpdateService
     {
 #if ANDROID
         var ctx = global::Android.App.Application.Context;
+
+        // ── Check install-unknown-apps permission BEFORE downloading ───────────
+        // On Android 8+, apps must be individually granted the right to install
+        // unknown packages. Check now — before wasting time downloading — and
+        // send the user to the settings screen if the grant is missing.
+#pragma warning disable CA1416
+        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.O)
+        {
+            if (ctx.PackageManager?.CanRequestPackageInstalls() == false)
+            {
+                log?.Invoke("Requesting install-unknown-apps permission...");
+                var settingsIntent = new global::Android.Content.Intent(
+                    global::Android.Provider.Settings.ActionManageUnknownAppSources,
+                    global::Android.Net.Uri.Parse($"package:{ctx.PackageName}"));
+                settingsIntent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
+                ctx.StartActivity(settingsIntent);
+                // Return false — the caller should re-attempt after the user grants permission
+                return false;
+            }
+        }
+#pragma warning restore CA1416
 
         // Save to app-private cache — no storage permission needed
         string cacheDir = ctx.CacheDir!.AbsolutePath;
@@ -155,35 +226,18 @@ public static class UpdateService
         file.Close();
         log?.Invoke("Download complete. Launching installer...");
 
-        // Trigger the system package installer
-        // Note: if the installed APK was signed with a different key (e.g. debug build),
-        // Android will show "App not installed" — the user must uninstall first.
         InstallApk(ctx, apkPath);
+        return true;
 #else
         await Task.CompletedTask;
         log?.Invoke("Auto-install is only supported on Android.");
+        return false;
 #endif
     }
 
 #if ANDROID
     private static void InstallApk(global::Android.Content.Context ctx, string apkPath)
     {
-        // On Android 8.0+, prompt user to grant "Install unknown apps" if not yet permitted
-#pragma warning disable CA1416
-        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.O)
-        {
-            if (ctx.PackageManager?.CanRequestPackageInstalls() == false)
-            {
-                var settingsIntent = new global::Android.Content.Intent(
-                    global::Android.Provider.Settings.ActionManageUnknownAppSources,
-                    global::Android.Net.Uri.Parse($"package:{ctx.PackageName}"));
-                settingsIntent.AddFlags(global::Android.Content.ActivityFlags.NewTask);
-                ctx.StartActivity(settingsIntent);
-                return;
-            }
-        }
-#pragma warning restore CA1416
-
         // Use FileProvider on Android 7+ to share the file securely
         var apkFile = new Java.IO.File(apkPath);
         global::Android.Net.Uri uri;

@@ -401,9 +401,22 @@ public partial class SettingsPage : ContentPage
                 });
             });
 
-            await UpdateService.DownloadAndInstallAsync(release, progress,
+            bool started = await UpdateService.DownloadAndInstallAsync(release, progress,
                 log: msg => MainThread.BeginInvokeOnMainThread(
                     () => UpdateActionSub.Text = msg));
+
+            if (!started)
+            {
+                // Permission was missing — settings opened for the user to grant it.
+                // Reset the UI and show a prompt to come back and tap again.
+                UpdateActionLabel.Text = "Install Update";
+                UpdateActionSub.Text   = "Grant permission, then tap here again";
+                await DisplayAlertAsync(
+                    "Permission Required",
+                    "Enable \"Install unknown apps\" for Shuka in the screen that just opened, then come back and tap Install Update again.",
+                    "OK");
+                return;
+            }
 
             // The system installer takes over from here.
             UpdateActionLabel.Text = "Installer launched";

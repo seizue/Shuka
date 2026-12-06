@@ -29,6 +29,10 @@ public partial class App : Application
 
         // Background update checks — run in a low-frequency loop while app is alive.
         _ = RunBackgroundUpdateLoopAsync();
+
+        // After an in-app APK update, Android revokes SAF tree URI permissions.
+        // Detect this and prompt once so the user can re-grant the folder access.
+        _ = CheckSafPermissionAfterUpdateAsync();
     }
 
     private void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
@@ -68,6 +72,44 @@ public partial class App : Application
 
     protected override Window CreateWindow(IActivationState? activationState)
         => new Window(new AppShell());
+
+    // ── SAF permission recovery after update ──────────────────────────────────
+
+    private static async Task CheckSafPermissionAfterUpdateAsync()
+    {
+        // Small delay so the main UI is fully loaded before we show an alert.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+
+#if ANDROID
+        try
+        {
+            bool versionChanged = UpdateService.DetectAndRecordVersionChange();
+            if (!versionChanged) return;
+            if (!UpdateService.IsSafPermissionRevoked()) return;
+
+            // Version changed and the SAF permission is gone — prompt the user once.
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                var page = Application.Current?.Windows.FirstOrDefault()?.Page;
+                if (page == null) return;
+
+                bool goToSettings = await page.DisplayAlertAsync(
+                    "Download Folder Access Lost",
+                    "Shuka was updated and Android revoked the download folder permission. " +
+                    "Your folder setting is unchanged, but you need to grant access again.\n\n" +
+                    "Go to Settings → Download Path and tap your folder to restore it.",
+                    "Go to Settings", "Later");
+
+                if (goToSettings)
+                {
+                    // Navigate to Settings tab — the user can tap the folder row there
+                    await Shell.Current.GoToAsync("//settings");
+                }
+            });
+        }
+        catch { /* never crash on startup check */ }
+#endif
+    }
 
     // ── Silent update checks ──────────────────────────────────────────────────
 
