@@ -5,13 +5,21 @@ namespace Shuka.Android.Services;
 
 /// <summary>
 /// Manages bookmarked novels for quick access.
-/// Bookmarks are persisted to Preferences and organized by source site.
+/// Bookmarks are persisted to a JSON file in AppDataDirectory and organized by source site.
 /// </summary>
 public class BookmarkService
 {
     public static readonly BookmarkService Instance = new();
 
-    private const string PrefKeyBookmarks = "bookmarks_json";
+    private const string LegacyPrefKeyBookmarks = "bookmarks_json";
+    private const string BookmarksFileName = "bookmarks.json";
+
+    private static string BookmarksFilePath =>
+        Path.Combine(FileSystem.AppDataDirectory, BookmarksFileName);
+
+    private readonly object _saveLock = new();
+    private long _mutationVersion;
+    private long _savedVersion;
 
     public ObservableCollection<BookmarkItem> Bookmarks { get; } = new();
 
@@ -31,29 +39,39 @@ public class BookmarkService
     public void AddBookmark(string url, string title, string author, string siteName, int chapterCount = 0, string? coverUrl = null)
     {
         string normalizedUrl = NormalizeUrlKey(url);
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        // Check if already bookmarked
-        var existing = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase));
-
-        if (existing != null)
-            return; // Already bookmarked
-
-        var bookmark = new BookmarkItem
+        RunOnMainThread(() =>
         {
-            Url = url,
-            Title = title,
-            Author = author,
-            SiteName = siteName,
-            ChapterCount = chapterCount,
-            CoverUrl = coverUrl,
-            BookmarkedAt = DateTime.Now,
-            Tags = new List<string>()
-        };
+            // Check if already bookmarked
+            var existing = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase));
 
-        MainThread.BeginInvokeOnMainThread(() => Bookmarks.Insert(0, bookmark));
-        SaveBookmarks();
+            if (existing != null)
+                return;
+
+            var bookmark = new BookmarkItem
+            {
+                Url = url,
+                Title = title,
+                Author = author,
+                SiteName = siteName,
+                ChapterCount = chapterCount,
+                CoverUrl = coverUrl,
+                BookmarkedAt = DateTime.Now,
+                Tags = new List<string>()
+            };
+
+            Bookmarks.Insert(0, bookmark);
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
         BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -65,11 +83,21 @@ public class BookmarkService
     {
         if (chapterCount <= 0) return;
         string normalized = NormalizeUrlKey(url);
-        var bookmark = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalized, StringComparison.OrdinalIgnoreCase));
-        if (bookmark == null) return;
-        bookmark.ChapterCount = chapterCount;
-        SaveBookmarks();
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
+
+        RunOnMainThread(() =>
+        {
+            var bookmark = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalized, StringComparison.OrdinalIgnoreCase));
+            if (bookmark == null) return;
+
+            bookmark.ChapterCount = chapterCount;
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot != null)
+            SaveBookmarks(snapshot, version);
     }
 
     /// <summary>
@@ -78,15 +106,26 @@ public class BookmarkService
     public void UpdateBookmarkTags(string url, List<string> tags)
     {
         string normalizedUrl = NormalizeUrlKey(url);
-        var bookmark = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        if (bookmark != null)
+        RunOnMainThread(() =>
         {
-            bookmark.Tags = tags;
-            SaveBookmarks();
-            BookmarksChanged?.Invoke(this, EventArgs.Empty);
-        }
+            var bookmark = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+
+            if (bookmark == null)
+                return;
+
+            bookmark.Tags = tags != null ? new List<string>(tags) : new List<string>();
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
+        BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -95,15 +134,30 @@ public class BookmarkService
     public void AddTag(string url, string tag)
     {
         string normalizedUrl = NormalizeUrlKey(url);
-        var bookmark = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        if (bookmark != null && !bookmark.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+        RunOnMainThread(() =>
         {
+            var bookmark = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+
+            if (bookmark == null)
+                return;
+
+            bookmark.Tags ??= new List<string>();
+            if (bookmark.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                return;
+
             bookmark.Tags.Add(tag);
-            SaveBookmarks();
-            BookmarksChanged?.Invoke(this, EventArgs.Empty);
-        }
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
+        BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -112,15 +166,27 @@ public class BookmarkService
     public void RemoveTag(string url, string tag)
     {
         string normalizedUrl = NormalizeUrlKey(url);
-        var bookmark = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        if (bookmark != null)
+        RunOnMainThread(() =>
         {
+            var bookmark = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+
+            if (bookmark == null)
+                return;
+
+            bookmark.Tags ??= new List<string>();
             bookmark.Tags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
-            SaveBookmarks();
-            BookmarksChanged?.Invoke(this, EventArgs.Empty);
-        }
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
+        BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -129,15 +195,26 @@ public class BookmarkService
     public void RemoveBookmark(string url)
     {
         string normalizedUrl = NormalizeUrlKey(url);
-        var bookmark = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        if (bookmark != null)
+        RunOnMainThread(() =>
         {
-            MainThread.BeginInvokeOnMainThread(() => Bookmarks.Remove(bookmark));
-            SaveBookmarks();
-            BookmarksChanged?.Invoke(this, EventArgs.Empty);
-        }
+            var bookmark = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+
+            if (bookmark == null)
+                return;
+
+            Bookmarks.Remove(bookmark);
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
+        BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -146,10 +223,10 @@ public class BookmarkService
     public bool IsBookmarked(string url, string? siteName = null)
     {
         string normalizedUrl = NormalizeUrlKey(url);
-        return Bookmarks.Any(b =>
+        return RunOnMainThread(() => Bookmarks.Any(b =>
             string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase) &&
             (string.IsNullOrWhiteSpace(siteName) ||
-             string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase)));
+             string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase))));
     }
 
     /// <summary>
@@ -157,10 +234,10 @@ public class BookmarkService
     /// </summary>
     public List<BookmarkItem> GetBookmarksForSite(string siteName)
     {
-        return Bookmarks
+        return RunOnMainThread(() => Bookmarks
             .Where(b => string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(b => b.BookmarkedAt)
-            .ToList();
+            .ToList());
     }
 
     /// <summary>
@@ -168,8 +245,8 @@ public class BookmarkService
     /// </summary>
     public int GetBookmarkCountForSite(string siteName)
     {
-        return Bookmarks.Count(b =>
-            string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase));
+        return RunOnMainThread(() => Bookmarks.Count(b =>
+            string.Equals(b.SiteName, siteName, StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>
@@ -177,8 +254,18 @@ public class BookmarkService
     /// </summary>
     public void ClearAll()
     {
-        MainThread.BeginInvokeOnMainThread(() => Bookmarks.Clear());
-        SaveBookmarks();
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
+
+        RunOnMainThread(() =>
+        {
+            Bookmarks.Clear();
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot != null)
+            SaveBookmarks(snapshot, version);
+
         BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -190,47 +277,98 @@ public class BookmarkService
     /// </summary>
     public void RestoreBookmark(BookmarkItem item, bool replace)
     {
+        if (item == null)
+            return;
+
         string normalizedUrl = NormalizeUrlKey(item.Url);
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
 
-        var existing = Bookmarks.FirstOrDefault(b =>
-            string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
-
-        if (existing != null)
+        RunOnMainThread(() =>
         {
-            if (!replace)
-                return; // Keep existing — do nothing
+            var existing = Bookmarks.FirstOrDefault(b =>
+                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
 
-            // Replace: remove old entry
-            MainThread.BeginInvokeOnMainThread(() => Bookmarks.Remove(existing));
-        }
+            if (existing != null)
+            {
+                if (!replace)
+                    return; // Keep existing — do nothing
 
-        // Ensure restore date is set
-        if (item.BookmarkedAt == default)
-            item.BookmarkedAt = DateTime.Now;
+                // Replace: remove old entry
+                Bookmarks.Remove(existing);
+            }
 
-        MainThread.BeginInvokeOnMainThread(() => Bookmarks.Insert(0, item));
-        SaveBookmarks();
+            // Ensure restore date and tags are initialized
+            if (item.BookmarkedAt == default)
+                item.BookmarkedAt = DateTime.Now;
+            item.Tags ??= new List<string>();
+
+            Bookmarks.Insert(0, item);
+            (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
         BookmarksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
     /// Returns a snapshot of all bookmarks suitable for JSON export.
     /// </summary>
-    public List<BookmarkItem> GetExportSnapshot() => Bookmarks.ToList();
+    public List<BookmarkItem> GetExportSnapshot()
+        => RunOnMainThread(CreateSnapshot);
 
     private void LoadBookmarks()
     {
         try
         {
-            string json = Preferences.Default.Get(PrefKeyBookmarks, "");
+            string filePath = BookmarksFilePath;
+            bool migratedFromPreferences = false;
+            string? json = null;
+
+            if (File.Exists(filePath))
+            {
+                json = File.ReadAllText(filePath);
+            }
+            else
+            {
+                string legacyJson = Preferences.Default.Get(LegacyPrefKeyBookmarks, "");
+                if (!string.IsNullOrWhiteSpace(legacyJson))
+                {
+                    json = legacyJson;
+                    migratedFromPreferences = true;
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(json))
                 return;
 
             var items = JsonSerializer.Deserialize<List<BookmarkItem>>(json);
-            if (items != null)
+            if (items == null)
+                return;
+
+            RunOnMainThread(() =>
             {
                 foreach (var item in items)
+                {
+                    item.Tags ??= new List<string>();
                     Bookmarks.Add(item);
+                }
+            });
+
+            if (migratedFromPreferences)
+            {
+                long version = 0;
+                List<BookmarkItem>? snapshot = null;
+                RunOnMainThread(() => (snapshot, version) = CaptureSnapshotLockedVersion());
+                if (snapshot != null && SaveBookmarks(snapshot, version))
+                    Preferences.Default.Remove(LegacyPrefKeyBookmarks);
+            }
+            else if (Preferences.Default.ContainsKey(LegacyPrefKeyBookmarks))
+            {
+                Preferences.Default.Remove(LegacyPrefKeyBookmarks);
             }
         }
         catch (Exception ex)
@@ -239,17 +377,70 @@ public class BookmarkService
         }
     }
 
-    private void SaveBookmarks()
+    private (List<BookmarkItem> Snapshot, long Version) CaptureSnapshotLockedVersion()
     {
-        try
+        // Always called on the main thread alongside collection/item mutations.
+        long version = ++_mutationVersion;
+        return (CreateSnapshot(), version);
+    }
+
+    private List<BookmarkItem> CreateSnapshot()
+    {
+        return Bookmarks.Select(b => new BookmarkItem
         {
-            var json = JsonSerializer.Serialize(Bookmarks.ToList());
-            Preferences.Default.Set(PrefKeyBookmarks, json);
-        }
-        catch (Exception ex)
+            Url = b.Url,
+            Title = b.Title,
+            Author = b.Author,
+            SiteName = b.SiteName,
+            BookmarkedAt = b.BookmarkedAt,
+            ChapterCount = b.ChapterCount,
+            Tags = b.Tags != null ? new List<string>(b.Tags) : new List<string>(),
+            CoverUrl = b.CoverUrl
+        }).ToList();
+    }
+
+    private bool SaveBookmarks(List<BookmarkItem> snapshot, long version)
+    {
+        lock (_saveLock)
         {
-            System.Diagnostics.Debug.WriteLine($"[BookmarkService] Error saving bookmarks: {ex.Message}");
+            if (version <= _savedVersion)
+                return true;
+
+            try
+            {
+                string path = BookmarksFilePath;
+                string? dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+
+                string json = JsonSerializer.Serialize(snapshot);
+                string tmpPath = path + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, path, overwrite: true);
+                _savedVersion = version;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[BookmarkService] Error saving bookmarks: {ex.Message}");
+                return false;
+            }
         }
+    }
+
+    private static void RunOnMainThread(Action action)
+    {
+        if (MainThread.IsMainThread)
+            action();
+        else
+            MainThread.InvokeOnMainThreadAsync(action).GetAwaiter().GetResult();
+    }
+
+    private static T RunOnMainThread<T>(Func<T> func)
+    {
+        if (MainThread.IsMainThread)
+            return func();
+        return MainThread.InvokeOnMainThreadAsync(func).GetAwaiter().GetResult();
     }
 
     private static string NormalizeUrlKey(string url)
