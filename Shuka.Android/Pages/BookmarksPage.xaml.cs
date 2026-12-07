@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Shuka.Android.Services;
 
 namespace Shuka.Android.Pages;
@@ -905,7 +906,7 @@ public partial class BookmarksPage : ContentPage
     /// <summary>
     /// Downloads a cover image with proper browser headers so hotlink-protected
     /// CDNs (e.g. media.noveldex.io) return the real image instead of a 403.
-    /// Uses an in-memory byte cache so repeated rebuilds skip the network.
+    /// Uses a two-level cache (memory + disk) so repeated rebuilds and cold starts skip the network.
     /// </summary>
     private static void LoadBookmarkCoverAsync(Image targetImg, string? coverUrl, View? placeholderView = null, string? siteName = null)
     {
@@ -917,7 +918,7 @@ public partial class BookmarksPage : ContentPage
             return;
         }
 
-        // Check cache first
+        // Check memory cache first
         byte[]? cached;
         lock (_coverCacheLock)
             _coverBytesCache.TryGetValue(coverUrl, out cached);
@@ -930,12 +931,28 @@ public partial class BookmarksPage : ContentPage
             return;
         }
 
-        // Show placeholder while downloading
+        // Show placeholder while loading
         targetImg.IsVisible = false;
         if (placeholderView != null) placeholderView.IsVisible = true;
 
         _ = Task.Run(async () =>
         {
+            // Check disk cache before hitting the network
+            var diskBytes = TryLoadFromDiskCache(coverUrl);
+            if (diskBytes != null)
+            {
+                lock (_coverCacheLock)
+                    _coverBytesCache[coverUrl] = diskBytes;
+
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    targetImg.Source = ImageSource.FromStream(() => new MemoryStream(diskBytes));
+                    targetImg.IsVisible = true;
+                    if (placeholderView != null) placeholderView.IsVisible = false;
+                });
+                return;
+            }
+
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, uri);
@@ -958,6 +975,8 @@ public partial class BookmarksPage : ContentPage
                         lock (_coverCacheLock)
                             _coverBytesCache[coverUrl] = data;
 
+                        SaveToDiskCache(coverUrl, data);
+
                         MainThread.BeginInvokeOnMainThread(() =>
                         {
                             targetImg.Source = ImageSource.FromStream(() => new MemoryStream(data));
@@ -972,6 +991,81 @@ public partial class BookmarksPage : ContentPage
                 System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Cover load failed for {coverUrl}: {ex.Message}");
             }
         });
+    }
+
+    /// <summary>Returns the full file path for a cached cover, keyed by MD5 of the URL.</summary>
+    private static string GetCoverCacheFilePath(string coverUrl)
+    {
+        var hash = MD5.HashData(System.Text.Encoding.UTF8.GetBytes(coverUrl));
+        var hex = Convert.ToHexString(hash).ToLowerInvariant();
+
+        string ext = ".jpg";
+        try
+        {
+            var path = new Uri(coverUrl).AbsolutePath;
+            var dot = path.LastIndexOf('.');
+            if (dot >= 0)
+            {
+                var candidate = path.Substring(dot).ToLowerInvariant();
+                if (candidate == ".jpg" || candidate == ".jpeg" || candidate == ".webp" || candidate == ".png")
+                    ext = candidate == ".jpeg" ? ".jpg" : candidate;
+            }
+        }
+        catch { }
+
+        return Path.Combine(FileSystem.AppDataDirectory, "covers", hex + ext);
+    }
+
+    /// <summary>Returns cached bytes from disk, or null on a miss.</summary>
+    private static byte[]? TryLoadFromDiskCache(string coverUrl)
+    {
+        try
+        {
+            var path = GetCoverCacheFilePath(coverUrl);
+            if (File.Exists(path))
+                return File.ReadAllBytes(path);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Disk cache read failed for {coverUrl}: {ex.Message}");
+        }
+        return null;
+    }
+
+    /// <summary>Writes cover bytes to disk atomically (write-then-move).</summary>
+    private static void SaveToDiskCache(string coverUrl, byte[] data)
+    {
+        try
+        {
+            var path = GetCoverCacheFilePath(coverUrl);
+            Directory.CreateDirectory(Path.Combine(FileSystem.AppDataDirectory, "covers"));
+            var tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, data);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Disk cache write failed for {coverUrl}: {ex.Message}");
+        }
+    }
+
+    /// <summary>Deletes all files in the cover disk cache directory.</summary>
+    public static void ClearCoverDiskCache()
+    {
+        try
+        {
+            var dir = Path.Combine(FileSystem.AppDataDirectory, "covers");
+            if (!Directory.Exists(dir)) return;
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                try { File.Delete(file); }
+                catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Could not delete cover cache file {file}: {ex.Message}"); }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] ClearCoverDiskCache failed: {ex.Message}");
+        }
     }
 
 
