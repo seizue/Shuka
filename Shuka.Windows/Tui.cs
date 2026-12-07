@@ -381,12 +381,19 @@ internal static class Tui
 
             AnsiConsole.MarkupLine($"[bold]\n[[{i + 1}/{total}]] Downloading...[/]");
 
-            bool thisOk = await RunBatchItemAsync(downloader, novel, queue, translate);
+            var outcome = await RunBatchItemAsync(downloader, novel, queue, translate);
 
-            if (thisOk)
+            if (outcome == BatchItemOutcome.Completed)
             {
                 BatchStateService.SetStatus(queue, novel, BatchStateService.NovelStatus.Completed, novel.Title);
                 succeeded++;
+            }
+            else if (outcome == BatchItemOutcome.PausedToMenu)
+            {
+                BatchStateService.Save(queue);
+                AnsiConsole.MarkupLine("\n  [dim]Batch paused. Select \"Batch download\" from the menu later to resume.[/]");
+                await Task.Delay(1000);
+                return;
             }
             else
             {
@@ -446,14 +453,20 @@ internal static class Tui
         _                                       => "[yellow]● Pending[/]",
     };
 
+    private enum BatchItemOutcome
+    {
+        Completed,
+        Failed,
+        PausedToMenu,
+    }
+
     /// <summary>
-    /// Downloads a single novel in a batch. Returns true on success (EPUB written),
-    /// false if any error occurred or the user cancelled.
+    /// Downloads a single novel in a batch with pause (P) and export-from-checkpoint (E) support.
     /// Unlike the interactive single-download path the batch item does not prompt
-    /// "Resume / Start fresh" — it always resumes from the chapter checkpoint if
+    /// "Resume / Start fresh" on start — it always resumes from the chapter checkpoint if
     /// one exists, since the whole point of batch resume is hands-off recovery.
     /// </summary>
-    private static async Task<bool> RunBatchItemAsync(
+    private static async Task<BatchItemOutcome> RunBatchItemAsync(
         Downloader downloader,
         BatchStateService.BatchNovel novel,
         List<BatchStateService.BatchNovel> queue,
@@ -478,14 +491,14 @@ internal static class Tui
                 }
             });
 
-        if (book == null) return false;
+        if (book == null) return BatchItemOutcome.Failed;
 
         if (book.Total == 0)
         {
             AnsiConsole.MarkupLine(
                 $"  [red]✗ No chapters found for {Markup.Escape(novel.Url)} " +
                 $"(requested: {Downloader.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)}).[/]");
-            return false;
+            return BatchItemOutcome.Failed;
         }
 
         // Persist the resolved title so the status table looks nice on resume
@@ -497,7 +510,7 @@ internal static class Tui
 
         string cacheDir       = Path.Combine(Path.GetTempPath(), "ShukaCache");
         string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
-        int savedCount        = CheckpointService.CountSaved(checkpointPath);
+        int initialSavedCount = CheckpointService.CountSaved(checkpointPath);
 
         string display = Markup.Escape(book.TitleEn ?? book.Title);
         string rangeLabel = (novel.ChapterFrom > 0 || novel.ChapterLimit > 0)
@@ -505,65 +518,113 @@ internal static class Tui
             : "";
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [bold white]{display}[/]");
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [dim]{book.Total}[/]{rangeLabel}" +
-            (savedCount > 0 ? $"  [yellow]({savedCount} already saved — resuming)[/]" : ""));
+            (initialSavedCount > 0 ? $"  [yellow]({initialSavedCount} already saved — resuming)[/]" : ""));
         AnsiConsole.WriteLine();
 
-        bool success = false;
-        bool downloadComplete = false;
-        Exception? downloadError = null;
+        int lastProgress = 0;
 
-        using var pauseCts = new CancellationTokenSource();
-
-        try
+        while (true)
         {
-            await AnsiConsole.Progress()
-                .AutoClear(false)
-                .HideCompleted(false)
-                .Columns(
-                    new TaskDescriptionColumn(),
-                    new ProgressBarColumn().FinishedStyle(Style.Parse("green")),
-                    new PercentageColumn(),
-                    new SpinnerColumn(Spinner.Known.Dots) { Style = Style.Parse("indianred1") })
-                .StartAsync(async ctx =>
-                {
-                    var task = ctx.AddTask(
-                        $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/]",
-                        maxValue: book.Total);
+            using var pauseCts  = new CancellationTokenSource();
+            bool pauseRequested  = false;
+            bool exportRequested = false;
 
-                    await downloader.ProcessBookAsync(book, null,
-                        onProgress: (current, total, msg) =>
-                        {
-                            task.Value       = current;
-                            task.Description = $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/] [dim]{Markup.Escape(msg)}[/]";
-                        },
-                        translate,
-                        pauseCts.Token);
+            AnsiConsole.MarkupLine("  [dim]P = Pause   E = Export EPUB from checkpoint[/]");
+            AnsiConsole.WriteLine();
 
-                    task.Value       = book.Total;
-                    task.Description = $"[green]✓ {Markup.Escape(book.TitleEn ?? book.Title)}[/]";
-                    downloadComplete = true;
-                });
+            var keyTask = StartPauseKeyListener(pauseCts, isExport =>
+            {
+                pauseRequested  = true;
+                exportRequested = isExport;
+            });
+
+            bool downloadComplete = false;
+            Exception? downloadError = null;
+
+            try
+            {
+                await AnsiConsole.Progress()
+                    .AutoClear(false)
+                    .HideCompleted(false)
+                    .Columns(
+                        new TaskDescriptionColumn(),
+                        new ProgressBarColumn().FinishedStyle(Style.Parse("green")),
+                        new PercentageColumn(),
+                        new SpinnerColumn(Spinner.Known.Dots) { Style = Style.Parse("indianred1") })
+                    .StartAsync(async ctx =>
+                    {
+                        var task = ctx.AddTask(
+                            $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/]",
+                            maxValue: book.Total);
+
+                        await downloader.ProcessBookAsync(book, null,
+                            onProgress: (current, total, msg) =>
+                            {
+                                lastProgress     = current;
+                                task.Value       = current;
+                                task.Description = $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/] [dim]{Markup.Escape(msg)}[/]";
+                            },
+                            translate,
+                            pauseCts.Token);
+
+                        task.Value       = book.Total;
+                        task.Description = $"[green]✓ {Markup.Escape(book.TitleEn ?? book.Title)}[/]";
+                        downloadComplete = true;
+                    });
+            }
+            catch (OperationCanceledException) when (pauseRequested)
+            {
+                // Paused by the user — not an error
+            }
+            catch (Exception ex)
+            {
+                downloadError = ex;
+            }
+
+            if (!pauseCts.IsCancellationRequested)
+                pauseCts.Cancel();
+            await keyTask.ConfigureAwait(false);
+
+            if (downloadComplete)
+            {
+                AnsiConsole.MarkupLine($"  [green]✓ Done:[/] [dim]{display}[/]");
+                return BatchItemOutcome.Completed;
+            }
+
+            if (downloadError != null)
+            {
+                AnsiConsole.MarkupLine($"  [red]✗ Error:[/] {Markup.Escape(downloadError.Message)}");
+                PrintCloudflareHelp(novel.Url);
+                return BatchItemOutcome.Failed;
+            }
+
+            // ── Paused ────────────────────────────────────────────────────────
+            int savedCount = CheckpointService.CountSaved(checkpointPath);
+            int pct = book.Total > 0 ? (int)Math.Round(lastProgress * 100.0 / book.Total) : 0;
+
+            AnsiConsole.WriteLine();
+            AnsiConsole.MarkupLine($"  [yellow]⏸  Paused[/] at chapter [bold]{lastProgress}[/] of [bold]{book.Total}[/] ([dim]{pct}%[/])");
+            AnsiConsole.MarkupLine($"  [dim]{savedCount} chapter(s) saved to checkpoint.[/]");
+            AnsiConsole.WriteLine();
+
+            var pausedAction = await HandlePausedDownloadAsync(
+                downloader, book.IndexUrl, savedCount, translate, exportRequested, isBatch: true);
+
+            switch (pausedAction)
+            {
+                case PausedAction.Resume:
+                    AnsiConsole.WriteLine();
+                    continue;
+                case PausedAction.SkipNovel:
+                    return BatchItemOutcome.Failed;
+                case PausedAction.ReturnToMenu:
+                    return BatchItemOutcome.PausedToMenu;
+                default:
+                    AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
+                    Environment.Exit(0);
+                    return BatchItemOutcome.PausedToMenu;
+            }
         }
-        catch (Exception ex)
-        {
-            downloadError = ex;
-        }
-
-        if (!pauseCts.IsCancellationRequested)
-            pauseCts.Cancel();
-
-        if (downloadComplete)
-        {
-            AnsiConsole.MarkupLine($"  [green]✓ Done:[/] [dim]{display}[/]");
-            success = true;
-        }
-        else if (downloadError != null)
-        {
-            AnsiConsole.MarkupLine($"  [red]✗ Error:[/] {Markup.Escape(downloadError.Message)}");
-            PrintCloudflareHelp(novel.Url);
-        }
-
-        return success;
     }
 
     // ── EPUB from checkpoint ───────────────────────────────────────────────────
@@ -798,28 +859,17 @@ internal static class Tui
         {
             // A fresh CTS for each download run (or resume)
             using var pauseCts  = new CancellationTokenSource();
-            bool pauseRequested = false;
+            bool pauseRequested  = false;
+            bool exportRequested = false;
 
             AnsiConsole.MarkupLine("  [dim]P = Pause   E = Export EPUB from checkpoint[/]");
             AnsiConsole.WriteLine();
 
             // Background key reader — polls while Spectre.Console owns the terminal
-            var keyTask = Task.Run(async () =>
+            var keyTask = StartPauseKeyListener(pauseCts, isExport =>
             {
-                while (!pauseCts.Token.IsCancellationRequested)
-                {
-                    if (Console.KeyAvailable)
-                    {
-                        var k = Console.ReadKey(intercept: true);
-                        if (k.Key == ConsoleKey.P || k.Key == ConsoleKey.E)
-                        {
-                            pauseRequested = true;
-                            pauseCts.Cancel();
-                            break;
-                        }
-                    }
-                    await Task.Delay(80);
-                }
+                pauseRequested  = true;
+                exportRequested = isExport;
             });
 
             bool downloadComplete = false;
@@ -1186,75 +1236,132 @@ internal static class Tui
             AnsiConsole.MarkupLine($"  [dim]{savedCount} chapter(s) saved to checkpoint.[/]");
             AnsiConsole.WriteLine();
 
-            // Paused prompt
-            var pausedChoice = AnsiConsole.Prompt(
-                new SelectionPrompt<string>()
-                    .Title("[grey]What would you like to do?[/]")
-                    .HighlightStyle(new Style(Color.IndianRed1))
-                    .AddChoices(
-                        "Resume download",
-                        $"Create EPUB from {savedCount} downloaded chapter(s)",
-                        "Return to main menu",
-                        "Quit"));
+            var pausedAction = await HandlePausedDownloadAsync(
+                downloader, book.IndexUrl, savedCount, translate, exportRequested, isBatch: false);
 
-            if (pausedChoice == "Resume download")
+            if (pausedAction == PausedAction.Resume)
             {
-                // Loop back — a fresh CTS will be created at the top of the while(true)
                 AnsiConsole.WriteLine();
                 continue;
             }
 
-            if (pausedChoice == "Return to main menu")
+            if (pausedAction == PausedAction.ReturnToMenu)
             {
                 return;
-            }
-
-            if (pausedChoice.StartsWith("Create EPUB"))
-            {
-                AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine($"  [grey]Generating EPUB from {savedCount} chapter(s)...[/]");
-                try
-                {
-                    string? epubPath = await downloader.GenerateSampleEpubAsync(
-                        book.IndexUrl, null, translate);
-
-                    if (epubPath != null)
-                        AnsiConsole.MarkupLine($"\n  [bold green]✓ EPUB created![/] [cyan]{Markup.Escape(epubPath)}[/]");
-                    else
-                        AnsiConsole.MarkupLine("\n  [red]No checkpoint data found — cannot export.[/]");
-                }
-                catch (Exception ex)
-                {
-                    AnsiConsole.MarkupLine($"\n  [bold red]✗ Export failed:[/] {Markup.Escape(ex.Message)}");
-                }
-
-                AnsiConsole.WriteLine();
-
-                // After exporting, offer to resume, return to menu, or quit
-                var afterExport = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("[grey]Continue?[/]")
-                        .HighlightStyle(new Style(Color.IndianRed1))
-                        .AddChoices(
-                            "Resume download",
-                            "Return to main menu",
-                            "Quit"));
-
-                if (afterExport == "Resume download")
-                {
-                    AnsiConsole.WriteLine();
-                    continue;
-                }
-
-                if (afterExport == "Return to main menu")
-                {
-                    return;
-                }
             }
 
             // Quit
             AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
             Environment.Exit(0);
+        }
+    }
+
+    private enum PausedAction
+    {
+        Resume,
+        SkipNovel,
+        ReturnToMenu,
+        Quit,
+    }
+
+    private static async Task<PausedAction> HandlePausedDownloadAsync(
+        Downloader downloader,
+        string indexUrl,
+        int savedCount,
+        bool translate,
+        bool exportRequested,
+        bool isBatch)
+    {
+        bool doExport = exportRequested && savedCount > 0;
+        if (!doExport)
+        {
+            var pausedChoices = new List<string>
+            {
+                "Resume download",
+                $"Create EPUB from {savedCount} downloaded chapter(s)",
+            };
+            if (isBatch) pausedChoices.Add("Skip to next novel");
+            pausedChoices.Add("Return to main menu");
+            pausedChoices.Add("Quit");
+
+            var choice = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("[grey]What would you like to do?[/]")
+                    .HighlightStyle(new Style(Color.IndianRed1))
+                    .AddChoices(pausedChoices));
+
+            if (choice == "Resume download")       return PausedAction.Resume;
+            if (choice == "Skip to next novel")    return PausedAction.SkipNovel;
+            if (choice == "Return to main menu")   return PausedAction.ReturnToMenu;
+            if (!choice.StartsWith("Create EPUB")) return PausedAction.Quit;
+            doExport = true;
+        }
+
+        if (doExport)
+        {
+            await ExportCheckpointEpubAsync(downloader, indexUrl, savedCount, translate);
+            AnsiConsole.WriteLine();
+
+            var afterChoices = new List<string> { "Resume download" };
+            if (isBatch) afterChoices.Add("Skip to next novel");
+            afterChoices.Add("Return to main menu");
+            afterChoices.Add("Quit");
+
+            var afterExport = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("[grey]Continue?[/]")
+                    .HighlightStyle(new Style(Color.IndianRed1))
+                    .AddChoices(afterChoices));
+
+            if (afterExport == "Resume download")     return PausedAction.Resume;
+            if (afterExport == "Skip to next novel")  return PausedAction.SkipNovel;
+            if (afterExport == "Return to main menu") return PausedAction.ReturnToMenu;
+        }
+
+        return PausedAction.Quit;
+    }
+
+    private static Task StartPauseKeyListener(
+        CancellationTokenSource pauseCts,
+        Action<bool> onPauseKey) => Task.Run(async () =>
+    {
+        while (!pauseCts.Token.IsCancellationRequested)
+        {
+            if (!Console.IsInputRedirected && Console.KeyAvailable)
+            {
+                var k = Console.ReadKey(intercept: true);
+                if (k.Key == ConsoleKey.P || k.Key == ConsoleKey.E)
+                {
+                    onPauseKey(k.Key == ConsoleKey.E);
+                    pauseCts.Cancel();
+                    break;
+                }
+            }
+            await Task.Delay(80);
+        }
+    });
+
+    private static async Task ExportCheckpointEpubAsync(
+        Downloader downloader,
+        string indexUrl,
+        int savedCount,
+        bool translate)
+    {
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine($"  [grey]Generating EPUB from {savedCount} chapter(s)...[/]");
+        try
+        {
+            string? epubPath = await downloader.GenerateSampleEpubAsync(
+                indexUrl, null, translate);
+
+            if (epubPath != null)
+                AnsiConsole.MarkupLine($"\n  [bold green]✓ EPUB created![/] [cyan]{Markup.Escape(epubPath)}[/]");
+            else
+                AnsiConsole.MarkupLine("\n  [red]No checkpoint data found — cannot export.[/]");
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"\n  [bold red]✗ Export failed:[/] {Markup.Escape(ex.Message)}");
         }
     }
 
