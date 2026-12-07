@@ -30,7 +30,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 | [dmxs.org](https://www.dmxs.org) | `https://www.dmxs.org/gdjk/22982.html` |
 | [ishuku.net](https://ishuku.net) | `https://ishuku.net/books/jE2atSUSMoWh` |
 | [jpxs123.com](https://jpxs123.com) | `https://jpxs123.com/cyjk/11624.html` |
-| [m.fushuw.org](https://m.fushuw.org) | `https://m.fushuw.org/cyjk/11624.html` |
+| [m.fushuw.org](https://m.fushuw.org) | `https://m.fushuw.org/xiandaidushi/32144.html` |
 | [quanben.io](https://www.quanben.io) | `https://www.quanben.io/n/aoshidanshen/list.html` |
 | [shubaow.net](https://www.shubaow.net/) | `https://www.shubaow.net/book/1669.html` |
 | [sto9.com](https://sto9.com) | `https://sto9.com/book/12058.html` |
