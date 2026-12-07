@@ -129,7 +129,12 @@ internal sealed class Downloader
         if (File.Exists(path)) File.Delete(path);
         EpubBuilder.Build(path, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
             chapters, coverBytes, coverMime, translate, lockedFromChapter);
-        
+
+        // Verify the archive is well-formed before declaring success —
+        // a corrupt ZIP must be caught here, not when the reader opens it.
+        Console.WriteLine("  Validating EPUB...");
+        ValidateEpubOrThrow(path);
+
         string cacheDir = Path.Combine(Path.GetTempPath(), "ShukaCache");
         string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
         if (translationFailures.Count == 0)
@@ -196,6 +201,23 @@ internal sealed class Downloader
         if (File.Exists(path)) File.Delete(path);
         EpubBuilder.Build(path, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
             chapters, coverBytes, coverMime, translate, lockedFromChapter);
+
+        // Verify the archive is well-formed before declaring success.
+        // The caller (TUI) keeps the checkpoint alive on failure so the
+        // novel can be retried — see the retry-on-validation-failure below.
+        var validation = EpubValidator.Validate(path);
+        if (!validation.IsValid)
+        {
+            // One immediate rebuild attempt, then fail with the collected errors
+            if (File.Exists(path)) File.Delete(path);
+            EpubBuilder.Build(path, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
+                chapters, coverBytes, coverMime, translate, lockedFromChapter);
+            validation = EpubValidator.Validate(path);
+        }
+        if (!validation.IsValid)
+            throw new InvalidOperationException(
+                "The generated EPUB failed validation: " +
+                string.Join(" | ", validation.Errors));
 
         string cacheDir = Path.Combine(Path.GetTempPath(), "ShukaCache");
         string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
@@ -349,6 +371,8 @@ internal sealed class Downloader
         EpubBuilder.Build(path, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
             chapters, _lastCoverBytes, _lastCoverMime ?? "image/jpeg", true, _lastLockedFromChapter);
 
+        ValidateEpubOrThrow(path);
+
         if (stillFailed.Count == 0)
         {
             CheckpointService.Delete(checkpointPath);
@@ -429,6 +453,8 @@ internal sealed class Downloader
 
         EpubBuilder.Build(path, title, titleEn, author, authorEn,
             savedChapters, coverBytes, coverMime, translate);
+
+        ValidateEpubOrThrow(path);
 
         Console.WriteLine($"  Sample EPUB saved: {Path.GetFullPath(path)}");
         return path;
@@ -736,6 +762,24 @@ internal sealed class Downloader
     {
         try { return File.Exists(BuildOutputPath(book, outFile)); }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Verifies a freshly built EPUB is a well-formed, readable ZIP archive
+    /// (CRC-checked entries, required structure, valid OPF/NCX/XHTML).
+    /// Throws <see cref="InvalidOperationException"/> on failure so callers
+    /// treat the download as failed and keep the chapter checkpoint for retry.
+    /// </summary>
+    private static void ValidateEpubOrThrow(string path)
+    {
+        var validation = EpubValidator.Validate(path);
+        if (validation.IsValid) return;
+
+        // One immediate rebuild-style retry: delete and signal failure with
+        // the collected error list (the caller can rebuild from checkpoint).
+        throw new InvalidOperationException(
+            "The generated EPUB failed validation: " +
+            string.Join(" | ", validation.Errors));
     }
 
     private static string BuildSampleOutputPath(string title, string titleEn, string? outFile, int chapterCount)
