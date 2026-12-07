@@ -149,7 +149,7 @@
                 x:Name="SelectionActionBar"
                 VerticalOptions="End"
                 Margin="16,0,16,96"
-                Padding="16,12"
+                Padding="14,12"
                 StrokeThickness="1"
                 StrokeShape="RoundRectangle 16"
                 IsVisible="False">
@@ -159,63 +159,90 @@
                     <GradientStop Color="{DynamicResource BgCard}" Offset="1.0" />
                 </LinearGradientBrush>
             </Border.Background>
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                <Label Grid.Column="0"
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="10">
+                <Label Grid.Row="0"
                        x:Name="SelectionCountLabel"
                        Text="0 selected"
                        FontSize="13"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource TextPrimary}"
                        VerticalOptions="Center" />
-                
-                <!-- Download selected -->
-                <Border Grid.Column="1"
-                        x:Name="DownloadSelectedBtn"
-                        BackgroundColor="{DynamicResource Accent}"
-                        StrokeThickness="0"
-                        StrokeShape="RoundRectangle 12"
-                        Padding="12,8">
-                    <HorizontalStackLayout Spacing="6">
-                        <Label Text="&#xF090;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="16"
-                               TextColor="{DynamicResource TextOnAccent}"
-                               VerticalOptions="Center" />
-                        <Label Text="DOWNLOAD"
-                               FontSize="10"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextOnAccent}"
-                               VerticalOptions="Center" />
-                    </HorizontalStackLayout>
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnDownloadSelectedTapped" />
-                    </Border.GestureRecognizers>
-                </Border>
 
-                <!-- Delete selected -->
-                <Border Grid.Column="2"
-                        x:Name="DeleteSelectedBtn"
-                        BackgroundColor="{DynamicResource BgCard}"
-                        Stroke="{DynamicResource Stroke}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 12"
-                        Padding="12,8">
-                    <HorizontalStackLayout Spacing="6">
-                        <Label Text="&#xE872;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="16"
-                               TextColor="{DynamicResource Warning}"
-                               VerticalOptions="Center" />
-                        <Label Text="DELETE"
-                               FontSize="10"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource Warning}"
-                               VerticalOptions="Center" />
-                    </HorizontalStackLayout>
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnDeleteSelectedTapped" />
-                    </Border.GestureRecognizers>
-                </Border>
+                <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                    <!-- Manage tags for selected -->
+                    <Border Grid.Column="0"
+                            x:Name="TagSelectedBtn"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="10,8">
+                        <HorizontalStackLayout Spacing="5" HorizontalOptions="Center">
+                            <Label Text="&#xE893;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="15"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Label Text="TAGS"
+                                   FontSize="10"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnTagSelectedTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                    <!-- Download selected -->
+                    <Border Grid.Column="1"
+                            x:Name="DownloadSelectedBtn"
+                            BackgroundColor="{DynamicResource Accent}"
+                            StrokeThickness="0"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="10,8">
+                        <HorizontalStackLayout Spacing="5" HorizontalOptions="Center">
+                            <Label Text="&#xF090;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="15"
+                                   TextColor="{DynamicResource TextOnAccent}"
+                                   VerticalOptions="Center" />
+                            <Label Text="DOWNLOAD"
+                                   FontSize="10"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextOnAccent}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnDownloadSelectedTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                    <!-- Delete selected -->
+                    <Border Grid.Column="2"
+                            x:Name="DeleteSelectedBtn"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="10,8">
+                        <HorizontalStackLayout Spacing="5" HorizontalOptions="Center">
+                            <Label Text="&#xE872;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="15"
+                                   TextColor="{DynamicResource Warning}"
+                                   VerticalOptions="Center" />
+                            <Label Text="DELETE"
+                                   FontSize="10"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource Warning}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnDeleteSelectedTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+                </Grid>
             </Grid>
         </Border>
 

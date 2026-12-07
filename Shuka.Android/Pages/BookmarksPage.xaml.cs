@@ -18,7 +18,7 @@ public partial class BookmarksPage : ContentPage
     private string _searchQuery = "";
     private string _sortFilter = "latest"; // latest, chapters
     private bool _isTagSheetOpen;
-    private BookmarkItem? _tagSheetBookmark;
+    private List<BookmarkItem> _tagSheetBookmarks = new();
     private bool _isRebuildingList = false;
     private readonly object _rebuildLock = new();
     private bool _isRemoveBookmarkSheetOpen;
@@ -1315,11 +1315,40 @@ public partial class BookmarksPage : ContentPage
         }
     }
 
+    private async void OnTagSelectedTapped(object sender, TappedEventArgs e)
+    {
+        try
+        {
+            if (_selectedUrls.Count == 0)
+            {
+                await DisplayAlertAsync("No Selection", "Please select bookmarks to tag.", "OK");
+                return;
+            }
+
+            var selectedBookmarks = BookmarkService.Instance.Bookmarks
+                .Where(b => _selectedUrls.Contains(b.Url))
+                .ToList();
+
+            if (selectedBookmarks.Count == 0)
+                return;
+
+            await ShowTagDialogAsync(selectedBookmarks);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in OnTagSelectedTapped: {ex.Message}");
+            await DisplayAlertAsync("Error", "An error occurred while opening tags.", "OK");
+        }
+    }
+
     // ── Tag dialog ────────────────────────────────────────────────────────────
 
     private async Task ShowTagDialogAsync(BookmarkItem bookmark)
+        => await ShowTagDialogAsync(new List<BookmarkItem> { bookmark });
+
+    private async Task ShowTagDialogAsync(List<BookmarkItem> bookmarks)
     {
-        _tagSheetBookmark = bookmark;
+        _tagSheetBookmarks = bookmarks;
         await ShowTagSheetAsync();
     }
 
@@ -1379,16 +1408,31 @@ public partial class BookmarksPage : ContentPage
 
     private void BuildTagSheetOptions()
     {
-        if (_tagSheetBookmark == null)
+        if (_tagSheetBookmarks.Count == 0)
             return;
 
         TagSheetOptionsList.Clear();
-        TagSheetSubtitle.Text = _tagSheetBookmark.Title;
-        TagSheetClearAllBtn.IsVisible = _tagSheetBookmark.Tags.Count > 0;
+        int totalCount = _tagSheetBookmarks.Count;
+        TagSheetSubtitle.Text = totalCount == 1
+            ? _tagSheetBookmarks[0].Title
+            : $"{totalCount} selected bookmarks";
+        TagSheetClearAllBtn.IsVisible = _tagSheetBookmarks.Any(b => b.Tags.Count > 0);
 
-        foreach (var tag in _predefinedTags)
+        // Include predefined tags followed by any custom tags already on the target bookmark(s).
+        var availableTags = new List<string>(_predefinedTags);
+        var seen = new HashSet<string>(_predefinedTags, StringComparer.OrdinalIgnoreCase);
+        foreach (var customTag in _tagSheetBookmarks.SelectMany(b => b.Tags))
         {
-            bool selected = _tagSheetBookmark.Tags.Contains(tag);
+            if (!string.IsNullOrWhiteSpace(customTag) && seen.Add(customTag))
+                availableTags.Add(customTag);
+        }
+
+        foreach (var tag in availableTags)
+        {
+            int matchCount = _tagSheetBookmarks.Count(b =>
+                b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+            bool allSelected = matchCount == totalCount;
+            bool someSelected = matchCount > 0 && !allSelected;
 
             var row = new Border
             {
@@ -1396,8 +1440,10 @@ public partial class BookmarksPage : ContentPage
                 Padding = new Thickness(12, 10),
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
             };
-            row.SetDynamicResource(Border.BackgroundColorProperty, selected ? "AccentContainer" : "BgInput");
-            row.SetDynamicResource(Border.StrokeProperty, selected ? "AccentLight" : "Stroke");
+            row.SetDynamicResource(Border.BackgroundColorProperty,
+                allSelected ? "AccentContainer" : "BgInput");
+            row.SetDynamicResource(Border.StrokeProperty,
+                (allSelected || someSelected) ? "AccentLight" : "Stroke");
 
             var grid = new Grid
             {
@@ -1405,6 +1451,7 @@ public partial class BookmarksPage : ContentPage
                 {
                     new ColumnDefinition(GridLength.Auto),
                     new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Auto),
                     new ColumnDefinition(GridLength.Auto)
                 },
                 ColumnSpacing = 10
@@ -1412,12 +1459,13 @@ public partial class BookmarksPage : ContentPage
 
             var icon = new Label
             {
-                Text = selected ? "\uE876" : "\uE835", // check_box / check_box_outline_blank
+                Text = allSelected ? "\uE876" : (someSelected ? "\uE15B" : "\uE835"),
                 FontFamily = "MaterialSymbols",
                 FontSize = 18,
                 VerticalOptions = LayoutOptions.Center
             };
-            icon.SetDynamicResource(Label.TextColorProperty, selected ? "AccentLight" : "TextMuted");
+            icon.SetDynamicResource(Label.TextColorProperty,
+                (allSelected || someSelected) ? "AccentLight" : "TextMuted");
 
             var title = new Label
             {
@@ -1426,7 +1474,24 @@ public partial class BookmarksPage : ContentPage
                 FontAttributes = FontAttributes.Bold,
                 VerticalOptions = LayoutOptions.Center
             };
-            title.SetDynamicResource(Label.TextColorProperty, selected ? "AccentLight" : "TextPrimary");
+            title.SetDynamicResource(Label.TextColorProperty,
+                allSelected ? "AccentLight" : "TextPrimary");
+
+            grid.Add(icon, 0, 0);
+            grid.Add(title, 1, 0);
+
+            if (totalCount > 1 && matchCount > 0)
+            {
+                var countBadge = new Label
+                {
+                    Text = $"{matchCount}/{totalCount}",
+                    FontSize = 11,
+                    FontAttributes = FontAttributes.Bold,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                countBadge.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+                grid.Add(countBadge, 2, 0);
+            }
 
             var chevron = new Label
             {
@@ -1435,11 +1500,9 @@ public partial class BookmarksPage : ContentPage
                 FontSize = 18,
                 VerticalOptions = LayoutOptions.Center
             };
-            chevron.SetDynamicResource(Label.TextColorProperty, selected ? "AccentLight" : "TextMuted");
+            chevron.SetDynamicResource(Label.TextColorProperty, allSelected ? "AccentLight" : "TextMuted");
 
-            grid.Add(icon, 0, 0);
-            grid.Add(title, 1, 0);
-            grid.Add(chevron, 2, 0);
+            grid.Add(chevron, 3, 0);
             row.Content = grid;
             row.GestureRecognizers.Add(new TapGestureRecognizer
             {
@@ -1460,37 +1523,39 @@ public partial class BookmarksPage : ContentPage
         }
     }
 
+    private void RefreshTagSheetTargets()
+    {
+        var targetUrls = _tagSheetBookmarks
+            .Select(b => b.Url)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        _tagSheetBookmarks = BookmarkService.Instance.Bookmarks
+            .Where(b => targetUrls.Contains(b.Url))
+            .ToList();
+    }
+
     private void ToggleTag(string tag)
     {
-        if (_tagSheetBookmark == null)
+        if (_tagSheetBookmarks.Count == 0)
             return;
 
-        if (_tagSheetBookmark.Tags.Contains(tag))
-            BookmarkService.Instance.RemoveTag(_tagSheetBookmark.Url, tag);
-        else
-            BookmarkService.Instance.AddTag(_tagSheetBookmark.Url, tag);
+        bool allSelected = _tagSheetBookmarks.All(b =>
+            b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+        var urls = _tagSheetBookmarks.Select(b => b.Url).ToList();
 
-        // Refresh current bookmark snapshot and UI.
-        _tagSheetBookmark = BookmarkService.Instance.Bookmarks
-            .FirstOrDefault(b => b.Url == _tagSheetBookmark.Url) ?? _tagSheetBookmark;
+        if (allSelected)
+            BookmarkService.Instance.RemoveTagFromBookmarks(urls, tag);
+        else
+            BookmarkService.Instance.AddTagToBookmarks(urls, tag);
+
+        RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        MainThread.BeginInvokeOnMainThread(async () =>
-        {
-            try
-            {
-                await Task.Delay(100);
-                BuildBookmarksList();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList (ToggleTag): {ex.Message}");
-            }
-        });
+        BuildBookmarksList();
     }
 
     private async Task ShowTagSheetAsync()
     {
-        if (_isTagSheetOpen || _tagSheetBookmark == null)
+        if (_isTagSheetOpen || _tagSheetBookmarks.Count == 0)
             return;
 
         _isTagSheetOpen = true;
@@ -1517,7 +1582,7 @@ public partial class BookmarksPage : ContentPage
             TagSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
             TagSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
         TagSheetOverlay.IsVisible = false;
-        _tagSheetBookmark = null;
+        _tagSheetBookmarks.Clear();
     }
 
     private async void OnTagSheetOverlayTapped(object sender, TappedEventArgs e)
@@ -1537,30 +1602,19 @@ public partial class BookmarksPage : ContentPage
 
     private void OnTagSheetClearAllTapped(object sender, TappedEventArgs e)
     {
-        if (_tagSheetBookmark == null)
+        if (_tagSheetBookmarks.Count == 0)
             return;
 
-        BookmarkService.Instance.UpdateBookmarkTags(_tagSheetBookmark.Url, new List<string>());
-        _tagSheetBookmark = BookmarkService.Instance.Bookmarks
-            .FirstOrDefault(b => b.Url == _tagSheetBookmark.Url) ?? _tagSheetBookmark;
+        BookmarkService.Instance.ClearTagsForBookmarks(
+            _tagSheetBookmarks.Select(b => b.Url).ToList());
+        RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        MainThread.BeginInvokeOnMainThread(async () =>
-        {
-            try
-            {
-                await Task.Delay(100);
-                BuildBookmarksList();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList (ClearAll): {ex.Message}");
-            }
-        });
+        BuildBookmarksList();
     }
 
     private async void OnTagSheetAddCustomTapped(object sender, TappedEventArgs e)
     {
-        if (_tagSheetBookmark == null)
+        if (_tagSheetBookmarks.Count == 0)
             return;
 
         string? customTag = await DisplayPromptAsync("Add Tag",
@@ -1571,22 +1625,12 @@ public partial class BookmarksPage : ContentPage
         if (string.IsNullOrWhiteSpace(customTag))
             return;
 
-        BookmarkService.Instance.AddTag(_tagSheetBookmark.Url, customTag.Trim());
-        _tagSheetBookmark = BookmarkService.Instance.Bookmarks
-            .FirstOrDefault(b => b.Url == _tagSheetBookmark.Url) ?? _tagSheetBookmark;
+        BookmarkService.Instance.AddTagToBookmarks(
+            _tagSheetBookmarks.Select(b => b.Url).ToList(),
+            customTag.Trim());
+        RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        MainThread.BeginInvokeOnMainThread(async () =>
-        {
-            try
-            {
-                await Task.Delay(100);
-                BuildBookmarksList();
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList (AddCustom): {ex.Message}");
-            }
-        });
+        BuildBookmarksList();
     }
 
     private async Task ShowRemoveBookmarkSheetAsync(BookmarkItem bookmark)

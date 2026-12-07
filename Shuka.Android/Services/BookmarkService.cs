@@ -132,54 +132,92 @@ public class BookmarkService
     /// Adds a tag to a bookmark.
     /// </summary>
     public void AddTag(string url, string tag)
-    {
-        string normalizedUrl = NormalizeUrlKey(url);
-        long version = 0;
-        List<BookmarkItem>? snapshot = null;
-
-        RunOnMainThread(() =>
-        {
-            var bookmark = Bookmarks.FirstOrDefault(b =>
-                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
-
-            if (bookmark == null)
-                return;
-
-            bookmark.Tags ??= new List<string>();
-            if (bookmark.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
-                return;
-
-            bookmark.Tags.Add(tag);
-            (snapshot, version) = CaptureSnapshotLockedVersion();
-        });
-
-        if (snapshot == null)
-            return;
-
-        SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
-    }
+        => AddTagToBookmarks(new[] { url }, tag);
 
     /// <summary>
     /// Removes a tag from a bookmark.
     /// </summary>
     public void RemoveTag(string url, string tag)
+        => RemoveTagFromBookmarks(new[] { url }, tag);
+
+    /// <summary>
+    /// Adds a tag to all matching bookmarks in a single batched save.
+    /// </summary>
+    public void AddTagToBookmarks(IEnumerable<string> urls, string tag)
     {
-        string normalizedUrl = NormalizeUrlKey(url);
+        if (string.IsNullOrWhiteSpace(tag))
+            return;
+
+        UpdateTagsForBookmarks(urls, bookmark =>
+        {
+            bookmark.Tags ??= new List<string>();
+            if (bookmark.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                return false;
+
+            bookmark.Tags.Add(tag);
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Removes a tag from all matching bookmarks in a single batched save.
+    /// </summary>
+    public void RemoveTagFromBookmarks(IEnumerable<string> urls, string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag))
+            return;
+
+        UpdateTagsForBookmarks(urls, bookmark =>
+        {
+            if (bookmark.Tags == null || bookmark.Tags.Count == 0)
+                return false;
+
+            return bookmark.Tags.RemoveAll(t =>
+                string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+    }
+
+    /// <summary>
+    /// Clears all tags from all matching bookmarks in a single batched save.
+    /// </summary>
+    public void ClearTagsForBookmarks(IEnumerable<string> urls)
+    {
+        UpdateTagsForBookmarks(urls, bookmark =>
+        {
+            if (bookmark.Tags == null || bookmark.Tags.Count == 0)
+                return false;
+
+            bookmark.Tags.Clear();
+            return true;
+        });
+    }
+
+    private void UpdateTagsForBookmarks(IEnumerable<string> urls, Func<BookmarkItem, bool> mutator)
+    {
+        if (urls == null)
+            return;
+
+        var normalizedTargets = new HashSet<string>(
+            urls.Select(NormalizeUrlKey).Where(k => !string.IsNullOrEmpty(k)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (normalizedTargets.Count == 0)
+            return;
+
         long version = 0;
         List<BookmarkItem>? snapshot = null;
 
         RunOnMainThread(() =>
         {
-            var bookmark = Bookmarks.FirstOrDefault(b =>
-                string.Equals(NormalizeUrlKey(b.Url), normalizedUrl, StringComparison.OrdinalIgnoreCase));
+            bool changed = false;
+            foreach (var bookmark in Bookmarks)
+            {
+                if (normalizedTargets.Contains(NormalizeUrlKey(bookmark.Url)) && mutator(bookmark))
+                    changed = true;
+            }
 
-            if (bookmark == null)
-                return;
-
-            bookmark.Tags ??= new List<string>();
-            bookmark.Tags.RemoveAll(t => string.Equals(t, tag, StringComparison.OrdinalIgnoreCase));
-            (snapshot, version) = CaptureSnapshotLockedVersion();
+            if (changed)
+                (snapshot, version) = CaptureSnapshotLockedVersion();
         });
 
         if (snapshot == null)
