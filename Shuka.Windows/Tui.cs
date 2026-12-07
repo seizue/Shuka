@@ -1763,7 +1763,7 @@ internal static class Tui
             "[link=https://github.com/seizue/Shuka][indianred1]github.com/seizue/Shuka[/][/]");
         infoTable.AddRow(
             "[grey]Releases (Windows CLI and Android)[/]",
-            "[link=https://github.com/seizue/Shuka/releases][indianred1]github.com/seizure/Shuka/releases[/][/]");
+            "[link=https://github.com/seizue/Shuka/releases][indianred1]github.com/seizue/Shuka/releases[/][/]");
 
         AnsiConsole.Write(infoTable);
         AnsiConsole.WriteLine();
