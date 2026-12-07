@@ -1,3 +1,5 @@
+using Shuka.Core;
+
 namespace Shuka;
 
 /// <summary>
@@ -5,7 +7,7 @@ namespace Shuka;
 /// are exhausted or rate-limited and the offline Local AI fallback (Qwen2.5) cannot be used
 /// because its model is not installed.
 /// </summary>
-public class LocalAiNotInstalledException : Exception
+public class LocalAiNotInstalledException : TranslationFatalException
 {
     public LocalAiNotInstalledException()
         : base("Translation failure: cannot proceed since Local AI is not installed.")

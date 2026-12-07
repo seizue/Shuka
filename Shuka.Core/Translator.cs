@@ -6,9 +6,11 @@ using System.Text.RegularExpressions;
 
 namespace Shuka.Core;
 
-public class Translator
+public class Translator : ITextTranslator
 {
     private readonly HttpClient _http;
+
+    public bool IsRateLimited => IsGoogleRateLimited;
 
     // ── Adaptive Concurrency ──────────────────────────────────────────────────
     // Standard mode: 3 concurrent requests with 200ms delay.

@@ -116,7 +116,7 @@ internal static class Tui
         var (chapterFrom, chapterLimit) = PromptChapterRange();
 
         // Skip translation prompt for English-only sources (noveldex.io)
-        bool isEnglishSource = url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
+        bool isEnglishSource = !BookService.ShouldTranslate(url, true);
         bool translate;
         if (isEnglishSource)
         {
@@ -316,7 +316,7 @@ internal static class Tui
         AnsiConsole.WriteLine();
 
         // ── Translation preference ───────────────────────────────────────────
-        bool allEnglishSources = queue.All(q => q.Url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase));
+        bool allEnglishSources = queue.All(q => !BookService.ShouldTranslate(q.Url, true));
         bool translate;
         if (allEnglishSources)
         {
@@ -716,9 +716,7 @@ internal static class Tui
         }
 
         // Export EPUB
-        bool translate = defaultTranslate;
-        if (url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase))
-            translate = false;
+        bool translate = BookService.ShouldTranslate(url, defaultTranslate);
 
         AnsiConsole.MarkupLine("\n[grey]Generating EPUB...[/]");
         try

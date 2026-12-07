@@ -8,7 +8,7 @@ namespace Shuka.Core;
 /// On Android, inject a ICloudflareBypass implementation to handle CF challenges
 /// via a WebView instead of Playwright.
 /// </summary>
-public class HttpFetcher : IDisposable
+public class HttpFetcher : IBrowserFetcher, IDisposable
 {
     private readonly HttpClient _site;
     private readonly ICloudflareBypass? _cfBypass;
@@ -35,6 +35,10 @@ public class HttpFetcher : IDisposable
         _site.DefaultRequestHeaders.Add("Accept-Language", "zh-TW,zh;q=0.9,zh-CN;q=0.8");
         _site.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
     }
+
+    public Task<string> FetchAsync(string url, Action<string>? log = null,
+        CancellationToken ct = default, bool forceBypass = false) =>
+        Fetch(url, log: log, ct: ct, forceBypass: forceBypass);
 
     public async Task<string> Fetch(string url, int retries = 3, Action<string>? log = null,
         CancellationToken ct = default, bool forceBypass = false)

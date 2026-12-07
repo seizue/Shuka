@@ -1,0 +1,12 @@
+namespace Shuka.Core;
+
+/// <summary>
+/// Platform-agnostic text translator (Android: <see cref="Translator"/>; Windows: WindowsTranslator).
+/// </summary>
+public interface ITextTranslator
+{
+    Task<string> Translate(string text, Action<string>? log = null,
+        CancellationToken ct = default);
+
+    bool IsRateLimited => false;
+}

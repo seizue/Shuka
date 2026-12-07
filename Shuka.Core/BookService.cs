@@ -9,10 +9,9 @@ namespace Shuka.Core;
 /// </summary>
 public class BookService
 {
-    private readonly HttpFetcher _fetcher;
-    private readonly HttpClient _gtClient;
+    private readonly IBrowserFetcher _fetcher;
+    private readonly ITextTranslator _translator;
     private readonly HttpClient _coverClient; // dedicated, isolated from the translator's client
-    private readonly Translator _translator;
 
     /// <summary>Chapter numbers (1-based) that could not be translated due to rate limits or network errors.</summary>
     public List<int> LastTranslationFailures { get; } = new();
@@ -55,35 +54,48 @@ public class BookService
     }
 
     public BookService(ICloudflareBypass? cfBypass = null)
+        : this(new HttpFetcher(cfBypass), CreateDefaultTranslator(), CreateCoverClient())
     {
-        _fetcher = new HttpFetcher(cfBypass);
+    }
 
+    public BookService(IBrowserFetcher fetcher, ITextTranslator translator, HttpClient? coverClient = null)
+    {
+        _fetcher = fetcher ?? throw new ArgumentNullException(nameof(fetcher));
+        _translator = translator ?? throw new ArgumentNullException(nameof(translator));
+        _coverClient = coverClient ?? CreateCoverClient();
+    }
+
+    private static Translator CreateDefaultTranslator()
+    {
         var gh = new HttpClientHandler
         {
             AutomaticDecompression = System.Net.DecompressionMethods.All,
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 3
         };
-        _gtClient = new HttpClient(gh) { Timeout = TimeSpan.FromSeconds(60) };
-        _gtClient.DefaultRequestHeaders.Add("User-Agent",
+        var gtClient = new HttpClient(gh) { Timeout = TimeSpan.FromSeconds(60) };
+        gtClient.DefaultRequestHeaders.Add("User-Agent",
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
-        _gtClient.DefaultRequestHeaders.Add("Accept-Language", "en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7");
+        gtClient.DefaultRequestHeaders.Add("Accept-Language", "en-US,en;q=0.9,zh-CN;q=0.8,zh;q=0.7");
+        return new Translator(gtClient);
+    }
 
-        // Separate HttpClient for cover downloads so translator traffic on _gtClient
-        // (concurrent Google/Bing requests with their own per-request CTSes) can never
-        // interfere with the cover fetch or cause its linked token to misbehave.
+    // Separate HttpClient for cover downloads so translator traffic on _gtClient
+    // (concurrent Google/Bing requests with their own per-request CTSes) can never
+    // interfere with the cover fetch or cause its linked token to misbehave.
+    private static HttpClient CreateCoverClient()
+    {
         var ch = new HttpClientHandler
         {
             AutomaticDecompression = System.Net.DecompressionMethods.All,
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 5
         };
-        _coverClient = new HttpClient(ch) { Timeout = TimeSpan.FromSeconds(60) };
-        _coverClient.DefaultRequestHeaders.Add("User-Agent",
+        var coverClient = new HttpClient(ch) { Timeout = TimeSpan.FromSeconds(60) };
+        coverClient.DefaultRequestHeaders.Add("User-Agent",
             "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36");
-        _coverClient.DefaultRequestHeaders.Add("Accept", "image/*,*/*;q=0.8");
-
-        _translator = new Translator(_gtClient);
+        coverClient.DefaultRequestHeaders.Add("Accept", "image/*,*/*;q=0.8");
+        return coverClient;
     }
 
     // ── Public API ────────────────────────────────────────────────────────────
@@ -96,7 +108,7 @@ public class BookService
         indexUrl = adapter.NormalizeUrl(indexUrl);
         log?.Invoke($"Gathering [{adapter.SiteName}]: {indexUrl}");
 
-        string html = await _fetcher.Fetch(indexUrl, log: log, ct: ct, forceBypass: adapter.RequiresCfBypass);
+        string html = await _fetcher.FetchAsync(indexUrl, log: log, ct: ct, forceBypass: adapter.RequiresCfBypass);
         var info = adapter.ParseIndex(html, indexUrl);
 
         // If the adapter specifies a separate full chapter list URL (e.g. Sto9Adapter loads
@@ -106,7 +118,7 @@ public class BookService
             try
             {
                 log?.Invoke($"Fetching complete chapter list: {info.ChapterListUrl}");
-                string listHtml = await _fetcher.Fetch(info.ChapterListUrl, log: log, ct: ct,
+                string listHtml = await _fetcher.FetchAsync(info.ChapterListUrl, log: log, ct: ct,
                     forceBypass: adapter.RequiresCfBypass);
                 var fullChapters = adapter.ParseChapterList(listHtml, info.ChapterListUrl);
                 if (fullChapters.Count > 0)
@@ -132,7 +144,7 @@ public class BookService
         {
             if (CloudflareHelper.IsChallenge(html))
                 throw new CloudflareExpiredException(new Uri(indexUrl).Host);
-            throw new InvalidOperationException($"No chapters found for {indexUrl}. Please verify the URL or open it in the in-app browser first.");
+            throw new InvalidOperationException($"No chapters found for {indexUrl}. Please verify the URL or solve any Cloudflare challenge first.");
         }
         string? coverUrl = forceCoverUrl ?? info.CoverUrl ?? TryExtractCover(html, indexUrl);
 
@@ -143,7 +155,7 @@ public class BookService
             try
             {
                 log?.Invoke($"Fetching cover hint page: {info.CoverHintUrl}");
-                string hintHtml = await _fetcher.Fetch(info.CoverHintUrl, log: log, ct: ct,
+                string hintHtml = await _fetcher.FetchAsync(info.CoverHintUrl, log: log, ct: ct,
                     forceBypass: adapter.RequiresCfBypass);
                 coverUrl = TryExtractCoverFromHint(hintHtml)
                         ?? TryExtractCover(hintHtml, info.CoverHintUrl);
@@ -159,12 +171,19 @@ public class BookService
         return book;
     }
 
-    public async Task<string> ProcessBook(BookInfo book, string outputPath,
+    public Task<string> ProcessBook(BookInfo book, string outputPath,
+        IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
+        CancellationToken ct = default, string? checkpointPath = null, bool translate = true) =>
+        ProcessBook(book, _ => outputPath, progress, log, ct, checkpointPath, translate);
+
+    public async Task<string> ProcessBook(BookInfo book, Func<BookInfo, string> resolveOutputPath,
         IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
         CancellationToken ct = default, string? checkpointPath = null, bool translate = true)
     {
         translate = ShouldTranslate(book.IndexUrl, translate);
         ct.ThrowIfCancellationRequested();
+        Translator.ResetSemaphores();
+
         byte[]? coverBytes;
         string coverMime;
 
@@ -172,9 +191,11 @@ public class BookService
         {
             log?.Invoke("Translating title/author...");
 
-            // Run title/author translation and cover download in parallel
-            var titleTask = _translator.Translate(book.Title, log, ct);
-            var authorTask = _translator.Translate(book.Author, log, ct);
+            // Run title/author translation (only if not already translated) and cover download in parallel
+            bool needTitle = string.IsNullOrWhiteSpace(book.TitleEn) || book.TitleEn == book.Title;
+            bool needAuthor = string.IsNullOrWhiteSpace(book.AuthorEn) || book.AuthorEn == book.Author;
+            var titleTask = needTitle ? _translator.Translate(book.Title, log, ct) : Task.FromResult(book.TitleEn!);
+            var authorTask = needAuthor ? _translator.Translate(book.Author, log, ct) : Task.FromResult(book.AuthorEn!);
             var coverTask = DownloadCover(book.CoverUrl, log, ct);
 
             try
@@ -183,6 +204,8 @@ public class BookService
                 book.TitleEn = titleTask.Result;
                 book.AuthorEn = authorTask.Result;
             }
+            catch (OperationCanceledException) { throw; }
+            catch (TranslationFatalException) { throw; }
             catch (Exception ex)
             {
                 log?.Invoke($"[Title/Author translation failed: {ex.Message} — using original]");
@@ -206,7 +229,19 @@ public class BookService
             (coverBytes, coverMime) = coverTask.Result;
         }
 
+        // Cache book metadata so export-from-checkpoint skips re-fetching and re-translating
+        if (checkpointPath != null)
+        {
+            EnsureCheckpointDirectory(checkpointPath);
+            await CheckpointService.SaveBookMetaAsync(checkpointPath, book.IndexUrl,
+                new CheckpointService.BookMeta(
+                    book.Title, book.TitleEn!,
+                    book.Author, book.AuthorEn!,
+                    book.CoverUrl));
+        }
+
         ct.ThrowIfCancellationRequested();
+        string outputPath = resolveOutputPath(book);
         var (chapters, lockedFromChapter) = await DownloadChapters(book, progress, log, ct, checkpointPath, translate);
 
         LastBook = book;
@@ -218,15 +253,101 @@ public class BookService
 
         ct.ThrowIfCancellationRequested();
         log?.Invoke("Building EPUB...");
-        if (File.Exists(outputPath)) File.Delete(outputPath);
-        EpubBuilder.Build(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
-            chapters, coverBytes, coverMime, translate, lockedFromChapter);
+        BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
+            chapters, coverBytes, coverMime, translate, lockedFromChapter, log);
 
         // Delete checkpoint on full success — keep it if chapters failed so user can retranslate
         if (checkpointPath != null && LastTranslationFailures.Count == 0)
             CheckpointService.Delete(checkpointPath);
 
         return outputPath;
+    }
+
+    /// <summary>Generates a sample EPUB from already downloaded/checkpointed chapters.</summary>
+    public async Task<string?> GenerateSampleEpubAsync(
+        string indexUrl,
+        string checkpointPath,
+        Func<string, string, int, string> resolveOutputPath,
+        bool translate = true,
+        Action<string>? log = null,
+        CancellationToken ct = default)
+    {
+        translate = ShouldTranslate(indexUrl, translate);
+
+        int savedCount = CheckpointService.CountSaved(checkpointPath);
+        if (savedCount == 0)
+        {
+            log?.Invoke($"No saved checkpoint chapters found for: {indexUrl}");
+            return null;
+        }
+
+        log?.Invoke($"Found {savedCount} checkpoint chapter(s) for sample EPUB generation...");
+        var savedChapters = await CheckpointService.LoadAllSavedChaptersAsync(checkpointPath);
+        if (savedChapters.Count == 0)
+        {
+            log?.Invoke("Checkpoint contains no valid chapter data.");
+            return null;
+        }
+
+        // Try to use cached metadata — avoids re-fetching the index page and re-translating
+        var cachedMeta = await CheckpointService.LoadBookMetaAsync(checkpointPath);
+
+        string title, titleEn, author, authorEn;
+        string? coverUrl;
+
+        if (cachedMeta != null)
+        {
+            title    = cachedMeta.Title;
+            titleEn  = cachedMeta.TitleEn;
+            author   = cachedMeta.Author;
+            authorEn = cachedMeta.AuthorEn;
+            coverUrl = cachedMeta.CoverUrl;
+        }
+        else
+        {
+            log?.Invoke("Gathering book info...");
+            var book = await GatherBookInfo(indexUrl, log: log, ct: ct);
+
+            if (translate)
+            {
+                log?.Invoke("Translating title/author...");
+                try
+                {
+                    var titleTask = _translator.Translate(book.Title, log, ct);
+                    var authorTask = _translator.Translate(book.Author, log, ct);
+                    await Task.WhenAll(titleTask, authorTask);
+                    book.TitleEn = titleTask.Result;
+                    book.AuthorEn = authorTask.Result;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (TranslationFatalException) { throw; }
+                catch
+                {
+                    book.TitleEn = book.Title;
+                    book.AuthorEn = book.Author;
+                }
+            }
+            else
+            {
+                book.TitleEn = book.Title;
+                book.AuthorEn = book.Author;
+            }
+
+            title    = book.Title;
+            titleEn  = book.TitleEn!;
+            author   = book.Author;
+            authorEn = book.AuthorEn!;
+            coverUrl = book.CoverUrl;
+        }
+
+        var (coverBytes, coverMime) = await DownloadCover(coverUrl, log, ct);
+
+        log?.Invoke($"Building Sample EPUB ({savedChapters.Count} chapters)...");
+        string path = resolveOutputPath(title, titleEn, savedChapters.Count);
+        BuildAndValidateEpub(path, title, titleEn, author, authorEn,
+            savedChapters, coverBytes, coverMime, translate, lockedFromChapter: null, log);
+
+        return path;
     }
 
     /// <summary>
@@ -278,7 +399,7 @@ public class BookService
             {
                 try
                 {
-                    string html = await _fetcher.Fetch(chRef.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
+                    string html = await _fetcher.FetchAsync(chRef.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
                     var paras = book.Adapter.ExtractChapterText(html);
                     rawChinese = string.Join("\n", paras);
                 }
@@ -324,6 +445,7 @@ public class BookService
                 }
             }
             catch (OperationCanceledException) { throw; }
+            catch (TranslationFatalException) { throw; }
             catch (Exception ex)
             {
                 log?.Invoke($"[retranslate ch {chNum} failed: {ex.Message}]");
@@ -335,6 +457,7 @@ public class BookService
                 resolved++;
                 if (checkpointPath != null)
                 {
+                    EnsureCheckpointDirectory(checkpointPath);
                     await CheckpointService.SaveChapterAsync(
                         checkpointPath, book.IndexUrl, chIdx, chapterTitle, text, writeLock);
                 }
@@ -351,9 +474,8 @@ public class BookService
         if (resolved > 0 && !string.IsNullOrWhiteSpace(outputPath))
         {
             log?.Invoke("Rebuilding EPUB with retranslated chapters...");
-            if (File.Exists(outputPath)) File.Delete(outputPath);
-            EpubBuilder.Build(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
-                chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", true, LastLockedFromChapter);
+            BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
+                chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", true, LastLockedFromChapter, log);
 
             if (LastTranslationFailures.Count == 0 && checkpointPath != null)
             {
@@ -471,7 +593,7 @@ public class BookService
             {
                 try
                 {
-                    html = await _fetcher.Fetch(ch.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
+                    html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
                     break;
                 }
                 catch (OperationCanceledException) { throw; }
@@ -561,7 +683,7 @@ public class BookService
                     const string TitleSep = "\n===TITLE===\n";
                     string combined = ch.Title + TitleSep + string.Join("\n", paras);
 
-                    int maxAttempts = Translator.IsGoogleRateLimited ? 2 : 5;
+                    int maxAttempts = _translator.IsRateLimited ? 2 : 5;
                     for (int transAttempt = 1; transAttempt <= maxAttempts; transAttempt++)
                     {
                         try
@@ -592,6 +714,7 @@ public class BookService
                             break;
                         }
                         catch (OperationCanceledException) { throw; }
+                        catch (TranslationFatalException) { throw; }
                         catch (Exception ex)
                         {
                             if (transAttempt == maxAttempts)
@@ -629,8 +752,11 @@ public class BookService
 
             // Save to checkpoint so this chapter isn't re-downloaded on retry
             if (checkpointPath != null)
+            {
+                EnsureCheckpointDirectory(checkpointPath);
                 await CheckpointService.SaveChapterAsync(
                     checkpointPath, book.IndexUrl, i, chapterTitle, text, writeLock);
+            }
 
             progress?.Report(new ProgressEventArgs
             {
@@ -644,13 +770,13 @@ public class BookService
             {
                 if ((i + 1) % 25 == 0)
                 {
-                    int pauseSec = Translator.IsGoogleRateLimited ? 4 : 2;
+                    int pauseSec = _translator.IsRateLimited ? 4 : 2;
                     log?.Invoke($"[Pacing pause: resting {pauseSec}s after chapter {i + 1} to prevent rate limits]");
                     await Task.Delay(pauseSec * 1000, ct);
                 }
                 else
                 {
-                    int chDelayMs = Translator.IsGoogleRateLimited ? 800 : 250;
+                    int chDelayMs = _translator.IsRateLimited ? 800 : 250;
                     await Task.Delay(chDelayMs, ct);
                 }
             }
@@ -748,9 +874,54 @@ public class BookService
         LastCoverMime = mime;
     }
 
-    private static ISiteAdapter DetectAdapter(string url) =>
+    private static void EnsureCheckpointDirectory(string checkpointPath)
+    {
+        string? dir = Path.GetDirectoryName(checkpointPath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+    }
+
+    /// <summary>
+    /// Builds an EPUB and verifies it is a well-formed, readable ZIP archive.
+    /// Retries the build once on validation failure, then throws <see cref="InvalidOperationException"/>
+    /// so callers keep the checkpoint intact for retry.
+    /// </summary>
+    private static void BuildAndValidateEpub(
+        string outputPath,
+        string title,
+        string titleEn,
+        string author,
+        string authorEn,
+        List<(int Idx, string Title, string Text)> chapters,
+        byte[]? coverBytes,
+        string coverMime,
+        bool translate,
+        int? lockedFromChapter,
+        Action<string>? log)
+    {
+        if (File.Exists(outputPath)) File.Delete(outputPath);
+        EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
+            chapters, coverBytes, coverMime, translate, lockedFromChapter);
+
+        log?.Invoke("Validating EPUB...");
+        var validation = EpubValidator.Validate(outputPath);
+        if (!validation.IsValid)
+        {
+            if (File.Exists(outputPath)) File.Delete(outputPath);
+            EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
+                chapters, coverBytes, coverMime, translate, lockedFromChapter);
+            validation = EpubValidator.Validate(outputPath);
+        }
+
+        if (!validation.IsValid)
+            throw new InvalidOperationException(
+                "The generated EPUB failed validation: " +
+                string.Join(" | ", validation.Errors));
+    }
+
+    public static ISiteAdapter DetectAdapter(string url) =>
         Adapters.FirstOrDefault(a => a.Matches(url))
-        ?? throw new Exception($"No supported adapter for URL: {url}\nSupported: 52shuku.net, czbooks.net, dmxs.org, 69shuba.com, quanben.io, situu.cc, yamibo.com, zhenhunxiaoshuo.com, noveldex.io, shubaow.net, sto9.com, ishuku.net, fushuw.org, jpxs123.com");
+        ?? throw new Exception($"No supported adapter for URL: {url}\nSupported: 52shuku.net, czbooks.net, dmxs.org, 69shuba.com, quanben.io, situu.cc, yamibo.com, zhenhunxiaoshuo.com, noveldex.io, shubaow.net, sto9.com, ishuku.net, fushuw.org, jpxs123.com, uukanshu.cc");
 
     private static string? TryExtractCover(string html, string baseUrl)
     {

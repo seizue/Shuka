@@ -15,4 +15,10 @@ public class CloudflareExpiredException : Exception
     {
         SiteUrl = siteUrl;
     }
+
+    protected CloudflareExpiredException(string siteUrl, string message)
+        : base(message)
+    {
+        SiteUrl = siteUrl;
+    }
 }

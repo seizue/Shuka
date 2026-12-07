@@ -13,7 +13,7 @@ namespace Shuka;
 /// survive between runs — after one successful --solve-cf the headless fetches
 /// work without retries.
 /// </summary>
-internal sealed class PlaywrightFetcher : ICloudflareBypass, IAsyncDisposable
+internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IAsyncDisposable
 {
     private readonly HttpClient _site;
     private readonly SemaphoreSlim _sem = new(1, 1);
@@ -99,6 +99,14 @@ internal sealed class PlaywrightFetcher : ICloudflareBypass, IAsyncDisposable
 
                 return result;
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (CloudflareBlockedException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 last = ex;
@@ -108,6 +116,9 @@ internal sealed class PlaywrightFetcher : ICloudflareBypass, IAsyncDisposable
         }
         throw new Exception($"Fetch failed: {url} — {last?.Message}");
     }
+
+    Task<string> IBrowserFetcher.FetchAsync(string url, Action<string>? log, CancellationToken ct, bool forceBypass) =>
+        FetchAsync(url, ct: ct);
 
     // ICloudflareBypass — used by Shuka.Core's HttpFetcher on Android;
     // on Windows we call FetchWithPlaywrightVerified directly.
@@ -872,13 +883,13 @@ internal sealed class PlaywrightFetcher : ICloudflareBypass, IAsyncDisposable
 /// Thrown when Playwright exhausts all CF-bypass retries and the site still
 /// returns a Cloudflare challenge page. The user must run --solve-cf first.
 /// </summary>
-internal sealed class CloudflareBlockedException : Exception
+internal sealed class CloudflareBlockedException : CloudflareExpiredException
 {
     public string Host { get; }
     public string Url  { get; }
 
     public CloudflareBlockedException(string host, string url)
-        : base($"Cloudflare is blocking access to {host}. Run --solve-cf to bypass it, then retry the download.")
+        : base(host, $"Cloudflare is blocking access to {host}. Run --solve-cf to bypass it, then retry the download.")
     {
         Host = host;
         Url  = url;
