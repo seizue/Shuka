@@ -32,6 +32,7 @@ public sealed class SourceStatusService
 
     private readonly Dictionary<string, bool> _statusCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _checkRunning;
+    private bool _sessionCheckDone;   // true once every source has a result for this process lifetime
     private DateTime _lastCheckStarted = DateTime.MinValue;
     private readonly object _lock = new();
 
@@ -64,11 +65,14 @@ public sealed class SourceStatusService
     /// <summary>
     /// Starts the background ping for all sources if no check is currently running
     /// and the cooldown has elapsed. Safe to call on every tab-appear event.
+    /// After every source has been resolved once this session, further calls are
+    /// no-ops — back-navigation no longer triggers unnecessary network calls.
     /// </summary>
     public void RefreshChecks()
     {
         lock (_lock)
         {
+            if (_sessionCheckDone) return;
             if (_checkRunning) return;
             if (DateTime.UtcNow - _lastCheckStarted < RefreshCooldown) return;
             _checkRunning = true;
@@ -112,6 +116,8 @@ public sealed class SourceStatusService
             lock (_lock)
             {
                 _checkRunning = false;
+                // All sources have been resolved; suppress further pings this session.
+                _sessionCheckDone = true;
             }
         }
     }
