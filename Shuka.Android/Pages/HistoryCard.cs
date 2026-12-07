@@ -10,10 +10,11 @@ public class HistoryCard : ContentView
 {
     public event Action<HistoryEntry>? OpenRequested;
     public event Action<HistoryEntry>? OptionsRequested;
+    public event Action<HistoryEntry>? LongPressRequested;
 
     private readonly HistoryEntry _entry;
 
-    public HistoryCard(HistoryEntry entry, bool isCompact)
+    public HistoryCard(HistoryEntry entry, bool isCompact, bool isSelected = false)
     {
         _entry = entry;
         bool fileExists = entry.IsFileAvailable;
@@ -109,20 +110,48 @@ public class HistoryCard : ContentView
                 })
             });
 
+            // Checkmark overlay (top-left, visible when selected)
+            var checkLabel = new Label
+            {
+                Text              = "\uE876",
+                FontFamily        = "MaterialSymbols",
+                FontSize          = 14,
+                TextColor         = Colors.White,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions   = LayoutOptions.Center,
+            };
+
+            var checkOverlay = new Border
+            {
+                StrokeThickness   = 0,
+                BackgroundColor   = Color.FromRgba(0, 0, 0, 160),
+                StrokeShape       = new Microsoft.Maui.Controls.Shapes.Ellipse(),
+                WidthRequest      = 24,
+                HeightRequest     = 24,
+                HorizontalOptions = LayoutOptions.Start,
+                VerticalOptions   = LayoutOptions.Start,
+                Margin            = new Thickness(4),
+                Content           = checkLabel,
+                IsVisible         = isSelected,
+            };
+
             var cardGrid = new Grid();
             cardGrid.Add(coverView);
             cardGrid.Add(titleOverlay);
             cardGrid.Add(moreBtn);
+            cardGrid.Add(checkOverlay);
 
             var card = new Border
             {
-                StrokeThickness = 1,
+                StrokeThickness = isSelected ? 3 : 1,
                 StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Padding         = new Thickness(0),
                 Content         = cardGrid,
             };
             card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-            if (fileExists)
+            if (isSelected)
+                card.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            else if (fileExists)
                 card.SetDynamicResource(Border.StrokeProperty, "Stroke");
             else
                 card.SetDynamicResource(Border.StrokeProperty, "Warning");
@@ -136,6 +165,90 @@ public class HistoryCard : ContentView
                     OpenRequested?.Invoke(_entry);
                 })
             });
+
+            // Long-press gesture recognizer
+            CancellationTokenSource? lpCts = null;
+            Point pressStartPoint = Point.Zero;
+            var pointerGesture = new PointerGestureRecognizer();
+
+            pointerGesture.PointerPressed += async (s, e) =>
+            {
+                try
+                {
+                    lpCts?.Cancel();
+                    lpCts?.Dispose();
+                    var pt = e.GetPosition(card);
+                    pressStartPoint = pt ?? Point.Zero;
+
+                    var cts = new CancellationTokenSource();
+                    lpCts = cts;
+
+                    try
+                    {
+                        await Task.Delay(600, cts.Token);
+
+#if ANDROID
+#pragma warning disable CA1416
+                        try
+                        {
+                            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
+                            {
+                                var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
+                                var vib = vm?.DefaultVibrator;
+                                if (vib?.HasVibrator == true)
+                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
+                            }
+                            else
+                            {
+#pragma warning disable CA1422
+                                var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
+                                if (vib?.HasVibrator == true)
+                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
+#pragma warning restore CA1422
+                            }
+                        }
+                        catch { }
+#pragma warning restore CA1416
+#endif
+
+                        MainThread.BeginInvokeOnMainThread(() =>
+                        {
+                            LongPressRequested?.Invoke(_entry);
+                        });
+                    }
+                    catch (OperationCanceledException) { }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed compact: {ex.Message}");
+                }
+            };
+
+            void CancelLpCompact()
+            {
+                try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
+                catch { }
+            }
+
+            pointerGesture.PointerMoved += (s, e) =>
+            {
+                var cur = e.GetPosition(card);
+                if (cur.HasValue)
+                {
+                    double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
+                    double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
+                    if (dx > 8 || dy > 8) CancelLpCompact();
+                }
+                else
+                {
+                    CancelLpCompact();
+                }
+            };
+
+            pointerGesture.PointerExited   += (s, e) => CancelLpCompact();
+            pointerGesture.PointerReleased += (s, e) => CancelLpCompact();
+
+            card.GestureRecognizers.Add(pointerGesture);
 
             Content = card;
         }
@@ -293,13 +406,15 @@ public class HistoryCard : ContentView
 
             var card = new Border
             {
-                StrokeThickness = 1,
+                StrokeThickness = isSelected ? 3 : 1,
                 StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
                 Padding         = new Thickness(0),
                 Content         = contentGrid,
             };
             card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-            if (fileExists)
+            if (isSelected)
+                card.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            else if (fileExists)
                 card.SetDynamicResource(Border.StrokeProperty, "Stroke");
             else
                 card.SetDynamicResource(Border.StrokeProperty, "Warning");
@@ -313,6 +428,90 @@ public class HistoryCard : ContentView
                     OpenRequested?.Invoke(_entry);
                 })
             });
+
+            // Long-press gesture recognizer
+            CancellationTokenSource? lpCts = null;
+            Point pressStartPoint = Point.Zero;
+            var pointerGesture = new PointerGestureRecognizer();
+
+            pointerGesture.PointerPressed += async (s, e) =>
+            {
+                try
+                {
+                    lpCts?.Cancel();
+                    lpCts?.Dispose();
+                    var pt = e.GetPosition(card);
+                    pressStartPoint = pt ?? Point.Zero;
+
+                    var cts = new CancellationTokenSource();
+                    lpCts = cts;
+
+                    try
+                    {
+                        await Task.Delay(600, cts.Token);
+
+#if ANDROID
+#pragma warning disable CA1416
+                        try
+                        {
+                            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
+                            {
+                                var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
+                                var vib = vm?.DefaultVibrator;
+                                if (vib?.HasVibrator == true)
+                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
+                            }
+                            else
+                            {
+#pragma warning disable CA1422
+                                var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
+                                if (vib?.HasVibrator == true)
+                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
+#pragma warning restore CA1422
+                            }
+                        }
+                        catch { }
+#pragma warning restore CA1416
+#endif
+
+                        MainThread.BeginInvokeOnMainThread(() =>
+                        {
+                            LongPressRequested?.Invoke(_entry);
+                        });
+                    }
+                    catch (OperationCanceledException) { }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed list: {ex.Message}");
+                }
+            };
+
+            void CancelLpList()
+            {
+                try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
+                catch { }
+            }
+
+            pointerGesture.PointerMoved += (s, e) =>
+            {
+                var cur = e.GetPosition(card);
+                if (cur.HasValue)
+                {
+                    double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
+                    double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
+                    if (dx > 8 || dy > 8) CancelLpList();
+                }
+                else
+                {
+                    CancelLpList();
+                }
+            };
+
+            pointerGesture.PointerExited   += (s, e) => CancelLpList();
+            pointerGesture.PointerReleased += (s, e) => CancelLpList();
+
+            card.GestureRecognizers.Add(pointerGesture);
 
             Content = card;
         }

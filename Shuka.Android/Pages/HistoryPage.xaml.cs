@@ -30,6 +30,9 @@ public partial class HistoryPage : ContentPage
     private List<HistoryEntry> _filteredAndSortedEntries = new();
     private CancellationTokenSource? _searchDebounceTokenSource;
 
+    private bool _selectMode = false;
+    private readonly HashSet<Guid> _selectedIds = new();
+
     // Throttle: skip reconcile if called within 30 seconds of the last run.
     private DateTime _lastReconcileTime = DateTime.MinValue;
     private const int ReconcileCooldownSeconds = 30;
@@ -352,13 +355,82 @@ public partial class HistoryPage : ContentPage
 
     private HistoryCard BuildCard(HistoryEntry entry)
     {
-        var card = new HistoryCard(entry, _isCompactView);
-        card.OpenRequested    += OnOpenRequested;
-        card.OptionsRequested += OnOptionsRequested;
+        bool isSelected = _selectMode && _selectedIds.Contains(entry.Id);
+        var card = new HistoryCard(entry, _isCompactView, isSelected);
+        card.OpenRequested      += OnOpenRequested;
+        card.OptionsRequested   += OnOptionsRequested;
+        card.LongPressRequested += OnLongPressRequested;
         return card;
     }
 
+    // ── Select Mode ───────────────────────────────────────────────────────────
+
+    private void EnterSelectMode()
+    {
+        _selectMode = true;
+        _selectedIds.Clear();
+        RebuildCards();
+        UpdateSelectionCount();
+    }
+
+    private void ExitSelectMode()
+    {
+        _selectMode = false;
+        _selectedIds.Clear();
+        SelectionActionBar.IsVisible = false;
+        RebuildCards();
+    }
+
+    private void UpdateSelectionCount()
+    {
+        int count = _selectedIds.Count;
+        SelectionCountLabel.Text = count == 1 ? "1 selected" : $"{count} selected";
+        SelectionActionBar.IsVisible = _selectMode;
+    }
+
+    private void OnLongPressRequested(HistoryEntry entry)
+    {
+        if (!_selectMode)
+        {
+            EnterSelectMode();
+            _selectedIds.Add(entry.Id);
+            RebuildCards();
+            UpdateSelectionCount();
+        }
+        else
+        {
+            if (_selectedIds.Contains(entry.Id))
+                _selectedIds.Remove(entry.Id);
+            else
+                _selectedIds.Add(entry.Id);
+            RebuildCards();
+            UpdateSelectionCount();
+        }
+    }
+
+    private async void OnDeleteSelectedTapped(object sender, TappedEventArgs e)
+    {
+        if (_selectedIds.Count == 0) return;
+
+        int count = _selectedIds.Count;
+        bool confirm = await DisplayAlertAsync(
+            "Remove from History",
+            $"Remove {count} novel{(count == 1 ? "" : "s")} from your history? EPUB files on disk are not deleted.",
+            "Remove", "Cancel");
+
+        if (!confirm) return;
+
+        foreach (var id in _selectedIds.ToList())
+        {
+            var entry = HistoryService.Instance.Entries.FirstOrDefault(e => e.Id == id);
+            if (entry != null)
+                await HistoryService.Instance.RemoveAsync(entry);
+        }
+        ExitSelectMode();
+    }
+
     // ── Sort ──────────────────────────────────────────────────────────────────
+
 
     private async void OnSortDateTapped(object sender, TappedEventArgs e)
     {
@@ -688,6 +760,12 @@ public partial class HistoryPage : ContentPage
 
     private async void OnClearAllTapped(object sender, TappedEventArgs e)
     {
+        if (_selectMode)
+        {
+            ExitSelectMode();
+            return;
+        }
+
         var btn = (Border)sender;
         await btn.ScaleToAsync(0.95, 80, Easing.CubicOut);
         await btn.ScaleToAsync(1.0, 80, Easing.SpringOut);
@@ -713,6 +791,17 @@ public partial class HistoryPage : ContentPage
 
     private async void OnOpenRequested(HistoryEntry entry)
     {
+        if (_selectMode)
+        {
+            if (_selectedIds.Contains(entry.Id))
+                _selectedIds.Remove(entry.Id);
+            else
+                _selectedIds.Add(entry.Id);
+            RebuildCards();
+            UpdateSelectionCount();
+            return;
+        }
+
         try
         {
             if (entry == null)
