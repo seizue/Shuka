@@ -677,15 +677,35 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         return;
                     }
                 }
-                else if (is69shubaIndex && (string.IsNullOrEmpty(html) || (!html.Contains("/txt/") && !html.Contains("bookname", StringComparison.OrdinalIgnoreCase))))
+                else if (is69shubaIndex)
                 {
-                    for (int extra = 0; extra < 8; extra++)
+                    static bool Has69shubaCatalog(string? h) =>
+                        !string.IsNullOrEmpty(h) &&
+                        (h.Contains("id=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
+                         h.Contains("id='catalog'", StringComparison.OrdinalIgnoreCase) ||
+                         h.Contains("class=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
+                         h.Contains("mu_contain", StringComparison.OrdinalIgnoreCase));
+
+                    bool isCatalogUrl = Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase);
+                    bool needsWait = string.IsNullOrEmpty(html) ||
+                                     (!html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) &&
+                                      !html.Contains("bookname", StringComparison.OrdinalIgnoreCase)) ||
+                                     (isCatalogUrl && !Has69shubaCatalog(html));
+
+                    if (needsWait)
                     {
-                        ct.ThrowIfCancellationRequested();
-                        await Task.Delay(1000, ct);
-                        html = await GetPageHtmlAsync(_persistentWebView);
-                        if (!string.IsNullOrEmpty(html) && (html.Contains("/txt/") || html.Contains("bookname", StringComparison.OrdinalIgnoreCase)))
-                            break;
+                        int maxPolls = isCatalogUrl && !Has69shubaCatalog(html) ? 5 : 8;
+                        for (int extra = 0; extra < maxPolls; extra++)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            await Task.Delay(1000, ct);
+                            html = await GetPageHtmlAsync(_persistentWebView);
+                            if (Has69shubaCatalog(html) ||
+                                (!isCatalogUrl && !string.IsNullOrEmpty(html) &&
+                                 (html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) ||
+                                  html.Contains("bookname", StringComparison.OrdinalIgnoreCase))))
+                                break;
+                        }
                     }
                 }
 

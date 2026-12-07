@@ -209,6 +209,20 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             }
 
             ct.ThrowIfCancellationRequested();
+
+            // On 69shuba catalog pages (/book/{id}/), ensure the #catalog list has rendered
+            // before reading DOM content (avoids capturing only the top 5-chapter preview).
+            if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) &&
+                Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase))
+            {
+                try
+                {
+                    await page.WaitForSelectorAsync("#catalog li, .catalog li, .mu_contain li",
+                        new() { Timeout = 5000 });
+                }
+                catch { /* fall through — page may be an info page or already static */ }
+            }
+
             await Task.Delay(1500, ct);
             return await page.ContentAsync();
         }
