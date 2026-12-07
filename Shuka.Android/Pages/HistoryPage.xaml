@@ -350,6 +350,26 @@
 
                     <!-- Option Buttons -->
                     <VerticalStackLayout Spacing="8">
+
+                        <!-- Checking file availability indicator -->
+                        <Grid x:Name="OptionsSheetCheckingRow"
+                              IsVisible="False"
+                              ColumnDefinitions="Auto,*"
+                              ColumnSpacing="8"
+                              Padding="4,2">
+                            <ActivityIndicator Grid.Column="0"
+                                               IsRunning="True"
+                                               Color="{DynamicResource TextMuted}"
+                                               WidthRequest="16"
+                                               HeightRequest="16"
+                                               VerticalOptions="Center" />
+                            <Label Grid.Column="1"
+                                   Text="Checking file…"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+
                         <!-- Share Option -->
                         <Border x:Name="OptionsSheetShareBtn"
                                 BackgroundColor="{DynamicResource BgInput}"

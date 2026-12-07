@@ -920,7 +920,35 @@ public partial class HistoryPage : ContentPage
         _activeOptionsEntry = entry;
         OptionsSheetSubtitle.Text = entry.Title;
 
-        string? resolvedPath = EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
+        // Show the sheet immediately with buttons hidden — don't block the UI
+        // waiting for file I/O. Resolve the path on a background thread and
+        // update the buttons once done.
+        OptionsSheetShareBtn.IsVisible      = false;
+        OptionsSheetRedownloadBtn.IsVisible = false;
+        OptionsSheetLocateBtn.IsVisible     = false;
+        OptionsSheetCheckingRow.IsVisible   = true;
+
+        OptionsSheetOverlay.IsVisible = true;
+        OptionsSheetOverlay.Opacity   = 0;
+        OptionsSheet.Opacity          = 0;
+        OptionsSheet.TranslationY     = 28;
+
+        UpdateSheetBottomMargins();
+
+        // Animate the sheet in immediately — no waiting for I/O
+        await Task.WhenAll(
+            OptionsSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            OptionsSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            OptionsSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+
+        // Now resolve the path on a background thread
+        string? resolvedPath = await Task.Run(() =>
+            EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url));
+
+        // Sheet may have been closed while we were resolving — bail out
+        if (!_isOptionsSheetOpen || _activeOptionsEntry?.Id != entry.Id)
+            return;
+
         bool fileExists = resolvedPath != null;
         System.Diagnostics.Debug.WriteLine(
             $"[HistoryPage] ShowOptionsSheetAsync: title='{entry.Title}' storedPath='{entry.EpubPath}' " +
@@ -939,21 +967,11 @@ public partial class HistoryPage : ContentPage
             entry.IsFileAvailable = true;
         }
 
-        OptionsSheetShareBtn.IsVisible = fileExists;
+        // Hide the checking indicator and reveal the correct buttons
+        OptionsSheetCheckingRow.IsVisible   = false;
+        OptionsSheetShareBtn.IsVisible      = fileExists;
         OptionsSheetRedownloadBtn.IsVisible = !fileExists;
-        OptionsSheetLocateBtn.IsVisible = !fileExists;
-
-        OptionsSheetOverlay.IsVisible = true;
-        OptionsSheetOverlay.Opacity = 0;
-        OptionsSheet.Opacity = 0;
-        OptionsSheet.TranslationY = 28;
-
-        UpdateSheetBottomMargins();
-
-        await Task.WhenAll(
-            OptionsSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
-            OptionsSheet.FadeToAsync(1, 180, Easing.CubicOut),
-            OptionsSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+        OptionsSheetLocateBtn.IsVisible     = !fileExists;
     }
 
     private async Task HideOptionsSheetAsync()
@@ -962,6 +980,7 @@ public partial class HistoryPage : ContentPage
             return;
 
         _isOptionsSheetOpen = false;
+        OptionsSheetCheckingRow.IsVisible = false;
         await Task.WhenAll(
             OptionsSheet.FadeToAsync(0, 140, Easing.CubicIn),
             OptionsSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
