@@ -63,6 +63,8 @@ public partial class MainPage : ContentPage
         // The actual pings are deferred until after the first frame renders (see OnAppearing)
         // to avoid competing with the initial UI layout pass.
         SourceStatusService.Instance.StatusUpdated += OnSourceStatusUpdated;
+        BookmarkService.Instance.BookmarksChanged += OnBookmarksChanged;
+        UpdateBookmarksBadge();
 
         UrlEntry.TextChanged += (_, e) =>
         {
@@ -103,6 +105,19 @@ public partial class MainPage : ContentPage
         SetActiveTab(download: true);
     }
 
+    private void OnBookmarksChanged(object? sender, EventArgs e)
+    {
+        MainThread.BeginInvokeOnMainThread(UpdateBookmarksBadge);
+    }
+
+    private void UpdateBookmarksBadge()
+    {
+        int count = BookmarkService.Instance.Bookmarks.Count;
+        BookmarksBadge.IsVisible = count > 0;
+        if (count > 0)
+            BookmarksBadgeLabel.Text = count.ToString();
+    }
+
     private void OnSourceStatusUpdated(object? sender, EventArgs e)
     {
         // Re-render source cards so the DOWN badge appears/disappears as results arrive
@@ -136,6 +151,7 @@ public partial class MainPage : ContentPage
 
         // Re-apply tab colors in case the theme changed while on another tab
         SetActiveTab(DownloadPanel.IsVisible);
+        UpdateBookmarksBadge();
         UpdateDiscoverBottomInset();
 
         await TabTransition.SlideInAsync(RootGrid);
