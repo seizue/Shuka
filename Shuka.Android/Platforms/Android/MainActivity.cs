@@ -70,10 +70,18 @@ public class MainActivity : MauiAppCompatActivity
     /// to save a file with the given suggested name. Returns the chosen URI or null.
     /// </summary>
     public Task<AndroidUri?> PickSaveFileAsync(string suggestedName)
+        => PickSaveFileAsync(suggestedName, "application/json");
+
+    /// <summary>
+    /// Opens the system file-save picker (CREATE_DOCUMENT) with an explicit MIME type
+    /// so the user can choose where to save a file with the given suggested name.
+    /// Returns the chosen URI or null.
+    /// </summary>
+    public Task<AndroidUri?> PickSaveFileAsync(string suggestedName, string mimeType)
     {
         _fileSavePickerTcs = new TaskCompletionSource<AndroidUri?>();
         var intent = new Intent(Intent.ActionCreateDocument);
-        intent.SetType("application/json");
+        intent.SetType(mimeType);
         intent.PutExtra(Intent.ExtraTitle, suggestedName);
         intent.AddFlags(ActivityFlags.GrantWriteUriPermission | ActivityFlags.GrantReadUriPermission);
         StartActivityForResult(intent, FileSavePickerRequestCode);
@@ -120,6 +128,30 @@ public class MainActivity : MauiAppCompatActivity
             ?? throw new IOException("Cannot open URI for writing.");
         var bytes = System.Text.Encoding.UTF8.GetBytes(content);
         stream.Write(bytes, 0, bytes.Length);
+    }
+
+    /// <summary>
+    /// Writes raw bytes to a content URI (truncates any existing content).
+    /// Used for binary backups (.zip).
+    /// </summary>
+    public void WriteBytesToUri(AndroidUri uri, byte[] data)
+    {
+        using var stream = ContentResolver!.OpenOutputStream(uri, "wt")
+            ?? throw new IOException("Cannot open URI for writing.");
+        stream.Write(data, 0, data.Length);
+    }
+
+    /// <summary>
+    /// Reads the entire contents of a content URI as a byte array.
+    /// Used for binary backups (.zip).
+    /// </summary>
+    public byte[] ReadUriToBytes(AndroidUri uri)
+    {
+        using var stream = ContentResolver!.OpenInputStream(uri)
+            ?? throw new IOException("Cannot open URI for reading.");
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        return ms.ToArray();
     }
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)

@@ -800,6 +800,381 @@ public partial class SettingsPage : ContentPage
     private void OnDuplicateSkipAllTapped(object sender, TappedEventArgs e)
         => _ = HideDuplicateSheetAsync("skip_all");
 
+    // ── Complete Backup & Restore ─────────────────────────────────────────────
+
+    /// <summary>Names of the JSON entries inside a complete backup zip.</summary>
+    private const string BackupKeyBookmarks = "bookmarks.json";
+    private const string BackupKeyHistory   = "history.json";
+    private const string BackupKeyDownloads = "downloads.json";
+    private const string BackupKeyPins      = "pinned_sources.json";
+    private const string BackupCoversPrefix = "covers/";
+
+    private static string CoversDirPath =>
+        Path.Combine(FileSystem.AppDataDirectory, "covers");
+
+    private async void OnCreateBackupTapped(object sender, TappedEventArgs e)
+    {
+        // Button press animation
+        var grid = (Grid)sender;
+        await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
+        await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
+
+        try
+        {
+            // ── Gather data ─────────────────────────────────────────────────
+            var bookmarks = BookmarkService.Instance.GetExportSnapshot();
+            int bookmarkCount = bookmarks.Count;
+
+            var history = HistoryService.Instance.Entries.ToList();
+            int historyCount = history.Count;
+
+            var downloads = DownloadManager.Instance.Downloads.ToList();
+            int downloadCount = downloads.Count;
+
+            string pinsRaw = Preferences.Default.Get("discover_pinned_sources", "");
+            var pins = pinsRaw
+                .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .ToList();
+
+            // Read raw JSON files from disk so the backup is byte-identical to
+            // what the app persists (avoids reserializing live objects).
+            string appData = FileSystem.AppDataDirectory;
+            string? historyJson = File.Exists(Path.Combine(appData, "history.json"))
+                ? await File.ReadAllTextAsync(Path.Combine(appData, "history.json"))
+                : JsonSerializer.Serialize(history);
+
+            string? downloadsJson = File.Exists(Path.Combine(appData, "downloads.json"))
+                ? await File.ReadAllTextAsync(Path.Combine(appData, "downloads.json"))
+                : JsonSerializer.Serialize(downloads);
+
+            // ── Build zip in memory ──────────────────────────────────────────
+            byte[] zipBytes;
+            int coverCount = 0;
+            using (var ms = new MemoryStream())
+            {
+                using (var zip = new System.IO.Compression.ZipArchive(ms,
+                    System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    var bmEntry = zip.CreateEntry(BackupKeyBookmarks);
+                    using (var w = new StreamWriter(bmEntry.Open()))
+                        await w.WriteAsync(JsonSerializer.Serialize(bookmarks));
+
+                    var histEntry = zip.CreateEntry(BackupKeyHistory);
+                    using (var w = new StreamWriter(histEntry.Open()))
+                        await w.WriteAsync(historyJson);
+
+                    var dlEntry = zip.CreateEntry(BackupKeyDownloads);
+                    using (var w = new StreamWriter(dlEntry.Open()))
+                        await w.WriteAsync(downloadsJson);
+
+                    var pinEntry = zip.CreateEntry(BackupKeyPins);
+                    using (var w = new StreamWriter(pinEntry.Open()))
+                        await w.WriteAsync(JsonSerializer.Serialize(pins));
+
+                    // Covers cache
+                    try
+                    {
+                        if (Directory.Exists(CoversDirPath))
+                        {
+                            foreach (string file in Directory.EnumerateFiles(CoversDirPath))
+                            {
+                                try
+                                {
+                                    string name = Path.GetFileName(file);
+                                    var entry = zip.CreateEntry(BackupCoversPrefix + name,
+                                        System.IO.Compression.CompressionLevel.Optimal);
+                                    using var src = File.OpenRead(file);
+                                    using var dst = entry.Open();
+                                    await src.CopyToAsync(dst);
+                                    coverCount++;
+                                }
+                                catch { /* skip unreadable cover */ }
+                            }
+                        }
+                    }
+                    catch { /* covers dir missing — fine */ }
+                }
+                zipBytes = ms.ToArray();
+            }
+
+            if (zipBytes.Length == 0)
+            {
+                await DisplayAlertAsync("Backup Failed", "Could not build backup archive.", "OK");
+                return;
+            }
+
+            // ── Save to user-chosen location ─────────────────────────────────
+#if ANDROID
+            if (MainActivity.Instance is { } activity)
+            {
+                string suggestedName = $"shuka_backup_{DateTime.Now:yyyy-MM-dd}.zip";
+                var uri = await activity.PickSaveFileAsync(suggestedName, "application/zip");
+                if (uri == null) return;  // user cancelled
+
+                await Task.Run(() => activity.WriteBytesToUri(uri, zipBytes));
+                await DisplayAlertAsync("Backup Saved",
+                    "Complete backup saved successfully.\n\n" +
+                    $"Contents: {bookmarkCount} bookmark(s), {historyCount} history entr(y/ies), " +
+                    $"{downloadCount} download(s), {coverCount} cover image(s), {pins.Count} pinned source(s).",
+                    "OK");
+                return;
+            }
+#else
+            string defaultPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                $"shuka_backup_{DateTime.Now:yyyy-MM-dd}.zip");
+            string? path = await DisplayPromptAsync(
+                "Save Backup",
+                "Enter the full path where the backup zip will be saved:",
+                initialValue: defaultPath, maxLength: 500, keyboard: Keyboard.Url);
+
+            if (string.IsNullOrWhiteSpace(path)) return;
+            path = path.Trim();
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path, zipBytes);
+            await DisplayAlertAsync("Backup Saved",
+                "Complete backup saved successfully.\n\n" +
+                $"Contents: {bookmarkCount} bookmark(s), {historyCount} history entr(y/ies), " +
+                $"{downloadCount} download(s), {coverCount} cover image(s), {pins.Count} pinned source(s).\n\n{path}",
+                "OK");
+#endif
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Backup Failed", $"Could not save backup:\n{ex.Message}", "OK");
+        }
+    }
+
+    private async void OnRestoreBackupTapped(object sender, TappedEventArgs e)
+    {
+        // Button press animation
+        var grid = (Grid)sender;
+        await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
+        await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
+
+        bool confirm = await DisplayAlertAsync(
+            "Restore Backup",
+            "This will merge backup data into your current app. Existing data will not be deleted. Continue?",
+            "Restore", "Cancel");
+        if (!confirm) return;
+
+        byte[] zipBytes;
+        try
+        {
+#if ANDROID
+            if (MainActivity.Instance is { } activity)
+            {
+                var uri = await activity.PickOpenFileAsync("application/zip");
+                if (uri is null)
+                {
+                    // Retry with broad filter in case the picker filtered out zips
+                    uri = await activity.PickOpenFileAsync("*/*");
+                    if (uri is null) return; // user cancelled
+                }
+                zipBytes = await Task.Run(() => activity.ReadUriToBytes(uri));
+            }
+            else
+            {
+                return;
+            }
+#else
+            string? path = await DisplayPromptAsync(
+                "Restore Backup",
+                "Enter the full path of the backup zip file:",
+                maxLength: 500, keyboard: Keyboard.Url);
+            if (string.IsNullOrWhiteSpace(path)) return;
+            path = path.Trim();
+            if (!File.Exists(path))
+            {
+                await DisplayAlertAsync("File Not Found", "The specified file does not exist.", "OK");
+                return;
+            }
+            zipBytes = await File.ReadAllBytesAsync(path);
+#endif
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Read Failed", $"Could not read backup file:\n{ex.Message}", "OK");
+            return;
+        }
+
+        // ── Parse the archive ─────────────────────────────────────────────────
+        string? bookmarksJson = null, historyJson = null, downloadsJson = null, pinsJson = null;
+        var coverEntries = new List<(string FileName, byte[] Data)>();
+
+        try
+        {
+            using var ms = new MemoryStream(zipBytes);
+            using var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read);
+
+            foreach (var entry in zip.Entries)
+            {
+                if (entry.Length == 0 && string.IsNullOrEmpty(entry.Name)) continue;
+
+                using var s = entry.Open();
+                switch (entry.FullName)
+                {
+                    case BackupKeyBookmarks:
+                        using (var r = new StreamReader(s)) bookmarksJson = await r.ReadToEndAsync();
+                        break;
+                    case BackupKeyHistory:
+                        using (var r = new StreamReader(s)) historyJson = await r.ReadToEndAsync();
+                        break;
+                    case BackupKeyDownloads:
+                        using (var r = new StreamReader(s)) downloadsJson = await r.ReadToEndAsync();
+                        break;
+                    case BackupKeyPins:
+                        using (var r = new StreamReader(s)) pinsJson = await r.ReadToEndAsync();
+                        break;
+                    default:
+                        if (entry.FullName.StartsWith(BackupCoversPrefix, StringComparison.OrdinalIgnoreCase) &&
+                            !string.IsNullOrEmpty(entry.Name))
+                        {
+                            using var cms = new MemoryStream();
+                            await s.CopyToAsync(cms);
+                            lock (coverEntries) coverEntries.Add((entry.Name, cms.ToArray()));
+                        }
+                        break;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Invalid Backup",
+                $"The selected file does not appear to be a valid Shuka backup.\n{ex.Message}", "OK");
+            return;
+        }
+
+        if (bookmarksJson == null && historyJson == null && downloadsJson == null && pinsJson == null && coverEntries.Count == 0)
+        {
+            await DisplayAlertAsync("Invalid Backup",
+                "The selected file does not appear to be a valid Shuka backup.", "OK");
+            return;
+        }
+
+        // ── Restore each section ──────────────────────────────────────────────
+        int bmAdded = 0, histAdded = 0, dlAdded = 0, coversAdded = 0, pinAdded = 0;
+
+        try
+        {
+            // Bookmarks — merge, keep existing
+            if (!string.IsNullOrWhiteSpace(bookmarksJson))
+            {
+                var bookmarkItems = JsonSerializer.Deserialize<List<BookmarkItem>>(bookmarksJson) ?? new();
+                foreach (var item in bookmarkItems)
+                {
+                    if (string.IsNullOrWhiteSpace(item.Url)) continue;
+                    bool existed = BookmarkService.Instance.IsBookmarked(item.Url);
+                    BookmarkService.Instance.RestoreBookmark(item, replace: false);
+                    if (!existed) bmAdded++;
+                }
+            }
+
+            // History — merge entries not already present (by URL)
+            if (!string.IsNullOrWhiteSpace(historyJson))
+            {
+                var historyEntries = JsonSerializer.Deserialize<List<HistoryEntry>>(historyJson) ?? new();
+                var toAdd = historyEntries
+                    .Where(h => !string.IsNullOrWhiteSpace(h.Url) &&
+                                !HistoryService.Instance.Entries.Any(e =>
+                                    string.Equals(e.Url, h.Url, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                foreach (var entry in toAdd)
+                {
+                    // Covers are restored separately below; resolve availability then
+                    MainThread.BeginInvokeOnMainThread(() => HistoryService.Instance.Entries.Insert(0, entry));
+                    histAdded++;
+                }
+                if (toAdd.Count > 0)
+                    await HistoryService.Instance.SaveAsync();
+            }
+
+            // Downloads — merge queue items not already present (by URL)
+            if (!string.IsNullOrWhiteSpace(downloadsJson))
+            {
+                var downloadItems = JsonSerializer.Deserialize<List<DownloadItem>>(downloadsJson) ?? new();
+                var toAdd = downloadItems
+                    .Where(d => !string.IsNullOrWhiteSpace(d.Url) &&
+                                !DownloadManager.Instance.Downloads.Any(x =>
+                                    string.Equals(x.Url, d.Url, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+                foreach (var item in toAdd)
+                {
+                    item.Cts = new CancellationTokenSource();
+                    MainThread.BeginInvokeOnMainThread(() => DownloadManager.Instance.Downloads.Insert(0, item));
+                    dlAdded++;
+                }
+                if (toAdd.Count > 0)
+                    await DownloadManager.Instance.SaveQueueAsync(includeExternalBackup: false);
+            }
+
+            // Pinned sources — merge with existing
+            if (!string.IsNullOrWhiteSpace(pinsJson))
+            {
+                var pins = JsonSerializer.Deserialize<List<string>>(pinsJson) ?? new();
+                string current = Preferences.Default.Get("discover_pinned_sources", "");
+                var merged = current
+                    .Split('|', StringSplitOptions.RemoveEmptyEntries)
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => p.Trim())
+                    .ToList();
+
+                foreach (var pin in pins)
+                {
+                    if (string.IsNullOrWhiteSpace(pin)) continue;
+                    if (!merged.Contains(pin, StringComparer.OrdinalIgnoreCase))
+                    {
+                        merged.Add(pin);
+                        pinAdded++;
+                    }
+                }
+                Preferences.Default.Set("discover_pinned_sources", string.Join("|", merged));
+            }
+
+            // Covers — copy files back, skip existing
+            try
+            {
+                Directory.CreateDirectory(CoversDirPath);
+                foreach (var (fileName, data) in coverEntries)
+                {
+                    // Basic sanitization: only a flat filename is allowed
+                    string safeName = Path.GetFileName(fileName);
+                    if (string.IsNullOrEmpty(safeName) || safeName == "." || safeName == "..") continue;
+
+                    string target = Path.Combine(CoversDirPath, safeName);
+                    if (File.Exists(target)) continue;
+
+                    await File.WriteAllBytesAsync(target, data);
+                    coversAdded++;
+                }
+            }
+            catch { /* covers are optional — don't fail the restore */ }
+
+            // Refresh history cover availability flags now that covers exist
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                foreach (var entry in HistoryService.Instance.Entries)
+                    entry.IsCoverAvailable = !string.IsNullOrWhiteSpace(entry.CoverLocalPath)
+                        && File.Exists(entry.CoverLocalPath);
+            });
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Restore Failed",
+                $"Backup was partially restored.\n{ex.Message}", "OK");
+            return;
+        }
+
+        await DisplayAlertAsync("Restore Complete",
+            $"Restored: {bmAdded} bookmark(s), {histAdded} history entr(y/ies), " +
+            $"{dlAdded} download(s), {coversAdded} cover image(s), {pinAdded} pinned source(s).\n\n" +
+            "Existing items were kept. Bookmarks and Discover will show the merged results.",
+            "OK");
+    }
+
     // ── Support ───────────────────────────────────────────────────────────────
 
     private async void OnBugReportTapped(object sender, TappedEventArgs e)
