@@ -150,19 +150,53 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     if (args.Length < 2) { Console.WriteLine("Error: --batch requires a file path."); return; }
     if (!File.Exists(args[1])) { Console.WriteLine($"Error: file not found: {args[1]}"); return; }
 
-    var urls = File.ReadAllLines(args[1])
+    var lines = File.ReadAllLines(args[1])
         .Select(l => l.Trim())
         .Where(l => l.Length > 0 && !l.StartsWith('#'))
         .ToList();
 
-    if (urls.Count == 0) { Console.WriteLine("No URLs found in batch file."); return; }
-    Console.WriteLine($"Batch mode: {urls.Count} book(s) found.\n");
+    if (lines.Count == 0) { Console.WriteLine("No URLs found in batch file."); return; }
+    Console.WriteLine($"Batch mode: {lines.Count} book(s) found.\n");
 
     Console.WriteLine("=== Phase 1: Gathering book info ===");
     var books = new List<BookInfo>();
-    foreach (var url in urls)
+    foreach (var line in lines)
     {
-        try   { books.Add(await downloader.GatherBookInfoAsync(url)); }
+        var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        string url = parts[0];
+        int chapterFrom = 0, chapterLimit = 0;
+        string? coverUrl = null;
+
+        if (parts.Length >= 2)
+        {
+            if (Downloader.TryParseChapterRange(parts[1], out int from, out int limit))
+            {
+                chapterFrom = from;
+                chapterLimit = limit;
+                if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]))
+                    coverUrl = parts[2];
+            }
+            else if (parts[1].StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                coverUrl = parts[1];
+            }
+            else
+            {
+                Console.WriteLine($"  [skip] {line} — invalid chapter range '{parts[1]}' (use e.g. 50 or 100-200)");
+                continue;
+            }
+        }
+
+        try
+        {
+            var book = await downloader.GatherBookInfoAsync(url, chapterLimit, coverUrl, chapterFrom);
+            if (book.Total == 0)
+            {
+                Console.WriteLine($"  [skip] {url} — no chapters found (requested: {Downloader.FormatChapterRange(chapterFrom, chapterLimit)})");
+                continue;
+            }
+            books.Add(book);
+        }
         catch (Exception ex) { Console.WriteLine($"  [skip] {url} — {ex.Message}"); }
     }
 
@@ -171,7 +205,10 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     {
         var b = books[i];
         string done = Downloader.IsEpubAlreadyDownloaded(b) ? "  [already downloaded]" : "";
-        Console.WriteLine($"  [{i + 1}] {b.Title} by {b.Author} — {b.Total} chapters" +
+        string rangeNote = (b.ChapterFrom > 0 || b.ChapterLimit > 0)
+            ? $" (range: {Downloader.FormatChapterRange(b.ChapterFrom, b.ChapterLimit)})"
+            : "";
+        Console.WriteLine($"  [{i + 1}] {b.Title} by {b.Author} — {b.Total} chapters{rangeNote}" +
                           $" — cover: {(b.CoverUrl != null ? "found" : "none")} {done}");
     }
     Console.WriteLine();
@@ -231,27 +268,10 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     int chapterFrom  = 0;
     if (args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]))
     {
-        string chapArg = args[1];
-        if (chapArg.Contains('-'))
+        if (!Downloader.TryParseChapterRange(args[1], out chapterFrom, out chapterLimit))
         {
-            var parts = chapArg.Split('-');
-            if (parts.Length == 2 &&
-                int.TryParse(parts[0], out int from) &&
-                int.TryParse(parts[1], out int to) &&
-                from >= 1 && to >= from)
-            {
-                chapterFrom  = from;
-                chapterLimit = to - from + 1;
-            }
-            else
-            {
-                Console.WriteLine("Invalid range format. Use: 100-200");
-                return;
-            }
-        }
-        else
-        {
-            chapterLimit = int.TryParse(chapArg, out int n) ? n : 0;
+            Console.WriteLine("Invalid range format. Use: 100-200");
+            return;
         }
     }
 

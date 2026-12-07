@@ -80,13 +80,13 @@ function Invoke-BatchDownload {
     Show-Header
     Write-Host "  [ Batch Download ]" -ForegroundColor Yellow
     Write-Host ""
-    Write-Host "Add novels one by one. All pages will be downloaded for each." -ForegroundColor DarkGray
+    Write-Host "Add novels one by one. Specify chapter count/range or leave 0 for all." -ForegroundColor DarkGray
     Write-Host ""
 
     $queue = [System.Collections.Generic.List[object]]::new()
 
     while ($true) {
-        $novel = Get-Novel -index ($queue.Count + 1) -askPages $false
+        $novel = Get-Novel -index ($queue.Count + 1) -askPages $true
         if ($null -ne $novel) {
             $queue.Add($novel)
             Write-Host ""
@@ -123,10 +123,10 @@ function Invoke-BatchDownload {
         Write-Host "[$i/$($queue.Count)] $($novel.Url)" -ForegroundColor Cyan
 
         if ([string]::IsNullOrWhiteSpace($novel.Cover)) {
-            Invoke-Shuka @($novel.Url, "0")
+            Invoke-Shuka @($novel.Url, "$($novel.Pages)")
         }
         else {
-            Invoke-Shuka @($novel.Url, "0", "", $novel.Cover)
+            Invoke-Shuka @($novel.Url, "$($novel.Pages)", "", $novel.Cover)
         }
     }
 

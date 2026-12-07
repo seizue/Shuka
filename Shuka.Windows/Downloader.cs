@@ -738,6 +738,54 @@ internal sealed class Downloader
         return null;
     }
 
+    /// <summary>
+    /// Parses a chapter specification ("0"/empty = all, "50" = first 50, "243-244" = range).
+    /// </summary>
+    public static bool TryParseChapterRange(string? input, out int chapterFrom, out int chapterLimit)
+    {
+        chapterFrom = 0;
+        chapterLimit = 0;
+
+        if (string.IsNullOrWhiteSpace(input))
+            return true;
+
+        string chapArg = input.Trim();
+        if (chapArg.Contains('-'))
+        {
+            var parts = chapArg.Split('-');
+            if (parts.Length == 2 &&
+                int.TryParse(parts[0].Trim(), out int from) &&
+                int.TryParse(parts[1].Trim(), out int to) &&
+                from >= 1 && to >= from)
+            {
+                chapterFrom = from;
+                chapterLimit = to - from + 1;
+                return true;
+            }
+            return false;
+        }
+
+        if (int.TryParse(chapArg, out int limit) && limit >= 0)
+        {
+            chapterLimit = limit;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Formats a chapter range for display (e.g. "all", "1-50", "243-244").</summary>
+    public static string FormatChapterRange(int chapterFrom, int chapterLimit)
+    {
+        if (chapterFrom > 0 && chapterLimit > 0)
+            return $"{chapterFrom}-{chapterFrom + chapterLimit - 1}";
+        if (chapterFrom > 0)
+            return $"{chapterFrom}-end";
+        if (chapterLimit > 0)
+            return $"1-{chapterLimit}";
+        return "all";
+    }
+
     /// <summary>Computes the EPUB output path for a book (used to detect already-completed downloads).</summary>
     public static string BuildOutputPath(BookInfo book, string? outFile)
     {
@@ -746,8 +794,12 @@ internal sealed class Downloader
             @"[\\/:*?""<>|]", "_").Trim('_');
         if (string.IsNullOrWhiteSpace(safeName))
             safeName = Regex.Match(book.IndexUrl, @"/([^/]+?)/?$").Groups[1].Value;
-        string fileName = safeName[..Math.Min(safeName.Length, 60)] +
-                          (book.ChapterLimit > 0 ? $"_ch1-{book.Total}" : "") + ".epub";
+        int startCh = book.ChapterFrom > 0 ? book.ChapterFrom : 1;
+        int endCh   = startCh + book.Total - 1;
+        string rangeSuffix = (book.ChapterFrom > 0 || book.ChapterLimit > 0) && book.Total > 0
+            ? $"_ch{startCh}-{endCh}"
+            : "";
+        string fileName = safeName[..Math.Min(safeName.Length, 60)] + rangeSuffix + ".epub";
         string downloads = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         return Path.Combine(downloads, fileName);

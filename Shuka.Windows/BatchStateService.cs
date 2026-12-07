@@ -21,10 +21,12 @@ internal static class BatchStateService
 
     public sealed class BatchNovel
     {
-        [JsonPropertyName("url")]     public string Url   { get; set; } = "";
-        [JsonPropertyName("cover")]  public string? Cover { get; set; }
-        [JsonPropertyName("title")]  public string? Title { get; set; }
-        [JsonPropertyName("status")] public NovelStatus Status { get; set; } = NovelStatus.Pending;
+        [JsonPropertyName("url")]          public string Url          { get; set; } = "";
+        [JsonPropertyName("cover")]        public string? Cover       { get; set; }
+        [JsonPropertyName("title")]        public string? Title       { get; set; }
+        [JsonPropertyName("chapterFrom")]  public int ChapterFrom     { get; set; } = 0;
+        [JsonPropertyName("chapterLimit")] public int ChapterLimit    { get; set; } = 0;
+        [JsonPropertyName("status")]       public NovelStatus Status  { get; set; } = NovelStatus.Pending;
     }
 
     private sealed class BatchStateFile
@@ -79,13 +81,18 @@ internal static class BatchStateService
         return q.Count > 0 && q.Any(n => n.Status != NovelStatus.Completed);
     }
 
+    public static void SetStatus(IList<BatchNovel> queue, BatchNovel entry, NovelStatus status, string? title = null)
+    {
+        entry.Status = status;
+        if (!string.IsNullOrWhiteSpace(title)) entry.Title = title;
+        Save(queue);
+    }
+
     public static void SetStatus(IList<BatchNovel> queue, string url, NovelStatus status, string? title = null)
     {
         var entry = queue.FirstOrDefault(n =>
             string.Equals(n.Url, url, StringComparison.OrdinalIgnoreCase));
         if (entry == null) return;
-        entry.Status = status;
-        if (!string.IsNullOrWhiteSpace(title)) entry.Title = title;
-        Save(queue);
+        SetStatus(queue, entry, status, title);
     }
 }

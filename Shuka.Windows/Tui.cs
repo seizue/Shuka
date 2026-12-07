@@ -113,33 +113,7 @@ internal static class Tui
                 .AllowEmpty());
         string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
 
-        string chapterInput = AnsiConsole.Prompt(
-            new TextPrompt<string>("[grey]Chapters[/] [dim](0 = all, e.g. 50 or 243-244)[/]:")
-                .DefaultValue("0")
-                .AllowEmpty());
-
-        int chapterLimit = 0;
-        int chapterFrom = 0;
-        if (!string.IsNullOrWhiteSpace(chapterInput))
-        {
-            string chapArg = chapterInput.Trim();
-            if (chapArg.Contains('-'))
-            {
-                var parts = chapArg.Split('-');
-                if (parts.Length == 2 &&
-                    int.TryParse(parts[0], out int from) &&
-                    int.TryParse(parts[1], out int to) &&
-                    from >= 1 && to >= from)
-                {
-                    chapterFrom = from;
-                    chapterLimit = to - from + 1;
-                }
-            }
-            else
-            {
-                int.TryParse(chapArg, out chapterLimit);
-            }
-        }
+        var (chapterFrom, chapterLimit) = PromptChapterRange();
 
         // Skip translation prompt for English-only sources (noveldex.io)
         bool isEnglishSource = url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
@@ -203,6 +177,7 @@ internal static class Tui
                 .BorderColor(Color.Grey)
                 .AddColumn(new TableColumn("[grey]#[/]").Centered())
                 .AddColumn("[grey]Novel[/]")
+                .AddColumn(new TableColumn("[grey]Chapters[/]").Centered())
                 .AddColumn(new TableColumn("[grey]Status[/]").Centered());
 
             for (int i = 0; i < existingQueue.Count; i++)
@@ -218,7 +193,8 @@ internal static class Tui
                     BatchStateService.NovelStatus.Failed    => "[red]✗ Failed[/]",
                     _                                       => "[yellow]● Pending[/]",
                 };
-                stateTable.AddRow($"[dim]{i + 1}[/]", displayName, statusMark);
+                string rangeText = Downloader.FormatChapterRange(n.ChapterFrom, n.ChapterLimit);
+                stateTable.AddRow($"[dim]{i + 1}[/]", displayName, $"[dim]{rangeText}[/]", statusMark);
             }
 
             AnsiConsole.Write(stateTable);
@@ -292,8 +268,17 @@ internal static class Tui
                     .AllowEmpty());
             string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
 
-            newQueue.Add(new BatchStateService.BatchNovel { Url = url, Cover = cover });
-            AnsiConsole.MarkupLine($"[green]✓ Novel #{newQueue.Count} added.[/]\n");
+            var (chapterFrom, chapterLimit) = PromptChapterRange();
+
+            newQueue.Add(new BatchStateService.BatchNovel
+            {
+                Url          = url,
+                Cover        = cover,
+                ChapterFrom  = chapterFrom,
+                ChapterLimit = chapterLimit,
+            });
+            string rangeNote = Downloader.FormatChapterRange(chapterFrom, chapterLimit);
+            AnsiConsole.MarkupLine($"[green]✓ Novel #{newQueue.Count} added[/] [dim](chapters: {rangeNote})[/].\n");
 
             var next = AnsiConsole.Prompt(
                 new SelectionPrompt<string>()
@@ -357,16 +342,19 @@ internal static class Tui
             .AddColumn(new TableColumn("[grey]#[/]").Centered())
             .AddColumn("[grey]URL[/]")
             .AddColumn("[grey]Cover[/]")
+            .AddColumn(new TableColumn("[grey]Chapters[/]").Centered())
             .AddColumn(new TableColumn("[grey]Status[/]").Centered());
 
         for (int i = 0; i < queue.Count; i++)
         {
             var n = existingStatusLabel(queue[i]);
             string displayUrl = queue[i].Url.Length > 50 ? "..." + queue[i].Url[^47..] : queue[i].Url;
+            string rangeText  = Downloader.FormatChapterRange(queue[i].ChapterFrom, queue[i].ChapterLimit);
             table.AddRow(
                 $"[dim]{i + 1}[/]",
                 $"[cyan]{Markup.Escape(displayUrl)}[/]",
                 queue[i].Cover != null ? "[green]custom[/]" : "[dim]auto[/]",
+                $"[dim]{rangeText}[/]",
                 n);
         }
 
@@ -397,12 +385,12 @@ internal static class Tui
 
             if (thisOk)
             {
-                BatchStateService.SetStatus(queue, novel.Url, BatchStateService.NovelStatus.Completed, novel.Title);
+                BatchStateService.SetStatus(queue, novel, BatchStateService.NovelStatus.Completed, novel.Title);
                 succeeded++;
             }
             else
             {
-                BatchStateService.SetStatus(queue, novel.Url, BatchStateService.NovelStatus.Failed);
+                BatchStateService.SetStatus(queue, novel, BatchStateService.NovelStatus.Failed);
                 failed++;
             }
         }
@@ -437,6 +425,20 @@ internal static class Tui
         }
     }
 
+    private static (int ChapterFrom, int ChapterLimit) PromptChapterRange()
+    {
+        string chapterInput = AnsiConsole.Prompt(
+            new TextPrompt<string>("[grey]Chapters[/] [dim](0 = all, e.g. 50 or 243-244)[/]:")
+                .DefaultValue("0")
+                .AllowEmpty()
+                .Validate(input => Downloader.TryParseChapterRange(input, out _, out _)
+                    ? ValidationResult.Success()
+                    : ValidationResult.Error("[red]Invalid format. Enter 0 for all, a count (e.g. 50), or a range (e.g. 243-244).[/]")));
+
+        Downloader.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
+        return (chapterFrom, chapterLimit);
+    }
+
     private static string existingStatusLabel(BatchStateService.BatchNovel novel) => novel.Status switch
     {
         BatchStateService.NovelStatus.Completed => "[green]✓ Done[/]",
@@ -466,7 +468,7 @@ internal static class Tui
             {
                 try
                 {
-                    book = await downloader.GatherBookInfoAsync(novel.Url, 0, novel.Cover, 0);
+                    book = await downloader.GatherBookInfoAsync(novel.Url, novel.ChapterLimit, novel.Cover, novel.ChapterFrom);
                     ctx.Status("[green]✓ Book info gathered.[/]");
                 }
                 catch (Exception ex)
@@ -477,6 +479,14 @@ internal static class Tui
             });
 
         if (book == null) return false;
+
+        if (book.Total == 0)
+        {
+            AnsiConsole.MarkupLine(
+                $"  [red]✗ No chapters found for {Markup.Escape(novel.Url)} " +
+                $"(requested: {Downloader.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)}).[/]");
+            return false;
+        }
 
         // Persist the resolved title so the status table looks nice on resume
         if (string.IsNullOrWhiteSpace(novel.Title))
@@ -490,8 +500,11 @@ internal static class Tui
         int savedCount        = CheckpointService.CountSaved(checkpointPath);
 
         string display = Markup.Escape(book.TitleEn ?? book.Title);
+        string rangeLabel = (novel.ChapterFrom > 0 || novel.ChapterLimit > 0)
+            ? $" [dim](range: {Downloader.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)})[/]"
+            : "";
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [bold white]{display}[/]");
-        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [dim]{book.Total}[/]" +
+        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [dim]{book.Total}[/]{rangeLabel}" +
             (savedCount > 0 ? $"  [yellow]({savedCount} already saved — resuming)[/]" : ""));
         AnsiConsole.WriteLine();
 
