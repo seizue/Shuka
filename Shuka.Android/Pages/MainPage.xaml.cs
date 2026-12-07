@@ -78,8 +78,17 @@ public partial class MainPage : ContentPage
                 TranslateSwitch.IsToggled = false;
                 UpdateTranslateOptionUi(false);
             }
+
+            // Persist draft on every keystroke so a force-kill doesn't lose it
+            Preferences.Default.Set("draft_url", e.NewTextValue ?? "");
         };
-        CoverEntry.TextChanged += (_, e) => CoverClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
+        CoverEntry.TextChanged += (_, e) =>
+        {
+            CoverClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
+            Preferences.Default.Set("draft_cover", e.NewTextValue ?? "");
+        };
+        ChaptersEntry.TextChanged += (_, e) =>
+            Preferences.Default.Set("draft_chapters", e.NewTextValue ?? "0");
         GlobalSearchEntry.TextChanged += (_, e) =>
             GlobalSearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
 
