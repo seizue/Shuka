@@ -186,6 +186,72 @@ internal static class Tui
         AnsiConsole.Clear();
         RenderHeader();
         AnsiConsole.MarkupLine("[bold yellow]  Batch Download[/]\n");
+
+        // ── Check for a resumable batch ──────────────────────────────────────
+        var existingQueue = BatchStateService.Load();
+        if (BatchStateService.HasResumableBatch(existingQueue))
+        {
+            int total     = existingQueue.Count;
+            int completed = existingQueue.Count(n => n.Status == BatchStateService.NovelStatus.Completed);
+            int pending   = existingQueue.Count(n => n.Status != BatchStateService.NovelStatus.Completed);
+
+            AnsiConsole.MarkupLine($"  [yellow]⏸  An unfinished batch was found:[/] [bold]{completed}/{total}[/] completed, [bold]{pending}[/] remaining.\n");
+
+            // Show the saved queue as a quick status table
+            var stateTable = new Table()
+                .Border(TableBorder.Rounded)
+                .BorderColor(Color.Grey)
+                .AddColumn(new TableColumn("[grey]#[/]").Centered())
+                .AddColumn("[grey]Novel[/]")
+                .AddColumn(new TableColumn("[grey]Status[/]").Centered());
+
+            for (int i = 0; i < existingQueue.Count; i++)
+            {
+                var n = existingQueue[i];
+                string displayUrl  = n.Url.Length > 55 ? "..." + n.Url[^52..] : n.Url;
+                string displayName = !string.IsNullOrWhiteSpace(n.Title)
+                    ? Markup.Escape(n.Title)
+                    : $"[dim]{Markup.Escape(displayUrl)}[/]";
+                string statusMark  = n.Status switch
+                {
+                    BatchStateService.NovelStatus.Completed => "[green]✓ Done[/]",
+                    BatchStateService.NovelStatus.Failed    => "[red]✗ Failed[/]",
+                    _                                       => "[yellow]● Pending[/]",
+                };
+                stateTable.AddRow($"[dim]{i + 1}[/]", displayName, statusMark);
+            }
+
+            AnsiConsole.Write(stateTable);
+            AnsiConsole.WriteLine();
+
+            var resumeAction = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("[grey]What would you like to do?[/]")
+                    .HighlightStyle(new Style(Color.IndianRed1))
+                    .AddChoices(
+                        $"Resume batch ({pending} remaining)",
+                        "Start a new batch (discard saved state)",
+                        "Back to menu"));
+
+            if (resumeAction == "Back to menu") return;
+
+            if (resumeAction.StartsWith("Resume"))
+            {
+                // Reset any Failed back to Pending so they're retried
+                foreach (var n in existingQueue.Where(n => n.Status == BatchStateService.NovelStatus.Failed))
+                    n.Status = BatchStateService.NovelStatus.Pending;
+                BatchStateService.Save(existingQueue);
+
+                await RunBatchQueueAsync(downloader, existingQueue, defaultTranslate, isResume: true);
+                return;
+            }
+
+            // "Start a new batch" — discard old state and fall through to queue-building
+            BatchStateService.Clear();
+            existingQueue.Clear();
+        }
+
+        // ── Build a new queue ────────────────────────────────────────────────
         AnsiConsole.MarkupLine("[grey]Add novels one by one, then start downloading.[/]\n");
 
         var action = AnsiConsole.Prompt(
@@ -196,21 +262,20 @@ internal static class Tui
 
         if (action == "Back to menu") return;
 
-        var queue = new List<(string Url, string? Cover)>();
+        var newQueue = new List<BatchStateService.BatchNovel>();
 
         while (true)
         {
-            AnsiConsole.MarkupLine($"[dim]--- Novel #{queue.Count + 1} ---[/]");
+            AnsiConsole.MarkupLine($"[dim]--- Novel #{newQueue.Count + 1} ---[/]");
 
             string url = AnsiConsole.Prompt(
-                new TextPrompt<string>("[cyan]Novel URL[/] [dim](blank = back to menu)[/]:")
+                new TextPrompt<string>("[cyan]Novel URL[/] [dim](blank = done adding)[/]:")
                     .AllowEmpty()).Trim();
 
             if (string.IsNullOrWhiteSpace(url))
             {
-                if (queue.Count == 0)
+                if (newQueue.Count == 0)
                 {
-                    // Nothing queued — offer to go back or exit
                     var empty = AnsiConsole.Prompt(
                         new SelectionPrompt<string>()
                             .Title("[grey]No novels added. What would you like to do?[/]")
@@ -227,16 +292,16 @@ internal static class Tui
                     .AllowEmpty());
             string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
 
-            queue.Add((url, cover));
-            AnsiConsole.MarkupLine($"[green]✓ Novel #{queue.Count} added.[/]\n");
+            newQueue.Add(new BatchStateService.BatchNovel { Url = url, Cover = cover });
+            AnsiConsole.MarkupLine($"[green]✓ Novel #{newQueue.Count} added.[/]\n");
 
             var next = AnsiConsole.Prompt(
                 new SelectionPrompt<string>()
-                    .Title($"[grey]{queue.Count} novel(s) queued. What next?[/]")
+                    .Title($"[grey]{newQueue.Count} novel(s) queued. What next?[/]")
                     .HighlightStyle(new Style(Color.IndianRed1))
                     .AddChoices(
                         "Add another novel",
-                        $"Start downloading ({queue.Count} queued)",
+                        $"Start downloading ({newQueue.Count} queued)",
                         "Back to menu",
                         "Cancel"));
 
@@ -245,9 +310,27 @@ internal static class Tui
             if (next == "Cancel") return;
         }
 
-        if (queue.Count == 0) return;
+        if (newQueue.Count == 0) return;
 
-        // Check if all URLs are from English-only sources (noveldex.io)
+        // Persist queue immediately so it can be resumed if the process dies during setup
+        BatchStateService.Save(newQueue);
+        await RunBatchQueueAsync(downloader, newQueue, defaultTranslate, isResume: false);
+    }
+
+    /// <summary>
+    /// Runs (or resumes) a saved batch queue. Novels whose status is already
+    /// <see cref="BatchStateService.NovelStatus.Completed"/> are skipped.
+    /// Progress is persisted after every novel so an interruption never loses work.
+    /// </summary>
+    private static async Task RunBatchQueueAsync(
+        Downloader downloader,
+        List<BatchStateService.BatchNovel> queue,
+        bool defaultTranslate,
+        bool isResume)
+    {
+        AnsiConsole.WriteLine();
+
+        // ── Translation preference ───────────────────────────────────────────
         bool allEnglishSources = queue.All(q => q.Url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase));
         bool translate;
         if (allEnglishSources)
@@ -261,39 +344,85 @@ internal static class Tui
                 .Title("[grey]Translation behavior for batch?[/]")
                 .HighlightStyle(new Style(Color.IndianRed1))
                 .AddChoices("Translate to English", "Keep original (no translation)");
-
             translatePrompt.DefaultValue(defaultTranslate ? "Translate to English" : "Keep original (no translation)");
-
-            var translateChoice = AnsiConsole.Prompt(translatePrompt);
-            translate = translateChoice == "Translate to English";
+            translate = AnsiConsole.Prompt(translatePrompt) == "Translate to English";
         }
 
         AnsiConsole.WriteLine();
 
-        // Show queue summary
+        // ── Queue summary table ──────────────────────────────────────────────
         var table = new Table()
             .Border(TableBorder.Rounded)
             .BorderColor(Color.Grey)
             .AddColumn(new TableColumn("[grey]#[/]").Centered())
             .AddColumn("[grey]URL[/]")
-            .AddColumn("[grey]Cover[/]");
+            .AddColumn("[grey]Cover[/]")
+            .AddColumn(new TableColumn("[grey]Status[/]").Centered());
 
         for (int i = 0; i < queue.Count; i++)
+        {
+            var n = existingStatusLabel(queue[i]);
+            string displayUrl = queue[i].Url.Length > 50 ? "..." + queue[i].Url[^47..] : queue[i].Url;
             table.AddRow(
                 $"[dim]{i + 1}[/]",
-                $"[cyan]{Markup.Escape(queue[i].Url)}[/]",
-                queue[i].Cover != null ? "[green]custom[/]" : "[dim]auto[/]");
+                $"[cyan]{Markup.Escape(displayUrl)}[/]",
+                queue[i].Cover != null ? "[green]custom[/]" : "[dim]auto[/]",
+                n);
+        }
 
         AnsiConsole.Write(table);
         AnsiConsole.WriteLine();
 
+        int total     = queue.Count;
+        int skipped   = 0;
+        int succeeded = 0;
+        int failed    = 0;
+
         for (int i = 0; i < queue.Count; i++)
         {
-            AnsiConsole.MarkupLine($"[bold]\n[[{i + 1}/{queue.Count}]] Downloading...[/]");
-            await RunDownloadAsync(downloader, queue[i].Url, 0, queue[i].Cover, translate, 0, _settings);
+            var novel = queue[i];
+
+            // Skip already-completed novels
+            if (novel.Status == BatchStateService.NovelStatus.Completed)
+            {
+                string skipName = !string.IsNullOrWhiteSpace(novel.Title) ? novel.Title : novel.Url;
+                AnsiConsole.MarkupLine($"\n[[{i + 1}/{total}]] [green]✓ Already done — skipping[/] [dim]{Markup.Escape(skipName)}[/]");
+                skipped++;
+                continue;
+            }
+
+            AnsiConsole.MarkupLine($"[bold]\n[[{i + 1}/{total}]] Downloading...[/]");
+
+            bool thisOk = await RunBatchItemAsync(downloader, novel, queue, translate);
+
+            if (thisOk)
+            {
+                BatchStateService.SetStatus(queue, novel.Url, BatchStateService.NovelStatus.Completed, novel.Title);
+                succeeded++;
+            }
+            else
+            {
+                BatchStateService.SetStatus(queue, novel.Url, BatchStateService.NovelStatus.Failed);
+                failed++;
+            }
         }
 
-        AnsiConsole.MarkupLine("\n[green]✓ Batch complete! Check your Downloads folder.[/]");
+        // ── Summary ──────────────────────────────────────────────────────────
+        AnsiConsole.WriteLine();
+
+        if (failed == 0)
+        {
+            AnsiConsole.MarkupLine("[green]✓ Batch complete! Check your Downloads folder.[/]");
+            BatchStateService.Clear(); // all done, clean up state file
+        }
+        else
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]⚠  Batch finished with {failed} failure(s).[/]  " +
+                $"[green]{succeeded} succeeded[/], [red]{failed} failed[/]" +
+                (skipped > 0 ? $", [dim]{skipped} skipped[/]" : "") + ".\n");
+            AnsiConsole.MarkupLine("[dim]The failed novel(s) are saved. Select \"Batch download\" from the menu to retry them.[/]");
+        }
 
         var after = AnsiConsole.Prompt(
             new SelectionPrompt<string>()
@@ -306,7 +435,122 @@ internal static class Tui
             AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
             Environment.Exit(0);
         }
-        // "Back to menu" — just return, RunAsync loop will redraw the menu
+    }
+
+    private static string existingStatusLabel(BatchStateService.BatchNovel novel) => novel.Status switch
+    {
+        BatchStateService.NovelStatus.Completed => "[green]✓ Done[/]",
+        BatchStateService.NovelStatus.Failed    => "[red]✗ Failed[/]",
+        _                                       => "[yellow]● Pending[/]",
+    };
+
+    /// <summary>
+    /// Downloads a single novel in a batch. Returns true on success (EPUB written),
+    /// false if any error occurred or the user cancelled.
+    /// Unlike the interactive single-download path the batch item does not prompt
+    /// "Resume / Start fresh" — it always resumes from the chapter checkpoint if
+    /// one exists, since the whole point of batch resume is hands-off recovery.
+    /// </summary>
+    private static async Task<bool> RunBatchItemAsync(
+        Downloader downloader,
+        BatchStateService.BatchNovel novel,
+        List<BatchStateService.BatchNovel> queue,
+        bool translate)
+    {
+        BookInfo? book = null;
+
+        await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .SpinnerStyle(Style.Parse("indianred1"))
+            .StartAsync($"[grey]Fetching[/] [dim]{Markup.Escape(novel.Url)}[/]", async ctx =>
+            {
+                try
+                {
+                    book = await downloader.GatherBookInfoAsync(novel.Url, 0, novel.Cover, 0);
+                    ctx.Status("[green]✓ Book info gathered.[/]");
+                }
+                catch (Exception ex)
+                {
+                    AnsiConsole.MarkupLine($"[red]  ✗ Fetch failed: {Markup.Escape(ex.Message)}[/]");
+                    PrintCloudflareHelp(novel.Url);
+                }
+            });
+
+        if (book == null) return false;
+
+        // Persist the resolved title so the status table looks nice on resume
+        if (string.IsNullOrWhiteSpace(novel.Title))
+        {
+            novel.Title = book.TitleEn ?? book.Title;
+            BatchStateService.Save(queue);
+        }
+
+        string cacheDir       = Path.Combine(Path.GetTempPath(), "ShukaCache");
+        string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
+        int savedCount        = CheckpointService.CountSaved(checkpointPath);
+
+        string display = Markup.Escape(book.TitleEn ?? book.Title);
+        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [bold white]{display}[/]");
+        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [dim]{book.Total}[/]" +
+            (savedCount > 0 ? $"  [yellow]({savedCount} already saved — resuming)[/]" : ""));
+        AnsiConsole.WriteLine();
+
+        bool success = false;
+        bool downloadComplete = false;
+        Exception? downloadError = null;
+
+        using var pauseCts = new CancellationTokenSource();
+
+        try
+        {
+            await AnsiConsole.Progress()
+                .AutoClear(false)
+                .HideCompleted(false)
+                .Columns(
+                    new TaskDescriptionColumn(),
+                    new ProgressBarColumn().FinishedStyle(Style.Parse("green")),
+                    new PercentageColumn(),
+                    new SpinnerColumn(Spinner.Known.Dots) { Style = Style.Parse("indianred1") })
+                .StartAsync(async ctx =>
+                {
+                    var task = ctx.AddTask(
+                        $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/]",
+                        maxValue: book.Total);
+
+                    await downloader.ProcessBookAsync(book, null,
+                        onProgress: (current, total, msg) =>
+                        {
+                            task.Value       = current;
+                            task.Description = $"[cyan]{Markup.Escape(book.TitleEn ?? book.Title)}[/] [dim]{Markup.Escape(msg)}[/]";
+                        },
+                        translate,
+                        pauseCts.Token);
+
+                    task.Value       = book.Total;
+                    task.Description = $"[green]✓ {Markup.Escape(book.TitleEn ?? book.Title)}[/]";
+                    downloadComplete = true;
+                });
+        }
+        catch (Exception ex)
+        {
+            downloadError = ex;
+        }
+
+        if (!pauseCts.IsCancellationRequested)
+            pauseCts.Cancel();
+
+        if (downloadComplete)
+        {
+            AnsiConsole.MarkupLine($"  [green]✓ Done:[/] [dim]{display}[/]");
+            success = true;
+        }
+        else if (downloadError != null)
+        {
+            AnsiConsole.MarkupLine($"  [red]✗ Error:[/] {Markup.Escape(downloadError.Message)}");
+            PrintCloudflareHelp(novel.Url);
+        }
+
+        return success;
     }
 
     // ── EPUB from checkpoint ───────────────────────────────────────────────────

@@ -170,19 +170,53 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     for (int i = 0; i < books.Count; i++)
     {
         var b = books[i];
+        string done = Downloader.IsEpubAlreadyDownloaded(b) ? "  [already downloaded]" : "";
         Console.WriteLine($"  [{i + 1}] {b.Title} by {b.Author} — {b.Total} chapters" +
-                          $" — cover: {(b.CoverUrl != null ? "found" : "none")}");
+                          $" — cover: {(b.CoverUrl != null ? "found" : "none")} {done}");
     }
     Console.WriteLine();
 
     Console.WriteLine("=== Phase 2: Downloading & building EPUBs ===");
+    int completed = 0, skippedDone = 0, failedCount = 0;
+    var failedBooks = new List<BookInfo>();
     for (int i = 0; i < books.Count; i++)
     {
+        var b = books[i];
+
+        // Skip novels whose EPUB already exists — completed in a previous run.
+        // Partially-downloaded novels are NOT skipped here: their chapter
+        // checkpoints resume automatically inside ProcessBookAsync.
+        if (Downloader.IsEpubAlreadyDownloaded(b))
+        {
+            Console.WriteLine($"\n[{i + 1}/{books.Count}] [skip] {b.Title} — EPUB already exists (previously completed)");
+            skippedDone++;
+            continue;
+        }
+
         Console.WriteLine($"\n[{i + 1}/{books.Count}]");
-        try   { await downloader.ProcessBookAsync(books[i], null, translate); }
-        catch (Exception ex) { Console.WriteLine($"  [error] {books[i].Title}: {ex.Message}"); }
+        try
+        {
+            await downloader.ProcessBookAsync(b, null, translate);
+            completed++;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  [error] {books[i].Title}: {ex.Message}");
+            failedCount++;
+            failedBooks.Add(b);
+        }
     }
+
     Console.WriteLine("\nBatch complete.");
+    Console.WriteLine($"  Downloaded: {completed}   Already done (skipped): {skippedDone}   Failed: {failedCount}");
+    if (failedBooks.Count > 0)
+    {
+        Console.WriteLine("\nFailed novel(s):");
+        foreach (var fb in failedBooks)
+            Console.WriteLine($"  - {fb.Title}  ({fb.IndexUrl})");
+        Console.WriteLine("\nRe-run the same --batch command to retry the failed novel(s).");
+        Console.WriteLine("Completed novels are skipped automatically; interrupted ones resume from their checkpoints.");
+    }
     return;
 }
 

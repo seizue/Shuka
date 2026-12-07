@@ -712,7 +712,8 @@ internal sealed class Downloader
         return null;
     }
 
-    private static string BuildOutputPath(BookInfo book, string? outFile)
+    /// <summary>Computes the EPUB output path for a book (used to detect already-completed downloads).</summary>
+    public static string BuildOutputPath(BookInfo book, string? outFile)
     {
         if (outFile != null) return outFile;
         string safeName = Regex.Replace(book.TitleEn ?? book.Title,
@@ -724,6 +725,17 @@ internal sealed class Downloader
         string downloads = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         return Path.Combine(downloads, fileName);
+    }
+
+    /// <summary>
+    /// True when the final EPUB for this book already exists in the Downloads folder —
+    /// i.e. the novel was already downloaded successfully. Used by batch mode to
+    /// skip completed novels on resume.
+    /// </summary>
+    public static bool IsEpubAlreadyDownloaded(BookInfo book, string? outFile = null)
+    {
+        try { return File.Exists(BuildOutputPath(book, outFile)); }
+        catch { return false; }
     }
 
     private static string BuildSampleOutputPath(string title, string titleEn, string? outFile, int chapterCount)
