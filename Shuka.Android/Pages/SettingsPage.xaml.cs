@@ -1089,7 +1089,10 @@ public partial class SettingsPage : ContentPage
                     histAdded++;
                 }
                 if (toAdd.Count > 0)
+                {
+                    await HistoryService.Instance.UnDismissRangeAsync(toAdd);
                     await HistoryService.Instance.SaveAsync();
+                }
             }
 
             // Downloads — merge queue items not already present (by URL)

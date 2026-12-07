@@ -44,8 +44,26 @@ public class HistoryService
     private static string HistoryFile =>
         Path.Combine(FileSystem.AppDataDirectory, "history.json");
 
+    private static string DismissedFile =>
+        Path.Combine(FileSystem.AppDataDirectory, "history_dismissed.json");
+
+    private const string ExternalDismissedBackupFileName = ".shuka_history_dismissed_backup.json";
+
     private static string CoversDir =>
         Path.Combine(FileSystem.AppDataDirectory, "covers");
+
+    private sealed class DismissedHistoryState
+    {
+        public List<string> Urls { get; set; } = new();
+        public List<string> Paths { get; set; } = new();
+        public bool ClearedAll { get; set; }
+    }
+
+    private readonly HashSet<string> _dismissedUrls  = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _dismissedPaths = new(StringComparer.OrdinalIgnoreCase);
+    private bool _clearedAll;
+    private readonly object _dismissedMemLock = new();
+    private readonly SemaphoreSlim _dismissedSaveLock = new(1, 1);
 
     /// <summary>
     /// Returns all directories where EPUBs and backups can be stored
@@ -107,6 +125,8 @@ public class HistoryService
     public async Task AddAsync(DownloadItem item)
     {
         if (item.Status != DownloadStatus.Completed) return;
+
+        await UnDismissAsync(item.Url, item.EpubPath);
 
         // Check for an existing entry by URL only — EpubPath can change between runs
         var existing = Entries.FirstOrDefault(e =>
@@ -192,22 +212,36 @@ public class HistoryService
     /// <summary>Remove a single entry and delete its cached cover.</summary>
     public async Task RemoveAsync(HistoryEntry entry)
     {
-        MainThread.BeginInvokeOnMainThread(() => Entries.Remove(entry));
+        await RemoveRangeAsync([entry]);
+    }
 
-        // Delete cached cover
-        if (!string.IsNullOrWhiteSpace(entry.CoverLocalPath))
+    /// <summary>Remove multiple entries in one collection update and delete their cached covers.</summary>
+    public async Task RemoveRangeAsync(IEnumerable<HistoryEntry> entries)
+    {
+        var toRemove = entries?.Where(e => e != null).ToList();
+        if (toRemove == null || toRemove.Count == 0) return;
+
+        await MainThread.InvokeOnMainThreadAsync(() => Entries.RemoveRange(toRemove));
+
+        RecordDismissed(toRemove, clearedAll: false);
+
+        foreach (var entry in toRemove)
         {
-            lock (_coverImageLock)
+            if (!string.IsNullOrWhiteSpace(entry.CoverLocalPath))
             {
-                _coverImageCache.Remove(entry.CoverLocalPath);
-            }
+                lock (_coverImageLock)
+                {
+                    _coverImageCache.Remove(entry.CoverLocalPath);
+                }
 
-            if (File.Exists(entry.CoverLocalPath))
-            {
-                try { File.Delete(entry.CoverLocalPath); } catch { }
+                if (File.Exists(entry.CoverLocalPath))
+                {
+                    try { File.Delete(entry.CoverLocalPath); } catch { }
+                }
             }
         }
 
+        await SaveDismissedAsync();
         await SaveAsync();
     }
 
@@ -215,7 +249,9 @@ public class HistoryService
     public async Task ClearAllAsync()
     {
         var entries = Entries.ToList();
-        MainThread.BeginInvokeOnMainThread(() => Entries.Clear());
+        await MainThread.InvokeOnMainThreadAsync(() => Entries.Clear());
+
+        RecordDismissed(entries, clearedAll: true);
 
         lock (_coverImageLock)
         {
@@ -231,7 +267,217 @@ public class HistoryService
             }
         }
 
+        await SaveDismissedAsync();
         await SaveAsync();
+    }
+
+    /// <summary>
+    /// True if the user previously deleted or cleared this novel from History.
+    /// Used on startup so completed items in Downloads are not re-added to History.
+    /// </summary>
+    public bool IsDismissed(string? url, string? epubPath = null)
+    {
+        lock (_dismissedMemLock)
+        {
+            if (!string.IsNullOrWhiteSpace(url) && _dismissedUrls.Contains(url.Trim()))
+                return true;
+
+            if (!string.IsNullOrWhiteSpace(epubPath))
+            {
+                string trimmedPath = epubPath.Trim();
+                if (_dismissedPaths.Contains(trimmedPath))
+                    return true;
+
+                try
+                {
+                    string fsPath = Shuka.Android.Platforms.Android.EpubOpener.PreferFilesystemPath(trimmedPath);
+                    if (!string.IsNullOrWhiteSpace(fsPath) && _dismissedPaths.Contains(fsPath.Trim()))
+                        return true;
+                }
+                catch { }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>Clears dismissal state for a restored or re-downloaded novel.</summary>
+    public async Task UnDismissAsync(string? url, string? epubPath = null)
+    {
+        bool changed = RemoveFromDismissedSet(url, epubPath);
+        if (changed)
+            await SaveDismissedAsync();
+    }
+
+    /// <summary>Clears dismissal state for a batch of restored history entries.</summary>
+    public async Task UnDismissRangeAsync(IEnumerable<HistoryEntry> entries)
+    {
+        if (entries == null) return;
+        bool changed = false;
+        foreach (var entry in entries)
+        {
+            if (RemoveFromDismissedSet(entry.Url, entry.EpubPath))
+                changed = true;
+        }
+        if (changed)
+            await SaveDismissedAsync();
+    }
+
+    private void RecordDismissed(IEnumerable<HistoryEntry> entries, bool clearedAll)
+    {
+        lock (_dismissedMemLock)
+        {
+            if (clearedAll)
+                _clearedAll = true;
+
+            foreach (var entry in entries)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.Url))
+                    _dismissedUrls.Add(entry.Url.Trim());
+
+                if (!string.IsNullOrWhiteSpace(entry.EpubPath))
+                {
+                    string trimmed = entry.EpubPath.Trim();
+                    _dismissedPaths.Add(trimmed);
+                    try
+                    {
+                        string fsPath = Shuka.Android.Platforms.Android.EpubOpener.PreferFilesystemPath(trimmed);
+                        if (!string.IsNullOrWhiteSpace(fsPath))
+                            _dismissedPaths.Add(fsPath.Trim());
+                    }
+                    catch { }
+                }
+            }
+        }
+    }
+
+    private bool RemoveFromDismissedSet(string? url, string? epubPath)
+    {
+        bool changed = false;
+        lock (_dismissedMemLock)
+        {
+            if (_clearedAll)
+            {
+                _clearedAll = false;
+                changed = true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(url) && _dismissedUrls.Remove(url.Trim()))
+                changed = true;
+
+            if (!string.IsNullOrWhiteSpace(epubPath))
+            {
+                string trimmed = epubPath.Trim();
+                if (_dismissedPaths.Remove(trimmed))
+                    changed = true;
+                try
+                {
+                    string fsPath = Shuka.Android.Platforms.Android.EpubOpener.PreferFilesystemPath(trimmed);
+                    if (!string.IsNullOrWhiteSpace(fsPath) && _dismissedPaths.Remove(fsPath.Trim()))
+                        changed = true;
+                }
+                catch { }
+            }
+        }
+        return changed;
+    }
+
+    private async Task LoadDismissedAsync()
+    {
+        try
+        {
+            string? json = null;
+            if (File.Exists(DismissedFile))
+            {
+                json = await File.ReadAllTextAsync(DismissedFile);
+            }
+            else
+            {
+                foreach (string dir in GetExternalBackupDirs())
+                {
+                    try
+                    {
+                        string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
+                        if (File.Exists(backupPath))
+                        {
+                            json = await File.ReadAllTextAsync(backupPath);
+                            if (!string.IsNullOrWhiteSpace(json))
+                            {
+                                await File.WriteAllTextAsync(DismissedFile, json);
+                                break;
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(json)) return;
+
+            var state = JsonSerializer.Deserialize<DismissedHistoryState>(json);
+            if (state == null) return;
+
+            lock (_dismissedMemLock)
+            {
+                _clearedAll = state.ClearedAll;
+                foreach (var url in state.Urls)
+                {
+                    if (!string.IsNullOrWhiteSpace(url))
+                        _dismissedUrls.Add(url.Trim());
+                }
+                foreach (var path in state.Paths)
+                {
+                    if (!string.IsNullOrWhiteSpace(path))
+                        _dismissedPaths.Add(path.Trim());
+                }
+            }
+        }
+        catch { }
+    }
+
+    private async Task SaveDismissedAsync()
+    {
+        await _dismissedSaveLock.WaitAsync();
+        try
+        {
+            DismissedHistoryState state;
+            lock (_dismissedMemLock)
+            {
+                state = new DismissedHistoryState
+                {
+                    Urls       = _dismissedUrls.ToList(),
+                    Paths      = _dismissedPaths.ToList(),
+                    ClearedAll = _clearedAll,
+                };
+            }
+
+            bool hasData = state.ClearedAll || state.Urls.Count > 0 || state.Paths.Count > 0;
+            string json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = false });
+
+            if (hasData)
+                await File.WriteAllTextAsync(DismissedFile, json);
+            else if (File.Exists(DismissedFile))
+                File.Delete(DismissedFile);
+
+            try
+            {
+                foreach (string dir in GetExternalBackupDirs())
+                {
+                    try
+                    {
+                        string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
+                        if (hasData)
+                            await File.WriteAllTextAsync(backupPath, json);
+                        else if (File.Exists(backupPath))
+                            File.Delete(backupPath);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+        catch { }
+        finally { _dismissedSaveLock.Release(); }
     }
 
     // ── Persistence ───────────────────────────────────────────────────────────
@@ -241,13 +487,15 @@ public class HistoryService
         try
         {
             Directory.CreateDirectory(CoversDir);
+            await LoadDismissedAsync();
 
+            bool historyFileExisted = File.Exists(HistoryFile);
             string? json = null;
-            if (File.Exists(HistoryFile))
+            if (historyFileExisted)
             {
                 json = await File.ReadAllTextAsync(HistoryFile);
             }
-            else
+            else if (!_clearedAll)
             {
                 // Restore from external backup across any known download directory (custom or default)
                 foreach (string dir in GetExternalBackupDirs())
@@ -277,10 +525,13 @@ public class HistoryService
 
             bool needsSave = false;
 
-            // Fallback: If still no entries, scan download directories for existing EPUBs to auto-reconstruct history
-            if (list == null || list.Count == 0)
+            // Fallback: On a true fresh install (no history.json yet and not cleared by user),
+            // scan download directories for existing EPUBs to auto-reconstruct history.
+            if (!historyFileExisted && !_clearedAll && (list == null || list.Count == 0))
             {
-                list = ReconstructHistoryFromEpubFiles();
+                list = ReconstructHistoryFromEpubFiles()
+                    .Where(e => !IsDismissed(e.Url, e.EpubPath))
+                    .ToList();
                 if (list.Count > 0)
                     needsSave = true;
             }

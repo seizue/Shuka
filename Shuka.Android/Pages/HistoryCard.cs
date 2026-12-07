@@ -13,11 +13,20 @@ public class HistoryCard : ContentView
     public event Action<HistoryEntry>? LongPressRequested;
 
     private readonly HistoryEntry _entry;
+    private readonly bool _isCompact;
+    private readonly bool _fileExists;
+    private readonly Border _card;
+    private readonly Border _checkOverlay;
+    private bool _isLongPress;
+
+    public HistoryEntry Entry => _entry;
 
     public HistoryCard(HistoryEntry entry, bool isCompact, bool isSelected = false)
     {
         _entry = entry;
+        _isCompact = isCompact;
         bool fileExists = entry.IsFileAvailable;
+        _fileExists = fileExists;
         bool hasCover = entry.IsCoverAvailable &&
                         !string.IsNullOrWhiteSpace(entry.CoverLocalPath) &&
                         File.Exists(entry.CoverLocalPath);
@@ -111,146 +120,24 @@ public class HistoryCard : ContentView
             });
 
             // Checkmark overlay (top-left, visible when selected)
-            var checkLabel = new Label
-            {
-                Text              = "\uE876",
-                FontFamily        = "MaterialSymbols",
-                FontSize          = 14,
-                TextColor         = Colors.White,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions   = LayoutOptions.Center,
-            };
-
-            var checkOverlay = new Border
-            {
-                StrokeThickness   = 0,
-                BackgroundColor   = Color.FromRgba(0, 0, 0, 160),
-                StrokeShape       = new Microsoft.Maui.Controls.Shapes.Ellipse(),
-                WidthRequest      = 24,
-                HeightRequest     = 24,
-                HorizontalOptions = LayoutOptions.Start,
-                VerticalOptions   = LayoutOptions.Start,
-                Margin            = new Thickness(4),
-                Content           = checkLabel,
-                IsVisible         = isSelected,
-            };
+            _checkOverlay = CreateCheckOverlay(isSelected);
 
             var cardGrid = new Grid();
             cardGrid.Add(coverView);
             cardGrid.Add(titleOverlay);
             cardGrid.Add(moreBtn);
-            cardGrid.Add(checkOverlay);
+            cardGrid.Add(_checkOverlay);
 
-            var card = new Border
+            _card = new Border
             {
-                StrokeThickness = isSelected ? 3 : 1,
                 StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Padding         = new Thickness(0),
                 Content         = cardGrid,
             };
-            card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-            if (isSelected)
-                card.SetDynamicResource(Border.StrokeProperty, "AccentLight");
-            else if (fileExists)
-                card.SetDynamicResource(Border.StrokeProperty, "Stroke");
-            else
-                card.SetDynamicResource(Border.StrokeProperty, "Warning");
+            SetSelected(isSelected);
+            AttachCardGestures(_card);
 
-            card.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(async () =>
-                {
-                    await card.ScaleToAsync(0.95, 60, Easing.CubicOut);
-                    await card.ScaleToAsync(1.0,  60, Easing.SpringOut);
-                    OpenRequested?.Invoke(_entry);
-                })
-            });
-
-            // Long-press gesture recognizer
-            CancellationTokenSource? lpCts = null;
-            Point pressStartPoint = Point.Zero;
-            var pointerGesture = new PointerGestureRecognizer();
-
-            pointerGesture.PointerPressed += async (s, e) =>
-            {
-                try
-                {
-                    lpCts?.Cancel();
-                    lpCts?.Dispose();
-                    var pt = e.GetPosition(card);
-                    pressStartPoint = pt ?? Point.Zero;
-
-                    var cts = new CancellationTokenSource();
-                    lpCts = cts;
-
-                    try
-                    {
-                        await Task.Delay(600, cts.Token);
-
-#if ANDROID
-#pragma warning disable CA1416
-                        try
-                        {
-                            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
-                            {
-                                var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
-                                var vib = vm?.DefaultVibrator;
-                                if (vib?.HasVibrator == true)
-                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-                            }
-                            else
-                            {
-#pragma warning disable CA1422
-                                var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
-                                if (vib?.HasVibrator == true)
-                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-#pragma warning restore CA1422
-                            }
-                        }
-                        catch { }
-#pragma warning restore CA1416
-#endif
-
-                        MainThread.BeginInvokeOnMainThread(() =>
-                        {
-                            LongPressRequested?.Invoke(_entry);
-                        });
-                    }
-                    catch (OperationCanceledException) { }
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed compact: {ex.Message}");
-                }
-            };
-
-            void CancelLpCompact()
-            {
-                try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
-                catch { }
-            }
-
-            pointerGesture.PointerMoved += (s, e) =>
-            {
-                var cur = e.GetPosition(card);
-                if (cur.HasValue)
-                {
-                    double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
-                    double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
-                    if (dx > 8 || dy > 8) CancelLpCompact();
-                }
-                else
-                {
-                    CancelLpCompact();
-                }
-            };
-
-            pointerGesture.PointerExited   += (s, e) => CancelLpCompact();
-            pointerGesture.PointerReleased += (s, e) => CancelLpCompact();
-
-            card.GestureRecognizers.Add(pointerGesture);
-
-            Content = card;
+            Content = _card;
         }
         else
         {
@@ -389,6 +276,16 @@ public class HistoryCard : ContentView
                 })
             });
 
+            _checkOverlay = CreateCheckOverlay(isSelected);
+            var coverContainer = new Grid
+            {
+                WidthRequest    = 60,
+                HeightRequest   = 90,
+                VerticalOptions = LayoutOptions.Center,
+            };
+            coverContainer.Add(coverView);
+            coverContainer.Add(_checkOverlay);
+
             var contentGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitionCollection
@@ -400,120 +297,166 @@ public class HistoryCard : ContentView
                 ColumnSpacing = 14,
                 Padding       = new Thickness(12),
             };
-            contentGrid.Add(coverView,   0, 0);
-            contentGrid.Add(textStack,   1, 0);
-            contentGrid.Add(moreBtn,     2, 0);
+            contentGrid.Add(coverContainer, 0, 0);
+            contentGrid.Add(textStack,      1, 0);
+            contentGrid.Add(moreBtn,        2, 0);
 
-            var card = new Border
+            _card = new Border
             {
-                StrokeThickness = isSelected ? 3 : 1,
                 StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
                 Padding         = new Thickness(0),
                 Content         = contentGrid,
             };
-            card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-            if (isSelected)
-                card.SetDynamicResource(Border.StrokeProperty, "AccentLight");
-            else if (fileExists)
-                card.SetDynamicResource(Border.StrokeProperty, "Stroke");
-            else
-                card.SetDynamicResource(Border.StrokeProperty, "Warning");
+            SetSelected(isSelected);
+            AttachCardGestures(_card);
 
-            card.GestureRecognizers.Add(new TapGestureRecognizer
+            Content = _card;
+        }
+    }
+
+    public void SetSelected(bool isSelected)
+    {
+        _checkOverlay.IsVisible = isSelected;
+        _card.StrokeThickness   = isSelected ? 3 : 1;
+        _card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+
+        if (isSelected)
+            _card.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+        else if (_fileExists)
+            _card.SetDynamicResource(Border.StrokeProperty, "Stroke");
+        else
+            _card.SetDynamicResource(Border.StrokeProperty, "Warning");
+    }
+
+    private static Border CreateCheckOverlay(bool isSelected)
+    {
+        var checkLabel = new Label
+        {
+            Text              = "\uE876",
+            FontFamily        = "MaterialSymbols",
+            FontSize          = 14,
+            TextColor         = Colors.White,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions   = LayoutOptions.Center,
+        };
+
+        var overlay = new Border
+        {
+            StrokeThickness   = 0,
+            StrokeShape       = new Microsoft.Maui.Controls.Shapes.Ellipse(),
+            WidthRequest      = 24,
+            HeightRequest     = 24,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions   = LayoutOptions.Start,
+            Margin            = new Thickness(4),
+            Content           = checkLabel,
+            IsVisible         = isSelected,
+        };
+        overlay.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
+        return overlay;
+    }
+
+    private void AttachCardGestures(Border card)
+    {
+        card.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
             {
-                Command = new Command(async () =>
+                if (_isLongPress)
                 {
-                    await card.ScaleToAsync(0.97, 60, Easing.CubicOut);
-                    await card.ScaleToAsync(1.0,  60, Easing.SpringOut);
-                    OpenRequested?.Invoke(_entry);
-                })
-            });
+                    _isLongPress = false;
+                    return;
+                }
 
-            // Long-press gesture recognizer
-            CancellationTokenSource? lpCts = null;
-            Point pressStartPoint = Point.Zero;
-            var pointerGesture = new PointerGestureRecognizer();
+                await card.ScaleToAsync(_isCompact ? 0.95 : 0.97, 60, Easing.CubicOut);
+                await card.ScaleToAsync(1.0, 60, Easing.SpringOut);
+                OpenRequested?.Invoke(_entry);
+            })
+        });
 
-            pointerGesture.PointerPressed += async (s, e) =>
+        CancellationTokenSource? lpCts = null;
+        Point pressStartPoint = Point.Zero;
+        var pointerGesture = new PointerGestureRecognizer();
+
+        pointerGesture.PointerPressed += async (s, e) =>
+        {
+            try
             {
+                lpCts?.Cancel();
+                lpCts?.Dispose();
+                _isLongPress = false;
+                var pt = e.GetPosition(card);
+                pressStartPoint = pt ?? Point.Zero;
+
+                var cts = new CancellationTokenSource();
+                lpCts = cts;
+
                 try
                 {
-                    lpCts?.Cancel();
-                    lpCts?.Dispose();
-                    var pt = e.GetPosition(card);
-                    pressStartPoint = pt ?? Point.Zero;
-
-                    var cts = new CancellationTokenSource();
-                    lpCts = cts;
-
-                    try
-                    {
-                        await Task.Delay(600, cts.Token);
+                    await Task.Delay(600, cts.Token);
+                    _isLongPress = true;
 
 #if ANDROID
 #pragma warning disable CA1416
-                        try
+                    try
+                    {
+                        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
                         {
-                            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
-                            {
-                                var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
-                                var vib = vm?.DefaultVibrator;
-                                if (vib?.HasVibrator == true)
-                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-                            }
-                            else
-                            {
-#pragma warning disable CA1422
-                                var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
-                                if (vib?.HasVibrator == true)
-                                    vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-#pragma warning restore CA1422
-                            }
+                            var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
+                            var vib = vm?.DefaultVibrator;
+                            if (vib?.HasVibrator == true)
+                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
                         }
-                        catch { }
+                        else
+                        {
+#pragma warning disable CA1422
+                            var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
+                            if (vib?.HasVibrator == true)
+                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
+#pragma warning restore CA1422
+                        }
+                    }
+                    catch { }
 #pragma warning restore CA1416
 #endif
 
-                        MainThread.BeginInvokeOnMainThread(() =>
-                        {
-                            LongPressRequested?.Invoke(_entry);
-                        });
-                    }
-                    catch (OperationCanceledException) { }
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        LongPressRequested?.Invoke(_entry);
+                    });
                 }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed list: {ex.Message}");
-                }
-            };
-
-            void CancelLpList()
-            {
-                try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
-                catch { }
+                catch (OperationCanceledException) { }
             }
-
-            pointerGesture.PointerMoved += (s, e) =>
+            catch (Exception ex)
             {
-                var cur = e.GetPosition(card);
-                if (cur.HasValue)
-                {
-                    double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
-                    double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
-                    if (dx > 8 || dy > 8) CancelLpList();
-                }
-                else
-                {
-                    CancelLpList();
-                }
-            };
+                System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed: {ex.Message}");
+            }
+        };
 
-            pointerGesture.PointerExited   += (s, e) => CancelLpList();
-            pointerGesture.PointerReleased += (s, e) => CancelLpList();
-
-            card.GestureRecognizers.Add(pointerGesture);
-
-            Content = card;
+        void CancelLongPress()
+        {
+            try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
+            catch { }
         }
+
+        pointerGesture.PointerMoved += (s, e) =>
+        {
+            var cur = e.GetPosition(card);
+            if (cur.HasValue)
+            {
+                double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
+                double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
+                if (dx > 8 || dy > 8) CancelLongPress();
+            }
+            else
+            {
+                CancelLongPress();
+            }
+        };
+
+        pointerGesture.PointerExited   += (s, e) => CancelLongPress();
+        pointerGesture.PointerReleased += (s, e) => CancelLongPress();
+
+        card.GestureRecognizers.Add(pointerGesture);
     }
 }

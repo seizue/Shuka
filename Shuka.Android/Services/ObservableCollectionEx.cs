@@ -37,4 +37,29 @@ public class ObservableCollectionEx<T> : ObservableCollection<T>
             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
     }
+
+    /// <summary>
+    /// Removes a range of items from the collection and fires a single Reset notification at the end.
+    /// </summary>
+    public void RemoveRange(IEnumerable<T> items)
+    {
+        if (items == null) return;
+
+        var toRemove = items.ToList();
+        if (toRemove.Count == 0) return;
+
+        _suppressNotification = true;
+        try
+        {
+            foreach (var item in toRemove)
+            {
+                Remove(item);
+            }
+        }
+        finally
+        {
+            _suppressNotification = false;
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
 }

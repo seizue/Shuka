@@ -305,20 +305,35 @@
         <Border x:Name="SelectionActionBar"
                 Grid.RowSpan="4"
                 IsVisible="False"
-                Margin="12,0,12,24"
-                Padding="16,14"
+                Margin="12,0,12,96"
+                Padding="16,12"
                 VerticalOptions="End"
                 Stroke="{DynamicResource Stroke}"
                 StrokeThickness="1"
                 StrokeShape="RoundRectangle 18"
                 BackgroundColor="{DynamicResource BgCard}">
-            <Grid ColumnDefinitions="*,Auto">
-                <Label x:Name="SelectionCountLabel"
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <Label Grid.Column="0"
+                       x:Name="SelectionCountLabel"
                        Text="0 selected"
                        FontSize="14" FontAttributes="Bold"
                        TextColor="{DynamicResource TextPrimary}"
                        VerticalOptions="Center" />
                 <Border Grid.Column="1"
+                        BackgroundColor="{DynamicResource BgInput}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 12"
+                        Padding="12,8">
+                    <Label Text="Cancel"
+                           FontSize="13" FontAttributes="Bold"
+                           TextColor="{DynamicResource TextSecondary}"
+                           VerticalOptions="Center" />
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnCancelSelectionTapped" />
+                    </Border.GestureRecognizers>
+                </Border>
+                <Border Grid.Column="2"
                         BackgroundColor="{DynamicResource Warning}"
                         StrokeThickness="0"
                         StrokeShape="RoundRectangle 12"

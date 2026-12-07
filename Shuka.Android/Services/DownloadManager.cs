@@ -257,6 +257,7 @@ public class DownloadManager
                 .Where(i => i.Status == DownloadStatus.Completed &&
                             !string.IsNullOrWhiteSpace(i.Url) &&
                             !string.IsNullOrWhiteSpace(i.EpubPath) &&
+                            !HistoryService.Instance.IsDismissed(i.Url, i.EpubPath) &&
                             !HistoryService.Instance.Entries.Any(h =>
                                 string.Equals(h.Url, i.Url, StringComparison.OrdinalIgnoreCase)))
                 .ToList();

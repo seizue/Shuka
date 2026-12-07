@@ -25,6 +25,7 @@ public partial class HistoryPage : ContentPage
 
     // Pagination state
     private bool _isLoading = false;
+    private bool _reloadPending = false;
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private int _currentLoadedCount = 0;
     private List<HistoryEntry> _filteredAndSortedEntries = new();
@@ -211,42 +212,49 @@ public partial class HistoryPage : ContentPage
     private async Task LoadInitialBatch()
     {
         if (!await _loadLock.WaitAsync(0))
+        {
+            _reloadPending = true;
             return;
+        }
 
         try
         {
-            _isLoading = true;
-            _currentLoadedCount = 0;
-            _cards.Clear();
-
-            // Get sorted and filtered entries
-            var sorted = GetSortedEntries();
-            var filtered = string.IsNullOrEmpty(_searchQuery)
-                ? sorted
-                : sorted.Where(e =>
-                    (!string.IsNullOrEmpty(e.Title) && e.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)) ||
-                    (!string.IsNullOrEmpty(e.Author) && e.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)));
-
-            _filteredAndSortedEntries = filtered.ToList();
-
-            // Build cards for first batch (infinite loading starts here)
-            int itemsToLoad = Math.Min(ItemsPerBatch, _filteredAndSortedEntries.Count);
-            for (int i = 0; i < itemsToLoad; i++)
+            do
             {
-                var entry = _filteredAndSortedEntries[i];
-                if (!_cards.ContainsKey(entry.Id))
+                _reloadPending = false;
+                _isLoading = true;
+                _currentLoadedCount = 0;
+                _cards.Clear();
+
+                // Get sorted and filtered entries
+                var sorted = GetSortedEntries();
+                var filtered = string.IsNullOrEmpty(_searchQuery)
+                    ? sorted
+                    : sorted.Where(e =>
+                        (!string.IsNullOrEmpty(e.Title) && e.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)) ||
+                        (!string.IsNullOrEmpty(e.Author) && e.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)));
+
+                _filteredAndSortedEntries = filtered.ToList();
+
+                // Build cards for first batch (infinite loading starts here)
+                int itemsToLoad = Math.Min(ItemsPerBatch, _filteredAndSortedEntries.Count);
+                for (int i = 0; i < itemsToLoad; i++)
                 {
-                    var card = BuildCard(entry);
-                    _cards[entry.Id] = card;
+                    var entry = _filteredAndSortedEntries[i];
+                    if (!_cards.ContainsKey(entry.Id))
+                    {
+                        var card = BuildCard(entry);
+                        _cards[entry.Id] = card;
+                    }
                 }
-            }
 
-            _currentLoadedCount = itemsToLoad;
+                _currentLoadedCount = itemsToLoad;
 
-            // Hide skeleton and show results
-            await HideLoadingSkeleton();
-            UpdateCountLabel();
-            RenderCurrentBatch();
+                // Hide skeleton and show results
+                await HideLoadingSkeleton();
+                UpdateCountLabel();
+                RenderCurrentBatch();
+            } while (_reloadPending);
         }
         catch (Exception ex)
         {
@@ -365,11 +373,13 @@ public partial class HistoryPage : ContentPage
 
     // ── Select Mode ───────────────────────────────────────────────────────────
 
-    private void EnterSelectMode()
+    private void EnterSelectMode(HistoryEntry? initialEntry = null)
     {
         _selectMode = true;
         _selectedIds.Clear();
-        RebuildCards();
+        if (initialEntry != null)
+            _selectedIds.Add(initialEntry.Id);
+        RefreshSelectionStates();
         UpdateSelectionCount();
     }
 
@@ -378,34 +388,54 @@ public partial class HistoryPage : ContentPage
         _selectMode = false;
         _selectedIds.Clear();
         SelectionActionBar.IsVisible = false;
-        RebuildCards();
+        RefreshSelectionStates();
+    }
+
+    private void RefreshSelectionStates()
+    {
+        foreach (var card in _cards.Values)
+            card.SetSelected(_selectMode && _selectedIds.Contains(card.Entry.Id));
+    }
+
+    private void ToggleSelection(HistoryEntry entry)
+    {
+        if (!_selectedIds.Add(entry.Id))
+            _selectedIds.Remove(entry.Id);
+
+        if (_selectedIds.Count == 0)
+        {
+            ExitSelectMode();
+            return;
+        }
+
+        if (_cards.TryGetValue(entry.Id, out var card))
+            card.SetSelected(_selectMode && _selectedIds.Contains(entry.Id));
+
+        UpdateSelectionCount();
     }
 
     private void UpdateSelectionCount()
     {
         int count = _selectedIds.Count;
         SelectionCountLabel.Text = count == 1 ? "1 selected" : $"{count} selected";
-        SelectionActionBar.IsVisible = _selectMode;
+        UpdateSheetBottomMargins();
+        SelectionActionBar.IsVisible = _selectMode && count > 0;
     }
 
     private void OnLongPressRequested(HistoryEntry entry)
     {
         if (!_selectMode)
         {
-            EnterSelectMode();
-            _selectedIds.Add(entry.Id);
-            RebuildCards();
-            UpdateSelectionCount();
+            EnterSelectMode(entry);
+            return;
         }
-        else
-        {
-            if (_selectedIds.Contains(entry.Id))
-                _selectedIds.Remove(entry.Id);
-            else
-                _selectedIds.Add(entry.Id);
-            RebuildCards();
-            UpdateSelectionCount();
-        }
+
+        ToggleSelection(entry);
+    }
+
+    private void OnCancelSelectionTapped(object sender, TappedEventArgs e)
+    {
+        ExitSelectMode();
     }
 
     private async void OnDeleteSelectedTapped(object sender, TappedEventArgs e)
@@ -420,13 +450,23 @@ public partial class HistoryPage : ContentPage
 
         if (!confirm) return;
 
-        foreach (var id in _selectedIds.ToList())
-        {
-            var entry = HistoryService.Instance.Entries.FirstOrDefault(e => e.Id == id);
-            if (entry != null)
-                await HistoryService.Instance.RemoveAsync(entry);
-        }
+        var selectedIds = _selectedIds.ToHashSet();
+        var toRemove = HistoryService.Instance.Entries
+            .Where(entry => selectedIds.Contains(entry.Id))
+            .ToList();
+
         ExitSelectMode();
+        await HistoryService.Instance.RemoveRangeAsync(toRemove);
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (_selectMode)
+        {
+            ExitSelectMode();
+            return true;
+        }
+        return base.OnBackButtonPressed();
     }
 
     // ── Sort ──────────────────────────────────────────────────────────────────
@@ -793,12 +833,7 @@ public partial class HistoryPage : ContentPage
     {
         if (_selectMode)
         {
-            if (_selectedIds.Contains(entry.Id))
-                _selectedIds.Remove(entry.Id);
-            else
-                _selectedIds.Add(entry.Id);
-            RebuildCards();
-            UpdateSelectionCount();
+            ToggleSelection(entry);
             return;
         }
 
@@ -997,6 +1032,12 @@ public partial class HistoryPage : ContentPage
 
     private async void OnOptionsRequested(HistoryEntry entry)
     {
+        if (_selectMode)
+        {
+            ToggleSelection(entry);
+            return;
+        }
+
         await ShowOptionsSheetAsync(entry);
     }
 
@@ -1209,6 +1250,7 @@ public partial class HistoryPage : ContentPage
 #endif
 
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
     }
 
     protected override void OnSizeAllocated(double width, double height)
@@ -1225,7 +1267,6 @@ public partial class HistoryPage : ContentPage
 
     private void RebuildCards()
     {
-        _cards.Clear();
         MainThread.BeginInvokeOnMainThread(async () =>
         {
             ShowLoadingSkeleton();
