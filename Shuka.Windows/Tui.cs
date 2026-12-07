@@ -877,13 +877,36 @@ internal static class Tui
                     }
                     AnsiConsole.WriteLine();
 
+                    var retryChoices = new List<string>
+                    {
+                        $"Retranslate {downloader.LastTranslationFailCount} failed chapter(s)",
+                    };
+                    if (downloader.LastTranslationLogPath != null)
+                        retryChoices.Add("Open translation log");
+                    retryChoices.Add("Keep current EPUB and finish");
+
                     var retryChoice = AnsiConsole.Prompt(
                         new SelectionPrompt<string>()
                             .Title("[grey]Would you like to retranslate the failed chapter(s)?[/]")
                             .HighlightStyle(new Style(Color.IndianRed1))
-                            .AddChoices(
-                                $"Retranslate {downloader.LastTranslationFailCount} failed chapter(s)",
-                                "Keep current EPUB and finish"));
+                            .AddChoices(retryChoices));
+
+                    if (retryChoice == "Open translation log")
+                    {
+                        // Open the log in the default editor / show it inline in the TUI
+                        if (downloader.LastTranslationLogPath != null &&
+                            File.Exists(downloader.LastTranslationLogPath))
+                        {
+                            TryOpenPath(downloader.LastTranslationLogPath);
+                        }
+                        else
+                        {
+                            AnsiConsole.MarkupLine("  [yellow]Log file no longer exists.[/]");
+                        }
+                        AnsiConsole.MarkupLine("[grey]Press any key to continue...[/]");
+                        Console.ReadKey(intercept: true);
+                        continue; // re-display the failure info and prompt again
+                    }
 
                     if (retryChoice.StartsWith("Retranslate"))
                     {
