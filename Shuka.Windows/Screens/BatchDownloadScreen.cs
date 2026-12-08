@@ -27,11 +27,6 @@ internal static class BatchDownloadScreen
             if (resumeHandled) return;
         }
 
-        AnsiConsole.MarkupLine("[grey]Add novels one by one, then start downloading.[/]\n");
-
-        if (!TuiUi.PromptContinueOrBack("[grey]Ready to queue novels for batch download.[/]"))
-            return;
-
         var newQueue = BuildBatchQueue();
         if (newQueue == null || newQueue.Count == 0) return;
 
@@ -45,12 +40,77 @@ internal static class BatchDownloadScreen
         List<BatchStateService.BatchNovel> existingQueue,
         bool defaultTranslate)
     {
-        int total     = existingQueue.Count;
-        int completed = existingQueue.Count(n => n.Status == BatchStateService.NovelStatus.Completed);
-        int pending   = existingQueue.Count(n => n.Status != BatchStateService.NovelStatus.Completed);
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Batch Download");
 
-        AnsiConsole.MarkupLine($"  [yellow]⏸  An unfinished batch was found:[/] [bold]{completed}/{total}[/] completed, [bold]{pending}[/] remaining.\n");
+            if (existingQueue.Count == 0)
+            {
+                BatchStateService.Clear();
+                return false;
+            }
 
+            int total     = existingQueue.Count;
+            int completed = existingQueue.Count(n => n.Status == BatchStateService.NovelStatus.Completed);
+            int pending   = existingQueue.Count(n => n.Status != BatchStateService.NovelStatus.Completed);
+
+            if (pending > 0)
+            {
+                AnsiConsole.MarkupLine($"  [yellow]⏸  An unfinished batch was found:[/] [bold]{completed}/{total}[/] completed, [bold]{pending}[/] remaining.\n");
+            }
+            else
+            {
+                AnsiConsole.MarkupLine($"  [green]✓ All {total} novel(s) in the saved batch are completed.[/]\n");
+            }
+
+            RenderResumableStateTable(existingQueue);
+            AnsiConsole.WriteLine();
+
+            var choices = new List<string>();
+            if (pending > 0)
+                choices.Add($"Resume batch ({pending} remaining)");
+            choices.Add("Check/Edit queue");
+            choices.Add("Export queue to file");
+            choices.Add("Start a new batch (discard saved state)");
+            choices.Add("Back to menu");
+
+            var resumeAction = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
+                    .AddChoices(choices));
+
+            if (resumeAction == "Back to menu")
+                return true;
+
+            if (resumeAction == "Check/Edit queue")
+            {
+                ManageQueue(existingQueue, persistChanges: true);
+                continue;
+            }
+
+            if (resumeAction == "Export queue to file")
+            {
+                PromptExportQueue(existingQueue);
+                continue;
+            }
+
+            if (resumeAction.StartsWith("Resume"))
+            {
+                foreach (var n in existingQueue.Where(n => n.Status == BatchStateService.NovelStatus.Failed))
+                    n.Status = BatchStateService.NovelStatus.Pending;
+                BatchStateService.Save(existingQueue);
+
+                await RunBatchQueueAsync(downloader, existingQueue, defaultTranslate);
+                return true;
+            }
+
+            BatchStateService.Clear();
+            existingQueue.Clear();
+            return false;
+        }
+    }
+
+    private static void RenderResumableStateTable(List<BatchStateService.BatchNovel> queue)
+    {
         var stateTable = new Table()
             .Border(TableBorder.Rounded)
             .BorderColor(Color.Grey)
@@ -59,9 +119,9 @@ internal static class BatchDownloadScreen
             .AddColumn(new TableColumn("[grey]Chapters[/]").Centered())
             .AddColumn(new TableColumn("[grey]Status[/]").Centered());
 
-        for (int i = 0; i < existingQueue.Count; i++)
+        for (int i = 0; i < queue.Count; i++)
         {
-            var n = existingQueue[i];
+            var n = queue[i];
             string displayUrl  = TuiUi.TruncateUrl(n.Url, 55);
             string displayName = !string.IsNullOrWhiteSpace(n.Title)
                 ? Markup.Escape(n.Title)
@@ -71,78 +131,590 @@ internal static class BatchDownloadScreen
         }
 
         AnsiConsole.Write(stateTable);
-        AnsiConsole.WriteLine();
-
-        var resumeAction = AnsiConsole.Prompt(
-            TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
-                .AddChoices(
-                    $"Resume batch ({pending} remaining)",
-                    "Start a new batch (discard saved state)",
-                    "Back to menu"));
-
-        if (resumeAction == "Back to menu")
-            return true;
-
-        if (resumeAction.StartsWith("Resume"))
-        {
-            foreach (var n in existingQueue.Where(n => n.Status == BatchStateService.NovelStatus.Failed))
-                n.Status = BatchStateService.NovelStatus.Pending;
-            BatchStateService.Save(existingQueue);
-
-            await RunBatchQueueAsync(downloader, existingQueue, defaultTranslate);
-            return true;
-        }
-
-        BatchStateService.Clear();
-        existingQueue.Clear();
-        return false;
     }
 
     private static List<BatchStateService.BatchNovel>? BuildBatchQueue()
     {
-        var newQueue = new List<BatchStateService.BatchNovel>();
+        var queue = new List<BatchStateService.BatchNovel>();
 
         while (true)
         {
-            var input = TuiUi.PromptNovelInput(allowEmptyUrl: true, novelIndex: newQueue.Count + 1);
-
-            if (input is null)
+            if (queue.Count == 0)
             {
-                if (newQueue.Count == 0)
+                TuiUi.RenderScreenHeader("Batch Download");
+                AnsiConsole.MarkupLine("[grey]Add novels manually or import a batch queue file, then review and start downloading.[/]\n");
+
+                var startChoice = AnsiConsole.Prompt(
+                    TuiUi.CreateSelectionPrompt<string>("[grey]How would you like to build your batch queue?[/]")
+                        .AddChoices(
+                            "Add novels manually",
+                            "Import queue from file",
+                            "Back to menu"));
+
+                if (startChoice == "Back to menu")
+                    return null;
+
+                if (startChoice == "Import queue from file")
+                {
+                    PromptImportQueue(queue, persistChanges: false);
+                    continue;
+                }
+
+                if (!PromptAndAppendNovel(queue, persistChanges: false))
                 {
                     var empty = AnsiConsole.Prompt(
                         TuiUi.CreateSelectionPrompt<string>("[grey]No novels added. What would you like to do?[/]")
-                            .AddChoices("Back to menu", "Exit"));
+                            .AddChoices(
+                                "Add a novel",
+                                "Import queue from file",
+                                "Back to menu",
+                                "Exit"));
                     if (empty == "Exit") TuiUi.ExitApp();
-                    return null;
+                    if (empty == "Back to menu") return null;
+                    if (empty == "Import queue from file")
+                        PromptImportQueue(queue, persistChanges: false);
+                    else
+                        PromptAndAppendNovel(queue, persistChanges: false);
                 }
-                break;
+
+                continue;
             }
 
-            newQueue.Add(new BatchStateService.BatchNovel
-            {
-                Url          = input.Value.Url,
-                Cover        = input.Value.Cover,
-                ChapterFrom  = input.Value.ChapterFrom,
-                ChapterLimit = input.Value.ChapterLimit,
-            });
-
-            string rangeNote = Downloader.FormatChapterRange(input.Value.ChapterFrom, input.Value.ChapterLimit);
-            AnsiConsole.MarkupLine($"[green]✓ Novel #{newQueue.Count} added[/] [dim](chapters: {rangeNote})[/].\n");
+            TuiUi.RenderScreenHeader("Batch Download");
+            RenderQueueTable(queue);
+            AnsiConsole.WriteLine();
 
             var next = AnsiConsole.Prompt(
-                TuiUi.CreateSelectionPrompt<string>($"[grey]{newQueue.Count} novel(s) queued. What next?[/]")
+                TuiUi.CreateSelectionPrompt<string>($"[grey]{queue.Count} novel(s) queued. What next?[/]")
                     .AddChoices(
+                        $"Start downloading ({queue.Count} queued)",
+                        "Check/Edit queue",
                         "Add another novel",
-                        $"Start downloading ({newQueue.Count} queued)",
-                        "Back to menu",
-                        "Cancel"));
+                        "Import queue from file",
+                        "Export queue to file",
+                        "Back to menu"));
 
-            if (next.StartsWith("Start")) break;
-            if (next == "Back to menu" || next == "Cancel") return null;
+            if (next.StartsWith("Start"))
+                return queue;
+
+            if (next == "Back to menu")
+                return null;
+
+            switch (next)
+            {
+                case "Add another novel":
+                    PromptAndAppendNovel(queue, persistChanges: false);
+                    break;
+                case "Check/Edit queue":
+                    ManageQueue(queue, persistChanges: false);
+                    break;
+                case "Import queue from file":
+                    PromptImportQueue(queue, persistChanges: false);
+                    break;
+                case "Export queue to file":
+                    PromptExportQueue(queue);
+                    break;
+            }
+        }
+    }
+
+    private static bool PromptAndAppendNovel(List<BatchStateService.BatchNovel> queue, bool persistChanges)
+    {
+        AnsiConsole.WriteLine();
+        var input = TuiUi.PromptNovelInput(allowEmptyUrl: true, novelIndex: queue.Count + 1);
+        if (input is null)
+            return false;
+
+        queue.Add(new BatchStateService.BatchNovel
+        {
+            Url          = input.Value.Url,
+            Cover        = input.Value.Cover,
+            ChapterFrom  = input.Value.ChapterFrom,
+            ChapterLimit = input.Value.ChapterLimit,
+        });
+
+        if (persistChanges)
+            BatchStateService.Save(queue);
+
+        string rangeNote = Downloader.FormatChapterRange(input.Value.ChapterFrom, input.Value.ChapterLimit);
+        AnsiConsole.MarkupLine($"[green]✓ Novel #{queue.Count} added[/] [dim](chapters: {rangeNote})[/].");
+        Thread.Sleep(450);
+        return true;
+    }
+
+    private static void ManageQueue(List<BatchStateService.BatchNovel> queue, bool persistChanges)
+    {
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Check / Edit Queue");
+
+            if (queue.Count == 0)
+            {
+                AnsiConsole.MarkupLine("[grey]The batch queue is currently empty.[/]\n");
+                var emptyAction = AnsiConsole.Prompt(
+                    TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
+                        .AddChoices(
+                            "[green]+ Add a novel[/]",
+                            "[cyan]Import queue from file[/]",
+                            "[grey]Done (back)[/]"));
+
+                if (emptyAction == "[grey]Done (back)[/]")
+                    return;
+
+                if (emptyAction == "[green]+ Add a novel[/]")
+                    PromptAndAppendNovel(queue, persistChanges);
+                else if (emptyAction == "[cyan]Import queue from file[/]")
+                    PromptImportQueue(queue, persistChanges);
+
+                continue;
+            }
+
+            RenderQueueTable(queue);
+            AnsiConsole.WriteLine();
+
+            var choices = new List<string>(queue.Count + 5);
+            for (int i = 0; i < queue.Count; i++)
+            {
+                var item = queue[i];
+                string range = Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit);
+                choices.Add($"{i + 1}. {Markup.Escape(TuiUi.TruncateUrl(item.Url, 52))}  [dim]({range})[/]");
+            }
+
+            const string addChoice    = "[green]+ Add a novel[/]";
+            const string importChoice = "[cyan]Import queue from file[/]";
+            const string exportChoice = "[cyan]Export queue to file[/]";
+            const string clearChoice  = "[red]Clear queue[/]";
+            const string doneChoice   = "[grey]Done (back)[/]";
+
+            choices.Add(addChoice);
+            choices.Add(importChoice);
+            choices.Add(exportChoice);
+            choices.Add(clearChoice);
+            choices.Add(doneChoice);
+
+            string picked = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a novel to edit/remove, or choose an action:[/]")
+                    .PageSize(14)
+                    .AddChoices(choices));
+
+            if (picked == doneChoice)
+                return;
+
+            if (picked == addChoice)
+            {
+                PromptAndAppendNovel(queue, persistChanges);
+                continue;
+            }
+
+            if (picked == importChoice)
+            {
+                PromptImportQueue(queue, persistChanges);
+                continue;
+            }
+
+            if (picked == exportChoice)
+            {
+                PromptExportQueue(queue);
+                continue;
+            }
+
+            if (picked == clearChoice)
+            {
+                if (AnsiConsole.Confirm("[yellow]Remove all novels from the queue?[/]", false))
+                {
+                    queue.Clear();
+                    if (persistChanges)
+                        BatchStateService.Clear();
+                    AnsiConsole.MarkupLine("\n[green]✓ Queue cleared.[/]");
+                    Thread.Sleep(450);
+                }
+                continue;
+            }
+
+            int idx = choices.IndexOf(picked);
+            if (idx >= 0 && idx < queue.Count)
+                EditQueueItem(queue, idx, persistChanges);
+        }
+    }
+
+    private static void EditQueueItem(
+        List<BatchStateService.BatchNovel> queue,
+        int index,
+        bool persistChanges)
+    {
+        while (true)
+        {
+            if (index < 0 || index >= queue.Count)
+                return;
+
+            var item = queue[index];
+            TuiUi.RenderScreenHeader($"Edit Novel #{index + 1}");
+
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL     [/]  [cyan]{Markup.Escape(item.Url)}[/]");
+            if (!string.IsNullOrWhiteSpace(item.Title))
+                AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [white]{Markup.Escape(item.Title)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [white]{Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Cover   [/]  {(item.Cover != null ? $"[white]{Markup.Escape(item.Cover)}[/]" : "[dim]auto-detect[/]")}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Status  [/]  {FormatStatusLabel(item.Status)}");
+            AnsiConsole.WriteLine();
+
+            const string editUrlChoice    = "Edit URL";
+            const string editRangeChoice  = "Edit chapter range";
+            const string editCoverChoice  = "Edit cover URL";
+            const string removeChoice     = "[red]Remove from queue[/]";
+            const string backChoice       = "Back to queue";
+
+            string action = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>($"[grey]What would you like to do with Novel #{index + 1}?[/]")
+                    .AddChoices(
+                        editUrlChoice,
+                        editRangeChoice,
+                        editCoverChoice,
+                        removeChoice,
+                        backChoice));
+
+            if (action == backChoice)
+                return;
+
+            if (action == removeChoice)
+            {
+                queue.RemoveAt(index);
+                if (persistChanges)
+                {
+                    if (queue.Count > 0) BatchStateService.Save(queue);
+                    else BatchStateService.Clear();
+                }
+                AnsiConsole.MarkupLine("\n[green]✓ Novel removed from queue.[/]");
+                Thread.Sleep(450);
+                return;
+            }
+
+            if (action == editUrlChoice)
+            {
+                string newUrl = AnsiConsole.Prompt(
+                    new TextPrompt<string>("[cyan]New Novel URL[/] [dim](Enter = keep current)[/]:")
+                        .DefaultValue(item.Url)
+                        .Validate(u => string.IsNullOrWhiteSpace(u)
+                            ? ValidationResult.Error("[red]URL cannot be empty.[/]")
+                            : ValidationResult.Success())).Trim();
+
+                if (!string.Equals(newUrl, item.Url, StringComparison.Ordinal))
+                {
+                    item.Url = newUrl;
+                    item.Title = null;
+                    item.Status = BatchStateService.NovelStatus.Pending;
+                    if (persistChanges)
+                        BatchStateService.Save(queue);
+                    AnsiConsole.MarkupLine("\n[green]✓ URL updated.[/]");
+                    Thread.Sleep(450);
+                }
+            }
+            else if (action == editRangeChoice)
+            {
+                string currentToken = BatchStateService.FormatChapterToken(item.ChapterFrom, item.ChapterLimit);
+                var (newFrom, newLimit) = TuiUi.PromptChapterRange(currentToken);
+
+                if (newFrom != item.ChapterFrom || newLimit != item.ChapterLimit)
+                {
+                    item.ChapterFrom = newFrom;
+                    item.ChapterLimit = newLimit;
+                    item.Status = BatchStateService.NovelStatus.Pending;
+                    if (persistChanges)
+                        BatchStateService.Save(queue);
+                    AnsiConsole.MarkupLine($"\n[green]✓ Chapter range updated to {Downloader.FormatChapterRange(newFrom, newLimit)}.[/]");
+                    Thread.Sleep(450);
+                }
+            }
+            else if (action == editCoverChoice)
+            {
+                AnsiConsole.MarkupLine($"[grey]Current cover:[/] {(item.Cover != null ? Markup.Escape(item.Cover) : "[dim]auto-detect[/]")}");
+                string newCoverInput = AnsiConsole.Prompt(
+                    new TextPrompt<string>("[grey]New Cover URL[/] [dim](leave blank for auto-detect)[/]:")
+                        .AllowEmpty()).Trim();
+
+                string? newCover = string.IsNullOrWhiteSpace(newCoverInput) ? null : newCoverInput;
+                if (!string.Equals(newCover, item.Cover, StringComparison.Ordinal))
+                {
+                    item.Cover = newCover;
+                    item.Status = BatchStateService.NovelStatus.Pending;
+                    if (persistChanges)
+                        BatchStateService.Save(queue);
+                    AnsiConsole.MarkupLine("\n[green]✓ Cover updated.[/]");
+                    Thread.Sleep(450);
+                }
+            }
+        }
+    }
+
+    private static void PromptImportQueue(List<BatchStateService.BatchNovel> queue, bool persistChanges)
+    {
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Import Batch Queue");
+
+            string jsonPath = BatchStateService.DefaultJsonQueuePath;
+            string jsonInfo = BatchStateService.GetQueueFileSummary(jsonPath);
+
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Default .json[/]  [dim]{Markup.Escape(jsonPath)}[/]");
+            AnsiConsole.WriteLine();
+
+            string useJsonChoice   = $"Use default .json file [dim]({jsonInfo})[/]";
+            string editJsonChoice  = "Open & edit default .json file in editor";
+            string freshJsonChoice = "Create fresh default .json template";
+            const string customChoice = "Enter custom .json file path...";
+            const string backChoice   = "Back";
+
+            string choice = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Choose a batch queue source:[/]")
+                    .AddChoices(
+                        useJsonChoice,
+                        editJsonChoice,
+                        freshJsonChoice,
+                        customChoice,
+                        backChoice));
+
+            if (choice == backChoice)
+                return;
+
+            if (choice == freshJsonChoice)
+            {
+                if (TryResetDefaultJsonTemplate(jsonPath, jsonInfo))
+                {
+                    if (AnsiConsole.Confirm("Open the fresh template in your editor now?", true) &&
+                        OpenAndImportDefaultFile(jsonPath, queue, persistChanges))
+                    {
+                        return;
+                    }
+                }
+                continue;
+            }
+
+            if (choice == editJsonChoice)
+            {
+                string defaultFile = BatchStateService.EnsureDefaultTemplateFile();
+                if (OpenAndImportDefaultFile(defaultFile, queue, persistChanges))
+                    return;
+                continue;
+            }
+
+            string? pathToImport;
+            if (choice == useJsonChoice)
+            {
+                pathToImport = BatchStateService.EnsureDefaultTemplateFile();
+            }
+            else
+            {
+                AnsiConsole.WriteLine();
+                pathToImport = AnsiConsole.Prompt(
+                    new TextPrompt<string>("[cyan]JSON batch file path[/] [dim](blank = cancel)[/]:")
+                        .AllowEmpty()).Trim();
+                if (string.IsNullOrWhiteSpace(pathToImport))
+                    continue;
+            }
+
+            if (TryImportFileIntoQueue(pathToImport, queue, persistChanges))
+                return;
+        }
+    }
+
+    private static bool OpenAndImportDefaultFile(
+        string filePath,
+        List<BatchStateService.BatchNovel> queue,
+        bool persistChanges)
+    {
+        TuiUi.TryOpenPath(filePath);
+
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Edit Default Batch File");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]File   [/]  [cyan]{Markup.Escape(filePath)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Entries[/]  [white]{BatchStateService.GetQueueFileSummary(filePath)}[/]");
+            AnsiConsole.WriteLine();
+            AnsiConsole.MarkupLine("[grey]Add your novel URLs in the editor, save the file, then import it below.[/]\n");
+
+            const string importNowChoice = "Import & use this file now";
+            const string reopenChoice    = "Open file in editor again";
+            const string resetChoice     = "Reset to fresh default .json template";
+            const string backChoice      = "Back";
+
+            string action = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
+                    .AddChoices(importNowChoice, reopenChoice, resetChoice, backChoice));
+
+            if (action == backChoice)
+                return false;
+
+            if (action == reopenChoice)
+            {
+                TuiUi.TryOpenPath(filePath);
+                continue;
+            }
+
+            if (action == resetChoice)
+            {
+                string summary = BatchStateService.GetQueueFileSummary(filePath);
+                if (TryResetDefaultJsonTemplate(filePath, summary))
+                    TuiUi.TryOpenPath(filePath);
+                continue;
+            }
+
+            if (TryImportFileIntoQueue(filePath, queue, persistChanges))
+                return true;
+        }
+    }
+
+    private static bool TryResetDefaultJsonTemplate(string jsonPath, string currentSummary)
+    {
+        if (File.Exists(jsonPath) &&
+            !AnsiConsole.Confirm(
+                $"[yellow]Overwrite existing default .json file?[/] [dim]({Markup.Escape(currentSummary)})[/]",
+                false))
+        {
+            return false;
         }
 
-        return newQueue;
+        string createdPath = BatchStateService.ResetDefaultTemplateFile();
+        AnsiConsole.MarkupLine($"\n[green]✓ Fresh default .json template created:[/] [cyan]{Markup.Escape(createdPath)}[/]\n");
+        return true;
+    }
+
+    private static bool TryImportFileIntoQueue(
+        string rawPath,
+        List<BatchStateService.BatchNovel> queue,
+        bool persistChanges)
+    {
+        var result = BatchStateService.ImportFromFile(rawPath);
+        if (result.Error != null)
+        {
+            AnsiConsole.MarkupLine($"\n[red]✗ {Markup.Escape(result.Error)}[/]");
+            TuiUi.WaitForKey("Press any key to continue...");
+            return false;
+        }
+
+        if (result.Warnings.Count > 0)
+        {
+            AnsiConsole.WriteLine();
+            foreach (var warning in result.Warnings.Take(5))
+                AnsiConsole.MarkupLine($"  [yellow]⚠ Skipped:[/] [dim]{Markup.Escape(warning)}[/]");
+            if (result.Warnings.Count > 5)
+                AnsiConsole.MarkupLine($"  [yellow]⚠ ... and {result.Warnings.Count - 5} more skipped line(s).[/]");
+        }
+
+        if (result.Novels.Count == 0)
+        {
+            AnsiConsole.MarkupLine("\n[yellow]No valid novels found in this file yet.[/] [dim]Open it in the editor to add URLs, then save.[/]");
+            TuiUi.WaitForKey("Press any key to continue...");
+            return false;
+        }
+
+        if (queue.Count > 0)
+        {
+            AnsiConsole.WriteLine();
+            var mode = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>(
+                        $"[grey]Found {result.Novels.Count} novel(s). Queue currently has {queue.Count} novel(s).[/]")
+                    .AddChoices(
+                        "Append to current queue",
+                        "Replace current queue",
+                        "Cancel import"));
+
+            if (mode == "Cancel import")
+                return false;
+
+            if (mode == "Replace current queue")
+                queue.Clear();
+        }
+
+        queue.AddRange(result.Novels);
+        if (persistChanges)
+            BatchStateService.Save(queue);
+
+        AnsiConsole.MarkupLine($"\n[green]✓ Imported {result.Novels.Count} novel(s).[/]");
+        Thread.Sleep(550);
+        return true;
+    }
+
+    private static void PromptExportQueue(List<BatchStateService.BatchNovel> queue)
+    {
+        if (queue.Count == 0)
+        {
+            AnsiConsole.MarkupLine("\n[yellow]Queue is empty — nothing to export.[/]");
+            TuiUi.WaitForKey("Press any key to continue...");
+            return;
+        }
+
+        TuiUi.RenderScreenHeader("Export Batch Queue");
+
+        string downloadsDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        string defaultFileName  = $"shuka-batch-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+        string downloadsDefault = Path.Combine(downloadsDir, defaultFileName);
+
+        string saveDefaultJson = $"Save to default .json file [dim]({Markup.Escape(BatchStateService.DefaultJsonQueuePath)})[/]";
+        string saveDownloads   = $"Save to Downloads          [dim]({Markup.Escape(defaultFileName)})[/]";
+        const string customChoice = "Enter custom .json file path...";
+        const string backChoice   = "Back";
+
+        string choice = AnsiConsole.Prompt(
+            TuiUi.CreateSelectionPrompt<string>("[grey]Where would you like to export the queue?[/]")
+                .AddChoices(
+                    saveDefaultJson,
+                    saveDownloads,
+                    customChoice,
+                    backChoice));
+
+        if (choice == backChoice)
+            return;
+
+        string targetPath;
+        if (choice == saveDefaultJson)
+        {
+            targetPath = BatchStateService.DefaultJsonQueuePath;
+        }
+        else if (choice == saveDownloads)
+        {
+            targetPath = downloadsDefault;
+        }
+        else
+        {
+            AnsiConsole.WriteLine();
+            string rawPath = AnsiConsole.Prompt(
+                new TextPrompt<string>("[cyan]Export .json file path[/] [dim](blank = cancel)[/]:")
+                    .AllowEmpty()).Trim();
+
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return;
+
+            targetPath = BatchStateService.NormalizeFilePath(rawPath);
+            if (Directory.Exists(targetPath))
+                targetPath = Path.Combine(targetPath, defaultFileName);
+            else if (!targetPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                targetPath += ".json";
+        }
+
+        if (File.Exists(targetPath) &&
+            !AnsiConsole.Confirm($"[yellow]File already exists:[/] [dim]{Markup.Escape(targetPath)}[/]\nOverwrite?", false))
+        {
+            return;
+        }
+
+        try
+        {
+            string savedPath = BatchStateService.ExportToFile(targetPath, queue);
+            AnsiConsole.MarkupLine($"\n[green]✓ Exported {queue.Count} novel(s) to:[/] [cyan]{Markup.Escape(savedPath)}[/]\n");
+
+            var after = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]What next?[/]")
+                    .AddChoices("Open exported file in editor", "Done"));
+
+            if (after == "Open exported file in editor")
+                TuiUi.TryOpenPath(savedPath);
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"\n[red]✗ Export failed: {Markup.Escape(ex.Message)}[/]");
+            TuiUi.WaitForKey("Press any key to continue...");
+        }
     }
 
     private static async Task RunBatchQueueAsync(

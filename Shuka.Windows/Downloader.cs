@@ -193,7 +193,7 @@ internal sealed class Downloader
     }
 
     /// <summary>
-    /// Parses a chapter specification ("0"/empty = all, "50" = first 50, "243-244" = range).
+    /// Parses a chapter specification ("0"/empty = all, "50" = first 50, "243-244" = range, "243-end" = from 243 to end).
     /// </summary>
     public static bool TryParseChapterRange(string? input, out int chapterFrom, out int chapterLimit)
     {
@@ -209,12 +209,21 @@ internal sealed class Downloader
             var parts = chapArg.Split('-');
             if (parts.Length == 2 &&
                 int.TryParse(parts[0].Trim(), out int from) &&
-                int.TryParse(parts[1].Trim(), out int to) &&
-                from >= 1 && to >= from)
+                from >= 1)
             {
-                chapterFrom = from;
-                chapterLimit = to - from + 1;
-                return true;
+                if (parts[1].Trim().Equals("end", StringComparison.OrdinalIgnoreCase))
+                {
+                    chapterFrom = from;
+                    chapterLimit = 0;
+                    return true;
+                }
+
+                if (int.TryParse(parts[1].Trim(), out int to) && to >= from)
+                {
+                    chapterFrom = from;
+                    chapterLimit = to - from + 1;
+                    return true;
+                }
             }
             return false;
         }

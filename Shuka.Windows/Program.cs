@@ -148,56 +148,31 @@ if (sampleOnly)
 if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
 {
     if (args.Length < 2) { Console.WriteLine("Error: --batch requires a file path."); return; }
-    if (!File.Exists(args[1])) { Console.WriteLine($"Error: file not found: {args[1]}"); return; }
 
-    var lines = File.ReadAllLines(args[1])
-        .Select(l => l.Trim())
-        .Where(l => l.Length > 0 && !l.StartsWith('#'))
-        .ToList();
+    var importResult = BatchStateService.ImportFromFile(args[1]);
+    if (importResult.Error != null) { Console.WriteLine($"Error: {importResult.Error}"); return; }
 
-    if (lines.Count == 0) { Console.WriteLine("No URLs found in batch file."); return; }
-    Console.WriteLine($"Batch mode: {lines.Count} book(s) found.\n");
+    foreach (var warning in importResult.Warnings)
+        Console.WriteLine($"  [skip] {warning}");
+
+    if (importResult.Novels.Count == 0) { Console.WriteLine("No URLs found in batch file."); return; }
+    Console.WriteLine($"Batch mode: {importResult.Novels.Count} book(s) found.\n");
 
     Console.WriteLine("=== Phase 1: Gathering book info ===");
     var books = new List<BookInfo>();
-    foreach (var line in lines)
+    foreach (var item in importResult.Novels)
     {
-        var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        string url = parts[0];
-        int chapterFrom = 0, chapterLimit = 0;
-        string? coverUrl = null;
-
-        if (parts.Length >= 2)
-        {
-            if (Downloader.TryParseChapterRange(parts[1], out int from, out int limit))
-            {
-                chapterFrom = from;
-                chapterLimit = limit;
-                if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]))
-                    coverUrl = parts[2];
-            }
-            else if (parts[1].StartsWith("http", StringComparison.OrdinalIgnoreCase))
-            {
-                coverUrl = parts[1];
-            }
-            else
-            {
-                Console.WriteLine($"  [skip] {line} — invalid chapter range '{parts[1]}' (use e.g. 50 or 100-200)");
-                continue;
-            }
-        }
-
         try
         {
-            var book = await downloader.GatherBookInfoAsync(url, chapterLimit, coverUrl, chapterFrom);
+            var book = await downloader.GatherBookInfoAsync(item.Url, item.ChapterLimit, item.Cover, item.ChapterFrom);
             if (book.Total == 0)
             {
-                Console.WriteLine($"  [skip] {url} — no chapters found (requested: {Downloader.FormatChapterRange(chapterFrom, chapterLimit)})");
+                Console.WriteLine($"  [skip] {item.Url} — no chapters found (requested: {Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)})");
                 continue;
             }
             books.Add(book);
         }
-        catch (Exception ex) { Console.WriteLine($"  [skip] {url} — {ex.Message}"); }
+        catch (Exception ex) { Console.WriteLine($"  [skip] {item.Url} — {ex.Message}"); }
     }
 
     Console.WriteLine("\n=== Books to download ===");
