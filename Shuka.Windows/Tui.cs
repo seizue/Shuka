@@ -93,63 +93,79 @@ internal static class Tui
 
     private static async Task RunSingleAsync(Downloader downloader, bool defaultTranslate = true)
     {
-        AnsiConsole.Clear();
-        RenderHeader();
-        AnsiConsole.MarkupLine("[bold yellow]  Single Novel[/]\n");
+        bool skipReadyPrompt = false;
 
-        var action = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title("[grey]Ready to download a single novel.[/]")
-                .HighlightStyle(new Style(Color.IndianRed1))
-                .AddChoices("Continue", "Back to menu"));
-
-        if (action == "Back to menu") return;
-
-        string url = AnsiConsole.Ask<string>("[cyan]Novel URL:[/]").Trim();
-        if (string.IsNullOrWhiteSpace(url)) return;
-
-        string coverInput = AnsiConsole.Prompt(
-            new TextPrompt<string>("[grey]Cover URL[/] [dim](leave blank to auto-detect)[/]:")
-                .AllowEmpty());
-        string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
-
-        var (chapterFrom, chapterLimit) = PromptChapterRange();
-
-        // Skip translation prompt for English-only sources (noveldex.io)
-        bool isEnglishSource = !BookService.ShouldTranslate(url, true);
-        bool translate;
-        if (isEnglishSource)
+        while (true)
         {
-            translate = false;
-            AnsiConsole.MarkupLine("[grey]Translation skipped (noveldex.io content is already in English).[/]");
-        }
-        else
-        {
-            var translatePrompt = new SelectionPrompt<string>()
-                .Title("[grey]Translation behavior?[/]")
-                .HighlightStyle(new Style(Color.IndianRed1))
-                .AddChoices("Translate to English", "Keep original (no translation)");
+            AnsiConsole.Clear();
+            RenderHeader();
+            AnsiConsole.MarkupLine("[bold yellow]  Single Novel[/]\n");
 
-            translatePrompt.DefaultValue(defaultTranslate ? "Translate to English" : "Keep original (no translation)");
+            if (!skipReadyPrompt)
+            {
+                var action = AnsiConsole.Prompt(
+                    new SelectionPrompt<string>()
+                        .Title("[grey]Ready to download a single novel.[/]")
+                        .HighlightStyle(new Style(Color.IndianRed1))
+                        .AddChoices("Continue", "Back to menu"));
 
-            var translateChoice = AnsiConsole.Prompt(translatePrompt);
-            translate = translateChoice == "Translate to English";
-        }
+                if (action == "Back to menu") return;
+            }
 
-        AnsiConsole.WriteLine();
+            string url = AnsiConsole.Ask<string>("[cyan]Novel URL:[/]").Trim();
+            if (string.IsNullOrWhiteSpace(url)) return;
 
-        await RunDownloadAsync(downloader, url, chapterLimit, cover, translate, chapterFrom, _settings);
+            string coverInput = AnsiConsole.Prompt(
+                new TextPrompt<string>("[grey]Cover URL[/] [dim](leave blank to auto-detect)[/]:")
+                    .AllowEmpty());
+            string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
 
-        var after = AnsiConsole.Prompt(
-            new SelectionPrompt<string>()
-                .Title("\n[grey]What would you like to do next?[/]")
-                .HighlightStyle(new Style(Color.IndianRed1))
-                .AddChoices("Back to menu", "Exit"));
+            var (chapterFrom, chapterLimit) = PromptChapterRange();
 
-        if (after == "Exit")
-        {
-            AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
-            Environment.Exit(0);
+            // Skip translation prompt for English-only sources (noveldex.io)
+            bool isEnglishSource = !BookService.ShouldTranslate(url, true);
+            bool translate;
+            if (isEnglishSource)
+            {
+                translate = false;
+                AnsiConsole.MarkupLine("[grey]Translation skipped (noveldex.io content is already in English).[/]");
+            }
+            else
+            {
+                var translatePrompt = new SelectionPrompt<string>()
+                    .Title("[grey]Translation behavior?[/]")
+                    .HighlightStyle(new Style(Color.IndianRed1))
+                    .AddChoices("Translate to English", "Keep original (no translation)");
+
+                translatePrompt.DefaultValue(defaultTranslate ? "Translate to English" : "Keep original (no translation)");
+
+                var translateChoice = AnsiConsole.Prompt(translatePrompt);
+                translate = translateChoice == "Translate to English";
+            }
+
+            AnsiConsole.WriteLine();
+
+            await RunDownloadAsync(downloader, url, chapterLimit, cover, translate, chapterFrom, _settings);
+
+            var after = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("\n[grey]What would you like to do next?[/]")
+                    .HighlightStyle(new Style(Color.IndianRed1))
+                    .AddChoices("Download again", "Back to menu", "Exit"));
+
+            if (after == "Download again")
+            {
+                skipReadyPrompt = true;
+                continue;
+            }
+
+            if (after == "Exit")
+            {
+                AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
+                Environment.Exit(0);
+            }
+
+            return;
         }
     }
 
