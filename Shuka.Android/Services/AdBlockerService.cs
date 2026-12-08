@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Shuka.Android.Services;
 
 /// <summary>
@@ -26,7 +28,7 @@ public class AdBlockerService
     {
         // Chinese ad networks (primary targets for Chinese novel sites)
         "pubfuture.com", "cdn.pubfuture.com", "js.pubfuture.com",
-        "pubfuture-ad.com",
+        "pubfuture-ad.com", "conventionalresponse.com",
         "s.click.aliexpress.com", "click.aliexpress.com",
         "tanx.com", "alimama.com", "mmstat.com", "cnzz.com",
         "pos.baidu.com", "hm.baidu.com", "union.baidu.com", "cpro.baidu.com",
@@ -66,9 +68,10 @@ public class AdBlockerService
     // Comprehensive list targeting common ad container patterns
     private static readonly string[] BuiltinCosmetic =
     {
-        // 52shuku.net / PubFuture (ad_top.js injects pf-* units)
+        // 52shuku.net / PubFuture (ad_top.js / ad_header.js inject pf-* and .ad-slot units)
         ".advertisements-link", ".SecondaryAd", ".adroot", ".WPBannerizeWidget", ".iframead",
-        ".ad_slot", "#goog_plcm_frame",
+        ".ad_slot", ".ad-slot", ".ad-slot-top", ".ad-body", ".ad-label",
+        "[data-ad-size]", "[data-ad-state]", "#goog_plcm_frame",
         "[id^='pf-']", "[data-format='display'][data-lazy='true']",
         
         // Generic ad containers (class-based)
@@ -150,8 +153,10 @@ public class AdBlockerService
         "[class*='overlay-ad']", "[id*='overlay-ad']",
         
         // Floating/sticky ads
-        "[style*='position: fixed']iframe",
-        "[style*='position:fixed']iframe",
+        "div[style*='position: fixed'] iframe",
+        "div[style*='position:fixed'] iframe",
+        "iframe[style*='position: fixed']",
+        "iframe[style*='position:fixed']",
         "div[style*='position: fixed'][style*='z-index']",
         "div[style*='position:fixed'][style*='z-index']",
     };
@@ -226,7 +231,8 @@ public class AdBlockerService
 
             // Same-origin bootstrap scripts that only load third-party ads (52shuku etc.)
             if (lowerUrl.Contains("ad_top.js") || lowerUrl.Contains("ad_bottom.js") ||
-                lowerUrl.Contains("ad_head.js") || lowerUrl.Contains("ad_footer.js"))
+                lowerUrl.Contains("ad_head.js") || lowerUrl.Contains("ad_header.js") ||
+                lowerUrl.Contains("ad_footer.js") || lowerUrl.Contains("/js/ad_"))
             {
                 System.Diagnostics.Debug.WriteLine($"[AdBlocker] ✓ BLOCKED (novel ad bootstrap): {url}");
                 return true;
@@ -297,21 +303,42 @@ public class AdBlockerService
             return string.Empty;
         }
 
-        // Build the CSS rule for hiding
-        var selectors = string.Join(",", _cosmeticSelectors);
-        var css = $"{selectors}{{display:none!important;visibility:hidden!important;" +
-                  "height:0!important;min-height:0!important;max-height:0!important;" +
-                  "width:0!important;min-width:0!important;max-width:0!important;" +
-                  "overflow:hidden!important;opacity:0!important;" +
-                  "pointer-events:none!important;position:absolute!important;" +
-                  "left:-9999px!important;top:-9999px!important}}";
+        // Build separate CSS rules for built-in selectors vs external filter-list selectors
+        // so one bad external rule never invalidates the built-in CSS block.
+        const string hideProps =
+            "{display:none!important;visibility:hidden!important;" +
+            "height:0!important;min-height:0!important;max-height:0!important;" +
+            "width:0!important;min-width:0!important;max-width:0!important;" +
+            "overflow:hidden!important;opacity:0!important;" +
+            "pointer-events:none!important;position:absolute!important;" +
+            "left:-9999px!important;top:-9999px!important}";
+
+        var builtinCss = $"{string.Join(",", BuiltinCosmetic)}{hideProps}";
+        var extraRules = _cosmeticSelectors
+            .Except(BuiltinCosmetic, StringComparer.OrdinalIgnoreCase)
+            .Take(MaxCosmeticRules)
+            .Select(s => $"{s}{hideProps}");
+        var css = builtinCss + "\n" + string.Join("\n", extraRules);
 
         // Base64-encode to avoid quoting issues
         var cssB64 = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(css));
 
+        var removalSelectors = BuiltinCosmetic
+            .Concat(new[]
+            {
+                ".ad-total", ".m-header-ad", ".header_ad_div", ".horizontaltextadbox"
+            })
+            .Concat(_cosmeticSelectors.Except(BuiltinCosmetic, StringComparer.OrdinalIgnoreCase).Take(50))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var removalSelectorsJson = JsonSerializer.Serialize(removalSelectors);
+
         return $$"""
 (function(){
-  if(window.__shuka_ab)return;
+  if(window.__shuka_ab){
+    if(typeof window.__shuka_nukeAds==='function')window.__shuka_nukeAds();
+    return;
+  }
   window.__shuka_ab=true;
 
   // Helper: check bridge availability
@@ -455,16 +482,21 @@ public class AdBlockerService
         }
       });
 
-      // Remove by selector patterns
-      var sels='{{string.Join(",", _cosmeticSelectors.Take(50))}},.advertisements-link,.SecondaryAd,.adroot,.WPBannerizeWidget,.iframead,.ad_slot,.ad-total,.m-header-ad,.header_ad_div,.horizontaltextadbox';
-      document.querySelectorAll(sels).forEach(function(el){
-        if(el&&el.parentNode){el.parentNode.removeChild(el);removed++;}
-      });
+      // Remove by selector patterns (serialized safely so single quotes inside selectors cannot break JS)
+      var sels={{removalSelectorsJson}};
+      for(var si=0;si<sels.length;si++){
+        try{
+          document.querySelectorAll(sels[si]).forEach(function(el){
+            if(el&&el.parentNode){el.parentNode.removeChild(el);removed++;}
+          });
+        }catch(se){}
+      }
 
       // Remove scripts from ad networks (DOM + bridge check)
       document.querySelectorAll('script[src]').forEach(function(script){
         var src=(script.src||'').toLowerCase();
-        var shouldKill=src.includes('ad')||src.includes('banner')||src.includes('popup')||
+        var shouldKill=src.includes('ad_header')||src.includes('ad_top')||src.includes('ad_footer')||
+           src.includes('banner')||src.includes('popup')||src.includes('conventionalresponse')||
            src.includes('doubleclick')||src.includes('googlesyndication')||
            src.includes('pubfuture')||src.includes('taboola')||src.includes('outbrain')||
            src.includes('casino')||src.includes('promo');
@@ -472,10 +504,13 @@ public class AdBlockerService
         if(shouldKill&&script.parentNode){script.parentNode.removeChild(script);removed++;}
       });
 
-      // Remove elements with ad-like text
+      // Remove elements with ad-like text (only small leaf/label nodes to avoid deleting chapter containers)
       document.querySelectorAll('div,span,a,button').forEach(function(el){
+        if(el.children&&el.children.length>2)return;
         var text=(el.textContent||'').trim().toLowerCase();
+        if(!text||text.length>80)return;
         if(text==='广告'||text==='推广'||text==='赞助'||
+           text.indexOf('下方广告')===0||
            text==='advertisement'||text==='sponsored'||
            text.includes('casino')||text.includes('play now')||
            text.includes('win bigger')||text.includes('play video')){
@@ -524,6 +559,7 @@ public class AdBlockerService
   }catch(e){slog('Block error: '+e);}
 
   // 2d. MutationObserver — catches dynamically injected ads
+  var adNameRe=/(^|[-_])ads?([-_]|$)|advertisement|advert|adroot|adslot|ad-slot|pubfuture|iframead|SecondaryAd/i;
   try{
     var observer=new MutationObserver(function(mutations){
       if(!document.getElementById('__shuka_ab_style')){
@@ -537,8 +573,8 @@ public class AdBlockerService
         mutation.addedNodes.forEach(function(node){
           if(node.nodeType!==1)return;
           var src=(node.src||'').toLowerCase();
-          var id=(node.id||'').toLowerCase();
-          var cls=(node.className||'').toLowerCase();
+          var id=(node.id||'');
+          var cls=(typeof node.className==='string'?node.className:'');
           var shouldRemove=false;
 
           // Bridge check first
@@ -546,17 +582,16 @@ public class AdBlockerService
 
           if(node.tagName==='IFRAME'){
             if(src.includes('ad')||src.includes('doubleclick')||src.includes('googlesyndication')||
-               src.includes('casino')||src.includes('promo')||id.includes('goog')||id.includes('ad'))
+               src.includes('casino')||src.includes('promo')||adNameRe.test(id)||src.includes('goog'))
               shouldRemove=true;
           }
           if(node.tagName==='SCRIPT'&&src){
             if(src.includes('doubleclick')||src.includes('googlesyndication')||src.includes('googletagservices')||
-               src.includes('ad')||src.includes('banner')||src.includes('popup'))
+               src.includes('conventionalresponse')||src.includes('ad_header')||src.includes('ad_top')||
+               src.includes('ad_footer')||src.includes('banner')||src.includes('popup'))
               shouldRemove=true;
           }
-          if(id.includes('ad')||cls.includes('ad')||cls.includes('banner')||
-             cls.includes('advertisement')||cls.includes('advert')||
-             cls.includes('SecondaryAd')||cls.includes('adroot')||cls.includes('iframead'))
+          if(adNameRe.test(id)||adNameRe.test(cls)||cls.includes('banner'))
             shouldRemove=true;
 
           if(shouldRemove&&node.parentNode){
@@ -571,6 +606,7 @@ public class AdBlockerService
   }catch(e){slog('Observer error: '+e);}
 
   // 2e. Run removal passes
+  window.__shuka_nukeAds=nukeAds;
   setInterval(nukeAds,2000);
   nukeAds();
   setTimeout(nukeAds,100);
