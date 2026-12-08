@@ -470,10 +470,11 @@ public partial class SettingsPage : ContentPage
     /// <summary>Minimal DTO written to / read from the backup JSON.</summary>
     private sealed class BookmarkBackupEntry
     {
-        [JsonPropertyName("url")]          public string Url          { get; set; } = "";
-        [JsonPropertyName("title")]        public string Title        { get; set; } = "";
-        [JsonPropertyName("siteName")]     public string SiteName     { get; set; } = "";
-        [JsonPropertyName("chapterCount")] public int    ChapterCount { get; set; }
+        [JsonPropertyName("url")]          public string        Url          { get; set; } = "";
+        [JsonPropertyName("title")]        public string        Title        { get; set; } = "";
+        [JsonPropertyName("siteName")]     public string        SiteName     { get; set; } = "";
+        [JsonPropertyName("chapterCount")] public int           ChapterCount { get; set; }
+        [JsonPropertyName("tags")]         public List<string>? Tags         { get; set; }
     }
 
     private static readonly JsonSerializerOptions _jsonOpts = new()
@@ -503,6 +504,7 @@ public partial class SettingsPage : ContentPage
             Title        = b.Title,
             SiteName     = b.SiteName,
             ChapterCount = b.ChapterCount,
+            Tags         = b.Tags != null ? new List<string>(b.Tags) : new List<string>(),
         }).ToList();
 
         string json = JsonSerializer.Serialize(entries, _jsonOpts);
@@ -627,19 +629,30 @@ public partial class SettingsPage : ContentPage
                 newEntries.Add(entry);
         }
 
-        // Restore the non-duplicate entries silently
-        foreach (var entry in newEntries)
+        static BookmarkItem ToBookmarkItem(BookmarkBackupEntry entry, BookmarkItem? existingBm = null)
         {
-            service.RestoreBookmark(new BookmarkItem
+            var tags = entry.Tags != null
+                ? entry.Tags.Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : (existingBm?.Tags != null ? new List<string>(existingBm.Tags) : new List<string>());
+
+            return new BookmarkItem
             {
                 Url          = entry.Url,
                 Title        = entry.Title,
                 SiteName     = entry.SiteName,
                 ChapterCount = entry.ChapterCount,
-                Author       = "",
-                BookmarkedAt = DateTime.Now,
-                Tags         = new List<string>(),
-            }, replace: false);
+                Author       = existingBm?.Author ?? "",
+                BookmarkedAt = existingBm?.BookmarkedAt ?? DateTime.Now,
+                Tags         = tags,
+            };
+        }
+
+        // Restore the non-duplicate entries silently
+        foreach (var entry in newEntries)
+        {
+            service.RestoreBookmark(ToBookmarkItem(entry), replace: false);
         }
 
         int added    = newEntries.Count;
@@ -663,16 +676,7 @@ public partial class SettingsPage : ContentPage
 
             if (replaceAll)
             {
-                service.RestoreBookmark(new BookmarkItem
-                {
-                    Url          = entry.Url,
-                    Title        = entry.Title,
-                    SiteName     = entry.SiteName,
-                    ChapterCount = entry.ChapterCount,
-                    Author       = existingBm?.Author ?? "",
-                    BookmarkedAt = existingBm?.BookmarkedAt ?? DateTime.Now,
-                    Tags         = existingBm?.Tags ?? new List<string>(),
-                }, replace: true);
+                service.RestoreBookmark(ToBookmarkItem(entry, existingBm), replace: true);
                 replaced++;
                 continue;
             }
@@ -682,30 +686,12 @@ public partial class SettingsPage : ContentPage
             switch (choice)
             {
                 case "replace":
-                    service.RestoreBookmark(new BookmarkItem
-                    {
-                        Url          = entry.Url,
-                        Title        = entry.Title,
-                        SiteName     = entry.SiteName,
-                        ChapterCount = entry.ChapterCount,
-                        Author       = existingBm?.Author ?? "",
-                        BookmarkedAt = existingBm?.BookmarkedAt ?? DateTime.Now,
-                        Tags         = existingBm?.Tags ?? new List<string>(),
-                    }, replace: true);
+                    service.RestoreBookmark(ToBookmarkItem(entry, existingBm), replace: true);
                     replaced++;
                     break;
 
                 case "replace_all":
-                    service.RestoreBookmark(new BookmarkItem
-                    {
-                        Url          = entry.Url,
-                        Title        = entry.Title,
-                        SiteName     = entry.SiteName,
-                        ChapterCount = entry.ChapterCount,
-                        Author       = existingBm?.Author ?? "",
-                        BookmarkedAt = existingBm?.BookmarkedAt ?? DateTime.Now,
-                        Tags         = existingBm?.Tags ?? new List<string>(),
-                    }, replace: true);
+                    service.RestoreBookmark(ToBookmarkItem(entry, existingBm), replace: true);
                     replaced++;
                     replaceAll = true;
                     break;
