@@ -364,7 +364,8 @@ public partial class MainPage : ContentPage
         await Task.Delay(50);
         UrlEntry.IsEnabled = CoverEntry.IsEnabled = ChaptersEntry.IsEnabled = true;
 
-        var existing = DownloadManager.Instance.FindExisting(url);
+        bool translate = TranslateSwitch.IsToggled;
+        var existing = DownloadManager.Instance.FindExisting(url, chapters, chapterFrom, translate);
         bool forceRebuild = false;
         if (existing != null)
         {
@@ -373,13 +374,16 @@ public partial class MainPage : ContentPage
         }
         else
         {
-            var historyEntry = HistoryService.Instance.Entries.FirstOrDefault(h => h.Url == url);
+            var historyEntry = HistoryService.Instance.FindMatching(url, chapters, chapterFrom, translate);
             if (historyEntry != null && EpubOpener.IsAccessible(historyEntry.EpubPath))
             {
                 var tempItem = new DownloadItem
                 {
                     Url = url,
                     Title = historyEntry.Title,
+                    Chapters = historyEntry.ChapterLimit,
+                    ChapterFrom = historyEntry.ChapterFrom,
+                    Translate = historyEntry.Translate,
                     Status = DownloadStatus.Completed,
                     EpubPath = historyEntry.EpubPath
                 };
@@ -388,7 +392,7 @@ public partial class MainPage : ContentPage
             }
         }
 
-        DownloadManager.Instance.Enqueue(url, chapters, coverUrl, chapterFrom, TranslateSwitch.IsToggled, forceRebuild);
+        DownloadManager.Instance.Enqueue(url, chapters, coverUrl, chapterFrom, translate, forceRebuild);
         Preferences.Default.Remove("draft_url");
         Preferences.Default.Remove("draft_cover");
         Preferences.Default.Set("draft_chapters", "0");

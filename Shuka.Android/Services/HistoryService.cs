@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using Shuka.Core;
 using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Services;
@@ -117,10 +118,31 @@ public class HistoryService
 
     // ── Public API ────────────────────────────────────────────────────────────
 
+    public static bool Matches(
+        string? urlA, int fromA, int limitA, bool translateA,
+        string? urlB, int fromB, int limitB, bool translateB)
+    {
+        if (string.IsNullOrWhiteSpace(urlA) || string.IsNullOrWhiteSpace(urlB))
+            return false;
+        if (!string.Equals(urlA.Trim(), urlB.Trim(), StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        int normFromA = fromA <= 1 ? 0 : fromA;
+        int normFromB = fromB <= 1 ? 0 : fromB;
+        return normFromA == normFromB
+            && Math.Max(0, limitA) == Math.Max(0, limitB)
+            && BookService.ShouldTranslate(urlA, translateA) == BookService.ShouldTranslate(urlB, translateB);
+    }
+
+    public HistoryEntry? FindMatching(string? url, int chapters = 0, int chapterFrom = 0, bool translate = true) =>
+        Entries.FirstOrDefault(e =>
+            Matches(e.Url, e.ChapterFrom, e.ChapterLimit, e.Translate,
+                    url, chapterFrom, chapters, translate));
+
     /// <summary>
     /// Called when a download completes. Saves the entry and caches the cover.
-    /// If an entry for the same URL already exists it is updated in-place
-    /// rather than inserting a duplicate.
+    /// If an entry for the same URL, range, and translation mode already exists it is
+    /// updated in-place rather than inserting a duplicate.
     /// </summary>
     public async Task AddAsync(DownloadItem item)
     {
@@ -128,9 +150,11 @@ public class HistoryService
 
         await UnDismissAsync(item.Url, item.EpubPath);
 
-        // Check for an existing entry by URL only — EpubPath can change between runs
-        var existing = Entries.FirstOrDefault(e =>
-            string.Equals(e.Url, item.Url, StringComparison.OrdinalIgnoreCase));
+        int normFrom = item.ChapterFrom <= 1 ? 0 : item.ChapterFrom;
+        int normLimit = Math.Max(0, item.Chapters);
+        bool effTranslate = BookService.ShouldTranslate(item.Url, item.Translate);
+
+        var existing = FindMatching(item.Url, normLimit, normFrom, effTranslate);
 
         if (existing != null)
         {
@@ -142,6 +166,9 @@ public class HistoryService
             existing.Author          = !string.IsNullOrWhiteSpace(item.Author) ? item.Author : existing.Author;
             existing.EpubPath        = item.EpubPath;
             existing.ChapterCount    = item.TotalChapters > 0 ? item.TotalChapters : (item.Chapters > 0 ? item.Chapters : existing.ChapterCount);
+            existing.ChapterFrom     = normFrom;
+            existing.ChapterLimit    = normLimit;
+            existing.Translate       = effTranslate;
             existing.CompletedAt     = DateTime.Now;
             existing.IsFileAvailable = IsEpubAccessible(existing.EpubPath);
 
@@ -191,6 +218,9 @@ public class HistoryService
             EpubPath     = item.EpubPath,
             CoverUrl     = string.IsNullOrWhiteSpace(item.CoverUrl) ? null : item.CoverUrl,
             ChapterCount = item.TotalChapters > 0 ? item.TotalChapters : item.Chapters,
+            ChapterFrom  = normFrom,
+            ChapterLimit = normLimit,
+            Translate    = effTranslate,
             CompletedAt  = DateTime.Now,
         };
 

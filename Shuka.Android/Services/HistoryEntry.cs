@@ -14,6 +14,9 @@ public class HistoryEntry
     public string?  CoverLocalPath { get; set; }  // cached local image path
     public string?  CoverUrl       { get; init; } // original remote URL
     public int      ChapterCount   { get; set; }
+    public int      ChapterFrom    { get; set; }
+    public int      ChapterLimit   { get; set; }
+    public bool     Translate      { get; set; } = true;
     public DateTime CompletedAt    { get; set; }  = DateTime.Now;
 
     [System.Text.Json.Serialization.JsonIgnore]

@@ -201,8 +201,10 @@ public class DownloadManager
                         Author = h.Author,
                         Url = h.Url,
                         CoverUrl = h.CoverUrl ?? "",
-                        Chapters = h.ChapterCount,
+                        Chapters = h.ChapterLimit,
+                        ChapterFrom = h.ChapterFrom,
                         TotalChapters = h.ChapterCount,
+                        Translate = BookService.ShouldTranslate(h.Url, h.Translate),
                         EpubPath = h.EpubPath,
                         Status = DownloadStatus.Completed,
                         StatusText = "Done",
@@ -259,8 +261,7 @@ public class DownloadManager
                             !string.IsNullOrWhiteSpace(i.Url) &&
                             !string.IsNullOrWhiteSpace(i.EpubPath) &&
                             !HistoryService.Instance.IsDismissed(i.Url, i.EpubPath) &&
-                            !HistoryService.Instance.Entries.Any(h =>
-                                string.Equals(h.Url, i.Url, StringComparison.OrdinalIgnoreCase)))
+                            HistoryService.Instance.FindMatching(i.Url, i.Chapters, i.ChapterFrom, i.Translate) == null)
                 .ToList();
 
             foreach (var orphan in completedWithoutHistory)
@@ -285,17 +286,21 @@ public class DownloadManager
     }
 
     /// <summary>
-    /// Cancel queued/active downloads for a URL. Used when opening an existing EPUB from history
-    /// so a stale queue item cannot regenerate the file in the background.
+    /// Cancel queued/active downloads matching the given URL, range, and translation mode.
+    /// Used when opening an existing EPUB from history so a stale queue item cannot
+    /// regenerate the file in the background.
     /// </summary>
-    public void CancelActiveForUrl(string url)
+    public void CancelActiveForUrl(string url, int chapters = 0, int chapterFrom = 0, bool? translate = null)
     {
         if (string.IsNullOrWhiteSpace(url)) return;
+
+        bool shouldTranslate = ResolveTranslate(url, translate);
 
         MainThread.BeginInvokeOnMainThread(() =>
         {
             var active = Downloads.Where(d =>
-                string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase) &&
+                HistoryService.Matches(d.Url, d.ChapterFrom, d.Chapters, d.Translate,
+                                       url, chapterFrom, chapters, shouldTranslate) &&
                 d.Status is DownloadStatus.Pending or DownloadStatus.Downloading
                     or DownloadStatus.Resuming).ToList();
 
@@ -315,15 +320,15 @@ public class DownloadManager
     }
 
     /// <summary>
-    /// If an accessible EPUB already exists for this item's URL, mark it completed without downloading.
-    /// Returns true when an existing file was adopted.
+    /// If an accessible EPUB already exists for this item's URL, range, and translation mode,
+    /// mark it completed without downloading. Returns true when an existing file was adopted.
     /// </summary>
     public bool TryAdoptExistingEpub(DownloadItem item)
     {
         if (item.ForceRebuild) return false;
 
-        var existing = HistoryService.Instance.Entries.FirstOrDefault(e =>
-            string.Equals(e.Url, item.Url, StringComparison.OrdinalIgnoreCase));
+        var existing = HistoryService.Instance.FindMatching(
+            item.Url, item.Chapters, item.ChapterFrom, item.Translate);
 
         string? searchTitle = existing?.Title;
         if (string.IsNullOrWhiteSpace(searchTitle) && !string.IsNullOrWhiteSpace(item.Title))
@@ -337,11 +342,16 @@ public class DownloadManager
         }
         else if (existing != null)
         {
-            path = Platforms.Android.EpubOpener.ResolveAccessiblePath(
-                existing.EpubPath, existing.Title, existing.Url);
+            bool isDefaultVariant = item.ChapterFrom <= 1 && item.Chapters == 0
+                && BookService.ShouldTranslate(item.Url, item.Translate) == BookService.ShouldTranslate(item.Url, true);
+            if (isDefaultVariant)
+            {
+                path = Platforms.Android.EpubOpener.ResolveAccessiblePath(
+                    existing.EpubPath, existing.Title, existing.Url);
 
-            if (path == null && !string.IsNullOrWhiteSpace(searchTitle))
-                path = Platforms.Android.EpubOpener.FindExistingEpub(searchTitle, item.EpubPath);
+                if (path == null && !string.IsNullOrWhiteSpace(searchTitle))
+                    path = Platforms.Android.EpubOpener.FindExistingEpub(searchTitle, item.EpubPath);
+            }
         }
 
         if (path == null) return false;
@@ -363,6 +373,10 @@ public class DownloadManager
             item.OriginalTitle  = existing.Title;
             item.OriginalAuthor = existing.Author;
         }
+        if (existing != null && existing.ChapterCount > 0)
+        {
+            item.TotalChapters = existing.ChapterCount;
+        }
 
         item.EpubPath   = path;
         item.Progress   = 1.0;
@@ -374,6 +388,10 @@ public class DownloadManager
 #endif
     }
 
+    private static bool ResolveTranslate(string url, bool? translate) =>
+        BookService.ShouldTranslate(url,
+            translate ?? Preferences.Default.Get("translate_to_english_enabled", true));
+
     /// <summary>
     /// Enqueue a new download.
     /// Returns the new item, or null if the URL is already actively running/queued.
@@ -382,14 +400,12 @@ public class DownloadManager
     public DownloadItem Enqueue(string url, int chapters, string? coverUrl,
         int chapterFrom = 0, bool? translate = null, bool forceRebuild = false)
     {
-        bool shouldTranslate = BookService.ShouldTranslate(url,
-            translate ?? Preferences.Default.Get("translate_to_english_enabled", true));
+        bool shouldTranslate = ResolveTranslate(url, translate);
 
 #if ANDROID
         if (!forceRebuild)
         {
-            var hist = HistoryService.Instance.Entries.FirstOrDefault(e =>
-                string.Equals(e.Url, url, StringComparison.OrdinalIgnoreCase));
+            var hist = HistoryService.Instance.FindMatching(url, chapters, chapterFrom, shouldTranslate);
             if (hist != null && !string.IsNullOrWhiteSpace(hist.EpubPath) && Platforms.Android.EpubOpener.IsAccessible(hist.EpubPath))
             {
                 string existingPath = Platforms.Android.EpubOpener.PreferFilesystemPath(hist.EpubPath);
@@ -397,19 +413,20 @@ public class DownloadManager
                     $"[DownloadManager] Enqueue skipped — EPUB already exists at '{existingPath}' for {url}");
                 var adopted = new DownloadItem
                 {
-                    Url          = url,
-                    Chapters     = chapters,
-                    CoverUrl     = coverUrl ?? "",
-                    ChapterFrom  = chapterFrom,
-                    Translate    = shouldTranslate,
-                    ForceRebuild = false,
-                    Status       = DownloadStatus.Completed,
-                    EpubPath     = existingPath,
-                    Progress     = 1.0,
-                    StatusText   = "Done",
-                    EnqueuedAt   = DateTime.UtcNow,
-                    Title        = hist.Title ?? "",
-                    Author       = hist.Author ?? "",
+                    Url           = url,
+                    Chapters      = chapters,
+                    CoverUrl      = coverUrl ?? "",
+                    ChapterFrom   = chapterFrom,
+                    Translate     = shouldTranslate,
+                    ForceRebuild  = false,
+                    Status        = DownloadStatus.Completed,
+                    EpubPath      = existingPath,
+                    Progress      = 1.0,
+                    StatusText    = "Done",
+                    EnqueuedAt    = DateTime.UtcNow,
+                    Title         = hist.Title ?? "",
+                    Author        = hist.Author ?? "",
+                    TotalChapters = hist.ChapterCount,
                 };
                 MainThread.BeginInvokeOnMainThread(() => Downloads.Insert(0, adopted));
                 return adopted;
@@ -438,11 +455,15 @@ public class DownloadManager
     }
 
     /// <summary>
-    /// Returns any existing download item for the given URL, or null if none.
+    /// Returns any existing download item matching the given URL, chapter range, and translation mode, or null if none.
     /// </summary>
-    public DownloadItem? FindExisting(string url) =>
-        Downloads.FirstOrDefault(d =>
-            string.Equals(d.Url, url, StringComparison.OrdinalIgnoreCase));
+    public DownloadItem? FindExisting(string url, int chapters = 0, int chapterFrom = 0, bool? translate = null)
+    {
+        bool shouldTranslate = ResolveTranslate(url, translate);
+        return Downloads.FirstOrDefault(d =>
+            HistoryService.Matches(d.Url, d.ChapterFrom, d.Chapters, d.Translate,
+                                   url, chapterFrom, chapters, shouldTranslate));
+    }
 
     /// <summary>Cancel a single download.</summary>
     public void Cancel(DownloadItem item)
@@ -889,9 +910,7 @@ public class DownloadManager
                     var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
                         book, chapters, tempPath, checkpointPath, progress, Log, ct);
 
-                    string rawTitle = book.TitleEn ?? book.Title;
-                    string finalName = SanitizeFileName(rawTitle);
-                    if (string.IsNullOrWhiteSpace(finalName)) finalName = $"novel_{item.Id:N8}";
+                    string finalName = BuildOutputBaseName(book, item);
 
                     // Only copy to output if the EPUB was actually rebuilt (resolved > 0).
                     // When resolved == 0 the temp file was never created by RetranslateFailedChaptersAsync.
@@ -975,14 +994,19 @@ public class DownloadManager
     /// </summary>
     public void Redownload(DownloadItem item)
     {
-        // Delete existing checkpoint so we restart from chapter 1 (not resume mid-way)
+        // Delete existing checkpoints (both the item's original range and chapterFrom: 0
+        // which this redownload resets to) so we restart fresh from chapter 1.
         try
         {
             string cacheDir = GetCacheDirectory();
-            string? cpPath  = CheckpointService.GetCheckpointPath(
+            string cpOriginal = CheckpointService.GetCheckpointPath(
                 cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-            if (cpPath != null && File.Exists(cpPath))
-                File.Delete(cpPath);
+            CheckpointService.Delete(cpOriginal);
+
+            string cpFromZero = CheckpointService.GetCheckpointPath(
+                cacheDir, item.Url, item.Translate, 0, item.Chapters);
+            if (!string.Equals(cpFromZero, cpOriginal, StringComparison.Ordinal))
+                CheckpointService.Delete(cpFromZero);
         }
         catch (Exception ex)
         {
@@ -1168,19 +1192,10 @@ public class DownloadManager
 
             ct.ThrowIfCancellationRequested();
 
-            string rawTitle  = book.TitleEn ?? book.Title;
-            string finalName = SanitizeFileName(rawTitle);
-
-            if (string.IsNullOrWhiteSpace(finalName))
-                finalName = SanitizeFileName(book.Title);
-            if (string.IsNullOrWhiteSpace(finalName))
-                finalName = SanitizeFileName(
-                    Regex.Match(book.IndexUrl, @"/n/([^/?#]+)").Groups[1].Value);
-            if (string.IsNullOrWhiteSpace(finalName))
-                finalName = $"novel_{item.Id:N8}";
+            string finalName = BuildOutputBaseName(book, item);
 
             // Copy from cache to the user's chosen output folder via SAF.
-            // Always overwrite so a re-download with more chapters replaces any stale incomplete file.
+            // Always overwrite so a re-download of the same range/mode replaces any stale file.
             string finalPath = await CopyToOutputAsync(epubPath, finalName, ct, overwrite: true);
 
             Log($"Saved: {finalPath}");
@@ -1780,6 +1795,35 @@ public class DownloadManager
         Directory.CreateDirectory(dir);
         return dir;
 #endif
+    }
+
+    private static string BuildOutputBaseName(BookInfo book, DownloadItem item)
+    {
+        string baseName = SanitizeFileName(book.TitleEn ?? book.Title);
+        if (string.IsNullOrWhiteSpace(baseName))
+            baseName = SanitizeFileName(book.Title);
+        if (string.IsNullOrWhiteSpace(baseName))
+            baseName = SanitizeFileName(Regex.Match(book.IndexUrl, @"/n/([^/?#]+)").Groups[1].Value);
+        if (string.IsNullOrWhiteSpace(baseName))
+            baseName = $"novel_{item.Id:N8}";
+
+        int from  = book.ChapterFrom > 0 ? book.ChapterFrom : item.ChapterFrom;
+        int limit = book.ChapterLimit > 0 ? book.ChapterLimit : item.Chapters;
+        int startCh = from > 0 ? from : 1;
+        string rangeSuffix = (from > 1 || limit > 0) && book.Total > 0
+            ? $"_ch{startCh}-{startCh + book.Total - 1}"
+            : "";
+
+        bool isOriginal = !BookService.ShouldTranslate(book.IndexUrl, item.Translate)
+                       && BookService.ShouldTranslate(book.IndexUrl, true);
+        string suffix = rangeSuffix + (isOriginal ? "-original" : "");
+
+        if (suffix.Length > 0)
+        {
+            string stem = baseName[..Math.Min(baseName.Length, 60)].TrimEnd('_');
+            baseName = (string.IsNullOrEmpty(stem) ? $"novel_{item.Id:N8}" : stem) + suffix;
+        }
+        return baseName;
     }
 
     private static string SanitizeFileName(string name)

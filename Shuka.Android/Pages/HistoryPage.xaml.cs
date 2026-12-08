@@ -1176,8 +1176,9 @@ public partial class HistoryPage : ContentPage
             if (!confirm) return;
         }
 
-        // Check for an existing active download for this URL
-        var existingDownload = DownloadManager.Instance.FindExisting(entry.Url);
+        // Check for an existing active download for this URL, range, and translation mode
+        var existingDownload = DownloadManager.Instance.FindExisting(
+            entry.Url, entry.ChapterLimit, entry.ChapterFrom, entry.Translate);
         if (existingDownload != null && existingDownload.IsRunning)
         {
             await DisplayAlertAsync("Already Downloading",
@@ -1189,8 +1190,10 @@ public partial class HistoryPage : ContentPage
             $"[HistoryPage] Enqueuing re-download for '{entry.Title}' URL: {entry.Url}");
 
         // Enqueue via DownloadManager — same as tapping Download on the Home tab
-        DownloadManager.Instance.Enqueue(entry.Url, entry.ChapterCount,
-            string.IsNullOrWhiteSpace(entry.CoverUrl) ? null : entry.CoverUrl, forceRebuild: true);
+        DownloadManager.Instance.Enqueue(
+            entry.Url, entry.ChapterLimit,
+            string.IsNullOrWhiteSpace(entry.CoverUrl) ? null : entry.CoverUrl,
+            entry.ChapterFrom, entry.Translate, forceRebuild: true);
 
         // Navigate to Downloads tab so the user can watch progress
         if (Shell.Current != null)
