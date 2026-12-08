@@ -9,14 +9,14 @@ namespace Shuka.Android.Services;
 /// </summary>
 public class BookmarkService
 {
-    public static readonly BookmarkService Instance = new();
-
     private const string LegacyPrefKeyBookmarks = "bookmarks_json";
     private const string PrefKeyDefaultTags = "bookmark_default_tags_json";
     private const string BookmarksFileName = "bookmarks.json";
 
     private static readonly string[] InitialDefaultTags =
         { "Downloaded", "Reading", "Completed", "Favorite", "To Read" };
+
+    public static readonly BookmarkService Instance = new();
 
     private static string BookmarksFilePath =>
         Path.Combine(FileSystem.AppDataDirectory, BookmarksFileName);

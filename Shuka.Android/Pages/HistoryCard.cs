@@ -1,3 +1,4 @@
+using Shuka.Android.Behaviors;
 using Shuka.Android.Services;
 
 namespace Shuka.Android.Pages;
@@ -17,7 +18,6 @@ public class HistoryCard : ContentView
     private readonly bool _fileExists;
     private readonly Border _card;
     private readonly Border _checkOverlay;
-    private bool _isLongPress;
 
     public HistoryEntry Entry => _entry;
 
@@ -358,105 +358,19 @@ public class HistoryCard : ContentView
 
     private void AttachCardGestures(Border card)
     {
+        var longPress = card.AttachLongPress(() => LongPressRequested?.Invoke(_entry));
+
         card.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
             {
-                if (_isLongPress)
-                {
-                    _isLongPress = false;
+                if (longPress.ConsumeLongPress())
                     return;
-                }
 
                 await card.ScaleToAsync(_isCompact ? 0.95 : 0.97, 60, Easing.CubicOut);
                 await card.ScaleToAsync(1.0, 60, Easing.SpringOut);
                 OpenRequested?.Invoke(_entry);
             })
         });
-
-        CancellationTokenSource? lpCts = null;
-        Point pressStartPoint = Point.Zero;
-        var pointerGesture = new PointerGestureRecognizer();
-
-        pointerGesture.PointerPressed += async (s, e) =>
-        {
-            try
-            {
-                lpCts?.Cancel();
-                lpCts?.Dispose();
-                _isLongPress = false;
-                var pt = e.GetPosition(card);
-                pressStartPoint = pt ?? Point.Zero;
-
-                var cts = new CancellationTokenSource();
-                lpCts = cts;
-
-                try
-                {
-                    await Task.Delay(600, cts.Token);
-                    _isLongPress = true;
-
-#if ANDROID
-#pragma warning disable CA1416
-                    try
-                    {
-                        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
-                        {
-                            var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
-                            var vib = vm?.DefaultVibrator;
-                            if (vib?.HasVibrator == true)
-                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-                        }
-                        else
-                        {
-#pragma warning disable CA1422
-                            var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
-                            if (vib?.HasVibrator == true)
-                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-#pragma warning restore CA1422
-                        }
-                    }
-                    catch { }
-#pragma warning restore CA1416
-#endif
-
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        LongPressRequested?.Invoke(_entry);
-                    });
-                }
-                catch (OperationCanceledException) { }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[HistoryCard] PointerPressed: {ex.Message}");
-            }
-        };
-
-        void CancelLongPress()
-        {
-            try { if (lpCts != null && !lpCts.IsCancellationRequested) lpCts.Cancel(); }
-            catch { }
-        }
-
-        pointerGesture.PointerMoved += (s, e) =>
-        {
-            var cur = e.GetPosition(card);
-            if (cur.HasValue)
-            {
-                double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
-                double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
-                if (dx > 8 || dy > 8) CancelLongPress();
-            }
-            else
-            {
-                CancelLongPress();
-            }
-        };
-
-        pointerGesture.PointerExited   += (s, e) => CancelLongPress();
-        pointerGesture.PointerReleased += (s, e) => CancelLongPress();
-
-        card.GestureRecognizers.Add(pointerGesture);
     }
 }

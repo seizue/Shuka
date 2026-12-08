@@ -1,0 +1,434 @@
+using Shuka.Android.Pages;
+using Shuka.Android.Platforms.Android;
+using Shuka.Android.Services;
+using Shuka.Core;
+using Shuka.Core.Adapters;
+
+namespace Shuka.Android.Controls;
+
+/// <summary>
+/// Manages Discover source list rendering, source pinning, Shuka Quest card,
+/// and the source-selector modal sheet on <see cref="MainPage"/>.
+/// </summary>
+internal sealed class DiscoverSourcesController
+{
+    private const string PrefKeyPins = "discover_pinned_sources";
+    private const string PrefKeyLastSelectedSource = "discover_last_selected_source";
+
+    private readonly MainPage _page;
+    private IBrowsableAdapter? _selectedSource;
+
+    public IBrowsableAdapter? SelectedSource => _selectedSource;
+
+    public DiscoverSourcesController(MainPage page)
+    {
+        _page = page;
+        string lastSelected = Preferences.Default.Get(PrefKeyLastSelectedSource, "");
+        _selectedSource = DiscoverService.Sources.FirstOrDefault(s => s.SiteName == lastSelected)
+                          ?? DiscoverService.Sources[0];
+    }
+
+    public List<string> LoadPins()
+    {
+        string raw = Preferences.Default.Get(PrefKeyPins, "");
+        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
+        return raw.Split('|', StringSplitOptions.RemoveEmptyEntries).ToList();
+    }
+
+    private void SavePins(List<string> pins)
+        => Preferences.Default.Set(PrefKeyPins, string.Join("|", pins));
+
+    private void TogglePin(string siteName)
+    {
+        var pins = LoadPins();
+        if (pins.Contains(siteName)) pins.Remove(siteName);
+        else pins.Add(siteName);
+        SavePins(pins);
+    }
+
+    public void RebuildSourceList()
+    {
+        var pins = LoadPins();
+        var sources = DiscoverService.Sources;
+
+        var sorted = sources
+            .OrderBy(s =>
+            {
+                int idx = pins.IndexOf(s.SiteName);
+                return idx >= 0 ? idx : int.MaxValue;
+            })
+            .ThenBy(s => s.SiteName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var container = _page.UiDiscoverSourceList;
+        container.Children.Clear();
+
+        if (sorted.Count == 0)
+        {
+            var empty = new Label
+            {
+                Text = "No sources match your filter.",
+                FontSize = 13,
+                HorizontalOptions = LayoutOptions.Center,
+                Margin = new Thickness(0, 24),
+            };
+            empty.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            container.Children.Add(empty);
+            return;
+        }
+
+        bool shownPinnedHeader = false;
+        bool shownAllHeader = false;
+
+        foreach (var source in sorted)
+        {
+            bool pinned = pins.Contains(source.SiteName);
+
+            if (pinned && !shownPinnedHeader)
+            {
+                container.Children.Add(MakeSectionHeader("PINNED"));
+                shownPinnedHeader = true;
+            }
+            else if (!pinned && !shownAllHeader)
+            {
+                container.Children.Add(MakeSectionHeader("ALL SOURCES"));
+                shownAllHeader = true;
+            }
+
+            container.Children.Add(BuildSourceCard(source, pinned));
+        }
+    }
+
+    private static Label MakeSectionHeader(string text)
+    {
+        var lbl = new Label
+        {
+            Text = text,
+            FontSize = 10,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(4, 8, 0, 2),
+            CharacterSpacing = 1.2,
+        };
+        lbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        return lbl;
+    }
+
+    private View BuildSourceCard(IBrowsableAdapter source, bool pinned)
+    {
+        var iconLabel = new Label
+        {
+            Text = source.IconGlyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 22,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        iconLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        var iconBadge = new Border
+        {
+            StrokeThickness = 0,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            WidthRequest = 48,
+            HeightRequest = 48,
+            VerticalOptions = LayoutOptions.Center,
+            Content = iconLabel,
+        };
+        iconBadge.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+
+        var titleLabel = new Label
+        {
+            Text = source.SiteName,
+            FontSize = 15,
+            FontAttributes = FontAttributes.Bold,
+        };
+        titleLabel.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var descLabel = new Label
+        {
+            Text = source.Description,
+            FontSize = 11,
+        };
+        descLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        bool isCfProtected = source.RequiresCfBypass ||
+                             source.SiteName.Contains("69shuba", StringComparison.OrdinalIgnoreCase) ||
+                             source.SiteName.Contains("czbooks", StringComparison.OrdinalIgnoreCase) ||
+                             source.SiteName.Contains("yamibo", StringComparison.OrdinalIgnoreCase) ||
+                             source.Description.Contains("CF", StringComparison.OrdinalIgnoreCase) ||
+                             source.Description.Contains("Cloudflare", StringComparison.OrdinalIgnoreCase);
+
+        var cfLabel = new Label
+        {
+            Text = "CF bypass",
+            FontSize = 9,
+            FontAttributes = FontAttributes.Bold,
+        };
+        cfLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+        var cfBadge = new Border
+        {
+            StrokeThickness = 0,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
+            Padding = new Thickness(6, 2),
+            HorizontalOptions = LayoutOptions.Start,
+            IsVisible = isCfProtected,
+            Content = cfLabel,
+        };
+        cfBadge.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+
+        var textStack = new VerticalStackLayout
+        {
+            Spacing = 3,
+            VerticalOptions = LayoutOptions.Center,
+            Children = { titleLabel, descLabel, cfBadge },
+        };
+
+        if (SourceStatusService.Instance.IsDown(source.SiteName))
+        {
+            var downLabel = new Label
+            {
+                Text = "DOWN",
+                FontSize = 9,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = Colors.White,
+            };
+            var downBadge = new Border
+            {
+                StrokeThickness = 0,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
+                Padding = new Thickness(7, 2),
+                HorizontalOptions = LayoutOptions.Start,
+                Content = downLabel,
+            };
+            downBadge.SetDynamicResource(Border.BackgroundColorProperty, "Danger");
+            textStack.Children.Add(downBadge);
+        }
+
+        var pinIcon = new Label
+        {
+            Text = pinned ? "\uE9C9" : "\uE9C7",
+            FontFamily = "MaterialSymbols",
+            FontSize = 20,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        pinIcon.SetDynamicResource(Label.TextColorProperty, pinned ? "AccentLight" : "TextMuted");
+
+        var pinBtn = new Border
+        {
+            StrokeThickness = 0,
+            BackgroundColor = Colors.Transparent,
+            WidthRequest = 40,
+            HeightRequest = 40,
+            VerticalOptions = LayoutOptions.Center,
+            Content = pinIcon,
+        };
+        pinBtn.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(() =>
+            {
+                TogglePin(source.SiteName);
+                RebuildSourceList();
+            })
+        });
+
+        var chevron = new Label
+        {
+            Text = "\uE5CC",
+            FontFamily = "MaterialSymbols",
+            FontSize = 20,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        chevron.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        var row = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            ColumnSpacing = 12,
+            Padding = new Thickness(14, 14),
+        };
+        row.Add(iconBadge, 0, 0);
+        row.Add(textStack, 1, 0);
+        row.Add(pinBtn, 2, 0);
+        row.Add(chevron, 3, 0);
+
+        var card = new Border
+        {
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 20 },
+            Padding = new Thickness(0),
+            Content = row,
+        };
+        card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+        card.SetDynamicResource(Border.StrokeProperty, "Stroke");
+
+        card.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                try
+                {
+                    var scaleTask = card.ScaleToAsync(0.95, 50, Easing.CubicOut);
+
+                    string url = source.HomeUrl;
+                    if (string.IsNullOrWhiteSpace(url))
+                        url = source.GetRecentUrl(1);
+                    if (string.IsNullOrWhiteSpace(url))
+                    {
+                        await scaleTask;
+                        await card.ScaleToAsync(1.0, 100, Easing.SpringOut);
+                        await _page.DisplayAlertAsync("Error",
+                            $"Could not get browse URL for {source.SiteName}", "OK");
+                        return;
+                    }
+
+                    var topPage = Shell.Current?.Navigation?.NavigationStack?.LastOrDefault();
+                    if (topPage is SourceBrowsePage || topPage is WebBrowsePage)
+                        return;
+
+                    await scaleTask;
+                    await card.ScaleToAsync(1.0, 100, Easing.SpringOut);
+
+                    var browsePage = new SourceBrowsePage(source);
+                    var nav = Shell.Current?.Navigation;
+                    if (nav != null)
+                        await nav.PushAsync(browsePage, true);
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[DiscoverSourcesController] Source tap: {ex.Message}");
+                    await _page.DisplayAlertAsync("Navigation Error",
+                        $"Could not open {source.SiteName}:\n{ex.Message}", "OK");
+                }
+            })
+        });
+
+        return card;
+    }
+
+    public async Task OpenSourceSelectModalAsync(Action onSourceSelected)
+    {
+        _page.UiSourceSelectOptionsContainer.Children.Clear();
+
+        foreach (var source in DiscoverService.Sources)
+        {
+            bool isSelected = _selectedSource != null && _selectedSource.SiteName == source.SiteName;
+            _page.UiSourceSelectOptionsContainer.Children.Add(
+                BuildSourceOptionRow(source, isSelected, onSourceSelected));
+        }
+
+        double bottomInset = 32;
+#if ANDROID
+        if (MainActivity.Instance is { } activity)
+            bottomInset = Math.Max(bottomInset, activity.GetOverlayBottomInsetDip(8));
+#endif
+        _page.UiSourceSelectBottomSheet.Padding = new Thickness(20, 24, 20, bottomInset);
+
+        _page.UiSourceSelectModal.IsVisible = true;
+        _page.UiSourceSelectBottomSheet.TranslationY = 400;
+        _page.UiSourceSelectModal.Opacity = 0;
+
+        await Task.WhenAll(
+            _page.UiSourceSelectModal.FadeToAsync(1, 200, Easing.CubicOut),
+            _page.UiSourceSelectBottomSheet.TranslateToAsync(0, 0, 250, Easing.CubicOut));
+    }
+
+    public async Task CloseSourceSelectModalAsync()
+    {
+        await Task.WhenAll(
+            _page.UiSourceSelectModal.FadeToAsync(0, 200, Easing.CubicIn),
+            _page.UiSourceSelectBottomSheet.TranslateToAsync(0, 400, 200, Easing.CubicIn));
+        _page.UiSourceSelectModal.IsVisible = false;
+    }
+
+    private View BuildSourceOptionRow(IBrowsableAdapter source, bool isSelected, Action onSourceSelected)
+    {
+        var iconLabel = new Label
+        {
+            Text = source.IconGlyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center
+        };
+        iconLabel.SetDynamicResource(Label.TextColorProperty, isSelected ? "AccentLight" : "TextMuted");
+
+        var nameLabel = new Label
+        {
+            Text = source.SiteName,
+            FontSize = 14,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center
+        };
+        nameLabel.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var descLabel = new Label
+        {
+            Text = source.Description,
+            FontSize = 11,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            VerticalOptions = LayoutOptions.Center
+        };
+        descLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        var checkIcon = new Label
+        {
+            Text = isSelected ? "\uE876" : "",
+            FontFamily = "MaterialSymbols",
+            FontSize = 20,
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Center
+        };
+        checkIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        var rowGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto }
+            },
+            ColumnSpacing = 12,
+            Padding = new Thickness(14, 12)
+        };
+        rowGrid.Add(iconLabel, 0, 0);
+        rowGrid.Add(new VerticalStackLayout
+        {
+            Spacing = 2,
+            VerticalOptions = LayoutOptions.Center,
+            Children = { nameLabel, descLabel }
+        }, 1, 0);
+        rowGrid.Add(checkIcon, 2, 0);
+
+        var border = new Border
+        {
+            StrokeThickness = isSelected ? 1.5 : 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+            Content = rowGrid
+        };
+        border.SetDynamicResource(Border.BackgroundColorProperty, isSelected ? "AccentContainer" : "BgCard");
+        border.SetDynamicResource(Border.StrokeProperty, isSelected ? "AccentLight" : "Stroke");
+
+        border.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                await border.ScaleToAsync(0.97, 50, Easing.CubicOut);
+                await border.ScaleToAsync(1.0, 50, Easing.CubicIn);
+
+                _selectedSource = source;
+                Preferences.Default.Set(PrefKeyLastSelectedSource, source.SiteName);
+                await CloseSourceSelectModalAsync();
+                onSourceSelected();
+            })
+        });
+
+        return border;
+    }
+}

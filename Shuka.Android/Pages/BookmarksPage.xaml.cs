@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Shuka.Android.Behaviors;
 using Shuka.Android.Services;
 
 namespace Shuka.Android.Pages;
@@ -726,116 +727,23 @@ public partial class BookmarksPage : ContentPage
         card.SetDynamicResource(Border.StrokeProperty, (isSelected && _selectMode) ? "AccentLight" : "Stroke");
 
         // ── Gestures: Long-press to select, tap to open / toggle ──────────
-        CancellationTokenSource? lpCts = null;
-        bool isLongPress = false;
-        Point pressStartPoint = Point.Zero;
-        var pointerGesture = new PointerGestureRecognizer();
-
-        pointerGesture.PointerPressed += async (s, e) =>
+        var longPress = card.AttachLongPress(() =>
         {
-            try
+            if (!_selectMode) EnterSelectMode();
+            if (!_selectedUrls.Contains(bookmark.Url))
             {
-                lpCts?.Cancel();
-                lpCts?.Dispose();
-                isLongPress = false;
-                var pt = e.GetPosition(card);
-                pressStartPoint = pt ?? Point.Zero;
-
-                var cts = new CancellationTokenSource();
-                lpCts = cts;
-
-                try
-                {
-                    await Task.Delay(600, cts.Token);
-                    isLongPress = true;
-
-                    // Haptic feedback
-#if ANDROID
-#pragma warning disable CA1416
-                    try
-                    {
-                        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.S)
-                        {
-                            var vm = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorManagerService) as global::Android.OS.VibratorManager;
-                            var vib = vm?.DefaultVibrator;
-                            if (vib?.HasVibrator == true)
-                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-                        }
-                        else
-                        {
-#pragma warning disable CA1422
-                            var vib = global::Android.App.Application.Context.GetSystemService(global::Android.Content.Context.VibratorService) as global::Android.OS.Vibrator;
-                            if (vib?.HasVibrator == true)
-                                vib.Vibrate(global::Android.OS.VibrationEffect.CreateOneShot(50, global::Android.OS.VibrationEffect.DefaultAmplitude));
-#pragma warning restore CA1422
-                        }
-                    }
-                    catch { }
-#pragma warning restore CA1416
-#endif
-
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        if (!_selectMode) EnterSelectMode();
-                        if (!_selectedUrls.Contains(bookmark.Url))
-                        {
-                            _selectedUrls.Add(bookmark.Url);
-                            BuildBookmarksList();
-                        }
-                    });
-                }
-                catch (OperationCanceledException) { }
+                _selectedUrls.Add(bookmark.Url);
+                BuildBookmarksList();
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[BookmarksPage] PointerPressed: {ex.Message}");
-            }
-        };
-
-        void CancelLongPress()
-        {
-            try
-            {
-                if (lpCts != null && !lpCts.IsCancellationRequested)
-                    lpCts.Cancel();
-            }
-            catch { }
-        }
-
-        pointerGesture.PointerMoved += (s, e) =>
-        {
-            // If finger moves more than 8 pixels (scrolling / dragging), cancel long press immediately
-            var cur = e.GetPosition(card);
-            if (cur.HasValue)
-            {
-                double dx = Math.Abs(cur.Value.X - pressStartPoint.X);
-                double dy = Math.Abs(cur.Value.Y - pressStartPoint.Y);
-                if (dx > 8 || dy > 8)
-                {
-                    CancelLongPress();
-                }
-            }
-            else
-            {
-                CancelLongPress();
-            }
-        };
-
-        pointerGesture.PointerExited   += (s, e) => CancelLongPress();
-        pointerGesture.PointerReleased += (s, e) => CancelLongPress();
-
-        card.GestureRecognizers.Add(pointerGesture);
+        });
 
         // Tap handling via TapGestureRecognizer (avoids conflicting with scroll gestures)
         card.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
             {
-                if (isLongPress)
-                {
-                    isLongPress = false;
+                if (longPress.ConsumeLongPress())
                     return;
-                }
 
                 if (_selectMode)
                 {
