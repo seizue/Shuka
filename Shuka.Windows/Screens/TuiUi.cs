@@ -1,0 +1,172 @@
+using System.Diagnostics;
+using Spectre.Console;
+using Shuka.Core;
+
+namespace Shuka.Screens;
+
+internal readonly record struct NovelPromptInput(
+    string Url,
+    string? Cover,
+    int ChapterFrom,
+    int ChapterLimit);
+
+/// <summary>
+/// Shared Spectre.Console styling, prompts, formatting, and OS helpers for the Windows TUI.
+/// </summary>
+internal static class TuiUi
+{
+    public static string CacheDir => Path.Combine(Path.GetTempPath(), "ShukaCache");
+
+    public static string GetCheckpointPath(string indexUrl) =>
+        CheckpointService.GetCheckpointPath(CacheDir, indexUrl);
+
+    public static int GetCheckpointSavedCount(string indexUrl) =>
+        CheckpointService.CountSaved(GetCheckpointPath(indexUrl));
+
+    public static void RenderHeader()
+    {
+        // Inner content: "  Shuka  Chinese To English EPUB  " = 34 chars
+        // Box width: ║ + 34 + ║ → top/bottom need 34 ═ chars
+        AnsiConsole.WriteLine();
+        AnsiConsole.Write(
+            new Markup("[bold indianred1]  ╔══════════════════════════════════╗[/]\n" +
+                       "[bold indianred1]  ║[/]  [bold white]Shuka[/]  [grey]Chinese To English EPUB[/]  [bold indianred1]║[/]\n" +
+                       "[bold indianred1]  ╚══════════════════════════════════╝[/]\n"));
+        AnsiConsole.WriteLine();
+    }
+
+    public static void RenderScreenHeader(string title)
+    {
+        AnsiConsole.Clear();
+        RenderHeader();
+        AnsiConsole.MarkupLine($"[bold yellow]  {title}[/]\n");
+    }
+
+    public static SelectionPrompt<T> CreateSelectionPrompt<T>(string title) where T : notnull =>
+        new SelectionPrompt<T>()
+            .Title(title)
+            .HighlightStyle(new Style(Color.IndianRed1));
+
+    public static void WaitForKey(string message = "Press any key to return to menu...")
+    {
+        AnsiConsole.MarkupLine($"\n[grey]{message}[/]");
+        try
+        {
+            AnsiConsole.Console.Input.ReadKey(intercept: true);
+        }
+        catch (InvalidOperationException)
+        {
+            Console.ReadLine();
+        }
+    }
+
+    public static bool PromptContinueOrBack(string title)
+    {
+        var action = AnsiConsole.Prompt(
+            CreateSelectionPrompt<string>(title)
+                .AddChoices("Continue", "Back to menu"));
+        return action != "Back to menu";
+    }
+
+    public static NovelPromptInput? PromptNovelInput(bool allowEmptyUrl, int? novelIndex = null)
+    {
+        if (novelIndex.HasValue)
+            AnsiConsole.MarkupLine($"[dim]--- Novel #{novelIndex.Value} ---[/]");
+
+        string url = allowEmptyUrl
+            ? AnsiConsole.Prompt(
+                new TextPrompt<string>("[cyan]Novel URL[/] [dim](blank = done adding)[/]:")
+                    .AllowEmpty()).Trim()
+            : AnsiConsole.Ask<string>("[cyan]Novel URL:[/]").Trim();
+
+        if (string.IsNullOrWhiteSpace(url))
+            return null;
+
+        string coverInput = AnsiConsole.Prompt(
+            new TextPrompt<string>("[grey]Cover URL[/] [dim](leave blank to auto-detect)[/]:")
+                .AllowEmpty());
+        string? cover = string.IsNullOrWhiteSpace(coverInput) ? null : coverInput.Trim();
+
+        var (chapterFrom, chapterLimit) = PromptChapterRange();
+        return new NovelPromptInput(url, cover, chapterFrom, chapterLimit);
+    }
+
+    public static (int ChapterFrom, int ChapterLimit) PromptChapterRange()
+    {
+        string chapterInput = AnsiConsole.Prompt(
+            new TextPrompt<string>("[grey]Chapters[/] [dim](0 = all, e.g. 50 or 243-244)[/]:")
+                .DefaultValue("0")
+                .AllowEmpty()
+                .Validate(input => Downloader.TryParseChapterRange(input, out _, out _)
+                    ? ValidationResult.Success()
+                    : ValidationResult.Error("[red]Invalid format. Enter 0 for all, a count (e.g. 50), or a range (e.g. 243-244).[/]")));
+
+        Downloader.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
+        return (chapterFrom, chapterLimit);
+    }
+
+    public static bool PromptTranslationBehavior(
+        IEnumerable<string> urls,
+        bool defaultTranslate,
+        string promptTitle,
+        string englishOnlyMessage)
+    {
+        bool allEnglishSources = urls.All(url => !BookService.ShouldTranslate(url, true));
+        if (allEnglishSources)
+        {
+            AnsiConsole.MarkupLine($"[grey]{englishOnlyMessage}[/]");
+            return false;
+        }
+
+        var translatePrompt = CreateSelectionPrompt<string>(promptTitle)
+            .AddChoices("Translate to English", "Keep original (no translation)");
+        translatePrompt.DefaultValue(defaultTranslate ? "Translate to English" : "Keep original (no translation)");
+
+        return AnsiConsole.Prompt(translatePrompt) == "Translate to English";
+    }
+
+    public static string TruncateUrl(string url, int maxLength) =>
+        url.Length > maxLength ? "..." + url[^(maxLength - 3)..] : url;
+
+    public static void TryOpenPath(string path)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"\n  [yellow]Could not open automatically: {Markup.Escape(ex.Message)}[/]");
+            AnsiConsole.MarkupLine($"  [grey]Path: {Markup.Escape(path)}[/]");
+            Thread.Sleep(1200);
+        }
+    }
+
+    public static void PrintCloudflareHelp(string url)
+    {
+        bool isCfSite = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) ||
+                        url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase);
+        if (!isCfSite) return;
+
+        string siteOrigin = url;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            siteOrigin = $"{uri.Scheme}://{uri.Host}";
+
+        AnsiConsole.WriteLine();
+        AnsiConsole.MarkupLine("  [bold yellow]Cloudflare Challenge Detected / Bypass Needed[/]");
+        AnsiConsole.MarkupLine("  [grey]To fix this:[/] [yellow]1.[/] Return to the main menu and select [indianred1]Fix Cloudflare (--solve-cf)[/]");
+        AnsiConsole.MarkupLine($"          [yellow]2.[/] Enter the site address ([cyan]{Markup.Escape(siteOrigin)}[/])");
+        AnsiConsole.MarkupLine("          [yellow]3.[/] In the browser window that opens, verify Cloudflare, then press Enter.");
+        AnsiConsole.MarkupLine("          [yellow]4.[/] Rerun your download — clearance cookies will be reused automatically.");
+    }
+
+    public static void ExitApp()
+    {
+        AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
+        Environment.Exit(0);
+    }
+}
