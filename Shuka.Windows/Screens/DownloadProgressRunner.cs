@@ -138,7 +138,8 @@ internal static class DownloadProgressRunner
         bool exportRequested,
         bool isBatch)
     {
-        int savedCount = TuiUi.GetCheckpointSavedCount(book.IndexUrl);
+        int savedCount = TuiUi.GetCheckpointSavedCount(book, translate);
+        string checkpointPath = TuiUi.GetCheckpointPath(book, translate);
         int pct = book.Total > 0 ? (int)Math.Round(lastProgress * 100.0 / book.Total) : 0;
 
         AnsiConsole.WriteLine();
@@ -147,7 +148,7 @@ internal static class DownloadProgressRunner
         AnsiConsole.WriteLine();
 
         return await HandlePausedDownloadAsync(
-            downloader, book.IndexUrl, savedCount, translate, exportRequested, isBatch);
+            downloader, book.IndexUrl, savedCount, translate, exportRequested, isBatch, checkpointPath);
     }
 
     public static async Task<PausedAction> HandlePausedDownloadAsync(
@@ -156,7 +157,8 @@ internal static class DownloadProgressRunner
         int savedCount,
         bool translate,
         bool exportRequested,
-        bool isBatch)
+        bool isBatch,
+        string? checkpointPath = null)
     {
         bool doExport = exportRequested && savedCount > 0;
         if (!doExport)
@@ -183,7 +185,7 @@ internal static class DownloadProgressRunner
 
         if (doExport)
         {
-            await ExportCheckpointEpubAsync(downloader, indexUrl, translate, savedCount);
+            await ExportCheckpointEpubAsync(downloader, indexUrl, translate, savedCount, checkpointPath);
             AnsiConsole.WriteLine();
 
             var afterChoices = new List<string> { "Resume download" };
@@ -207,7 +209,8 @@ internal static class DownloadProgressRunner
         Downloader downloader,
         string indexUrl,
         bool translate,
-        int? savedCount = null)
+        int? savedCount = null,
+        string? checkpointPath = null)
     {
         AnsiConsole.WriteLine();
         string statusMessage = savedCount.HasValue
@@ -223,7 +226,8 @@ internal static class DownloadProgressRunner
 
         try
         {
-            string? epubPath = await downloader.GenerateSampleEpubAsync(indexUrl, null, translate);
+            string? epubPath = await downloader.GenerateSampleEpubAsync(
+                indexUrl, null, translate, checkpointPath: checkpointPath);
 
             if (epubPath != null)
                 AnsiConsole.MarkupLine($"\n{indent}[bold green]✓ EPUB created![/] [cyan]{Markup.Escape(epubPath)}[/]");

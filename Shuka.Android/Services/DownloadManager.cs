@@ -598,7 +598,8 @@ public class DownloadManager
         });
         return null;
 #else
-        string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, item.Url);
+        string checkpointPath = CheckpointService.GetCheckpointPath(
+            cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
         int savedCount = CheckpointService.CountSaved(checkpointPath);
 
         if (savedCount == 0)
@@ -821,7 +822,8 @@ public class DownloadManager
     private async Task ProcessRetranslateAsync(DownloadItem item)
     {
         string cacheDir = GetCacheDirectory();
-        string? checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, item.Url);
+        string? checkpointPath = CheckpointService.GetCheckpointPath(
+            cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
         item.Cts = new CancellationTokenSource();
         var ct = item.Cts.Token;
 
@@ -977,7 +979,8 @@ public class DownloadManager
         try
         {
             string cacheDir = GetCacheDirectory();
-            string? cpPath  = CheckpointService.GetCheckpointPath(cacheDir, item.Url);
+            string? cpPath  = CheckpointService.GetCheckpointPath(
+                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
             if (cpPath != null && File.Exists(cpPath))
                 File.Delete(cpPath);
         }
@@ -1142,9 +1145,11 @@ public class DownloadManager
             // Use checkpoints on Android so paused/cancelled downloads resume from where they left off
             // rather than restarting from chapter 1. The per-chapter JSON write is small (~1KB each)
             // and the I/O cost is negligible compared to the network fetch + translation work.
-            string? checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, item.Url);
+            string? checkpointPath = CheckpointService.GetCheckpointPath(
+                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
 #else
-            string? checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, item.Url);
+            string? checkpointPath = CheckpointService.GetCheckpointPath(
+                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
 #endif
             int savedCount = CheckpointService.CountSaved(checkpointPath);
             if (savedCount > 0)

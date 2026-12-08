@@ -13,7 +13,7 @@ internal static class CheckpointsScreen
     {
         TuiUi.RenderScreenHeader("EPUB from Checkpoint");
 
-        var checkpoints = CheckpointService.ListAllCheckpoints(TuiUi.CacheDir);
+        var checkpoints = CheckpointService.ListAllCheckpointSummaries(TuiUi.CacheDir);
         if (checkpoints.Count == 0)
         {
             AnsiConsole.MarkupLine("[grey]No saved checkpoints found.[/]\n");
@@ -24,8 +24,12 @@ internal static class CheckpointsScreen
 
         var labels = checkpoints.Select(cp =>
         {
-            string display = TuiUi.TruncateUrl(cp.Url, 70);
-            return $"{Markup.Escape(display)}  [dim]({cp.Count} ch)[/]";
+            string display = TuiUi.TruncateUrl(cp.Url, 64);
+            string rangeTag = (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
+                ? $", {Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}"
+                : "";
+            string modeTag = cp.Translate == false ? ", Original" : "";
+            return $"{Markup.Escape(display)}  [dim]({cp.Count} ch{rangeTag}{modeTag})[/]";
         }).ToList();
         labels.Add("[red]Clear all checkpoints[/]");
         labels.Add("[grey]Back to menu[/]");
@@ -55,11 +59,15 @@ internal static class CheckpointsScreen
 
         int idx = labels.IndexOf(picked);
         if (idx < 0 || idx >= checkpoints.Count) return;
-        var (filePath, url, count) = checkpoints[idx];
+        var cp = checkpoints[idx];
 
         AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL    [/]  [dim]{Markup.Escape(url)}[/]");
-        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Saved  [/]  [bold white]{count}[/] chapter(s)");
+        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL    [/]  [dim]{Markup.Escape(cp.Url)}[/]");
+        AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Saved  [/]  [bold white]{cp.Count}[/] chapter(s)");
+        if (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Range  [/]  [dim]{Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}[/]");
+        if (cp.Translate.HasValue)
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Mode   [/]  [dim]{(cp.Translate.Value ? "Translate to English" : "Original (no translation)")}[/]");
         AnsiConsole.WriteLine();
 
         var action = AnsiConsole.Prompt(
@@ -73,14 +81,15 @@ internal static class CheckpointsScreen
 
         if (action == "Delete checkpoint")
         {
-            CheckpointService.Delete(filePath);
+            CheckpointService.Delete(cp.FilePath);
             AnsiConsole.MarkupLine("\n[green]✓ Checkpoint deleted.[/]");
             TuiUi.WaitForKey();
             return;
         }
 
-        bool translate = BookService.ShouldTranslate(url, defaultTranslate);
-        await DownloadProgressRunner.ExportCheckpointEpubAsync(downloader, url, translate);
+        bool translate = cp.Translate ?? BookService.ShouldTranslate(cp.Url, defaultTranslate);
+        await DownloadProgressRunner.ExportCheckpointEpubAsync(
+            downloader, cp.Url, translate, checkpointPath: cp.FilePath);
         TuiUi.WaitForKey();
     }
 }

@@ -17,11 +17,21 @@ internal static class TuiUi
 {
     public static string CacheDir => Path.Combine(Path.GetTempPath(), "ShukaCache");
 
-    public static string GetCheckpointPath(string indexUrl) =>
-        CheckpointService.GetCheckpointPath(CacheDir, indexUrl);
+    public static string GetCheckpointPath(BookInfo book, bool translate = true) =>
+        GetCheckpointPath(book.IndexUrl, translate, book.ChapterFrom, book.ChapterLimit);
 
-    public static int GetCheckpointSavedCount(string indexUrl) =>
-        CheckpointService.CountSaved(GetCheckpointPath(indexUrl));
+    public static string GetCheckpointPath(
+        string indexUrl,
+        bool translate = true,
+        int chapterFrom = 0,
+        int chapterLimit = 0) =>
+        CheckpointService.GetCheckpointPath(CacheDir, indexUrl, translate, chapterFrom, chapterLimit);
+
+    public static int GetCheckpointSavedCount(BookInfo book, bool translate = true) =>
+        CheckpointService.CountSaved(GetCheckpointPath(book, translate));
+
+    public static int GetCheckpointSavedCount(string indexUrl, bool translate = true, int chapterFrom = 0, int chapterLimit = 0) =>
+        CheckpointService.CountSaved(GetCheckpointPath(indexUrl, translate, chapterFrom, chapterLimit));
 
     public static void RenderHeader()
     {
@@ -33,6 +43,13 @@ internal static class TuiUi
                        "[bold indianred1]  ║[/]  [bold white]Shuka[/]  [grey]Chinese To English EPUB[/]  [bold indianred1]║[/]\n" +
                        "[bold indianred1]  ╚══════════════════════════════════╝[/]\n"));
         AnsiConsole.WriteLine();
+
+        if (ReleaseUpdateService.PendingNotice is { } update)
+        {
+            AnsiConsole.MarkupLine(
+                $"  [yellow]↑ Update available:[/] [bold white]{Markup.Escape(update.Tag)}[/] " +
+                $"[dim]—[/] [link={update.ReleasePageUrl}][cyan]{Markup.Escape(update.ReleasePageUrl)}[/][/]\n");
+        }
     }
 
     public static void RenderScreenHeader(string title)

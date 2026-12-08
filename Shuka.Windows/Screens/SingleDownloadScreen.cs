@@ -95,7 +95,7 @@ internal static class SingleDownloadScreen
             return;
         }
 
-        if (!ConfirmExistingCheckpoint(book.IndexUrl))
+        if (!ConfirmExistingCheckpoint(book, translate))
             return;
 
         await RunDownloadLoopAsync(downloader, book, translate, settings);
@@ -119,9 +119,9 @@ internal static class SingleDownloadScreen
         AnsiConsole.WriteLine();
     }
 
-    private static bool ConfirmExistingCheckpoint(string indexUrl)
+    private static bool ConfirmExistingCheckpoint(BookInfo book, bool translate)
     {
-        string checkpointPath = TuiUi.GetCheckpointPath(indexUrl);
+        string checkpointPath = TuiUi.GetCheckpointPath(book, translate);
         int savedCount = CheckpointService.CountSaved(checkpointPath);
         if (savedCount <= 0) return true;
 
@@ -156,7 +156,7 @@ internal static class SingleDownloadScreen
             if (attempt.Completed)
             {
                 AnsiConsole.MarkupLine("\n[green]✓ Done! EPUB saved to your Downloads folder.[/]");
-                await HandleTranslationFailuresAsync(downloader, book.IndexUrl, settings);
+                await HandleTranslationFailuresAsync(downloader, book, settings);
                 return;
             }
 
@@ -199,7 +199,7 @@ internal static class SingleDownloadScreen
 
     private static async Task HandleTranslationFailuresAsync(
         Downloader downloader,
-        string indexUrl,
+        BookInfo book,
         TranslatorSettings settings)
     {
         while (downloader.LastTranslationFailCount > 0)
@@ -241,7 +241,7 @@ internal static class SingleDownloadScreen
 
             if (!retryChoice.StartsWith("Retranslate"))
             {
-                CheckpointService.Delete(TuiUi.GetCheckpointPath(indexUrl));
+                CheckpointService.Delete(TuiUi.GetCheckpointPath(book, translate: true));
                 break;
             }
 
@@ -420,7 +420,7 @@ internal static class SingleDownloadScreen
         if (!await PromptSolveCloudflareAsync(downloader, book.IndexUrl, "Cloudflare is blocking chapter downloads."))
             return false;
 
-        int cfSavedCount = TuiUi.GetCheckpointSavedCount(book.IndexUrl);
+        int cfSavedCount = TuiUi.GetCheckpointSavedCount(book, translate);
 
         var choices = new List<string> { "Resume download" };
         if (cfSavedCount > 0)
@@ -441,7 +441,7 @@ internal static class SingleDownloadScreen
         if (resumeChoice.StartsWith("Create EPUB"))
         {
             await DownloadProgressRunner.ExportCheckpointEpubAsync(
-                downloader, book.IndexUrl, translate, cfSavedCount);
+                downloader, book.IndexUrl, translate, cfSavedCount, TuiUi.GetCheckpointPath(book, translate));
 
             AnsiConsole.WriteLine();
             var afterExport = AnsiConsole.Prompt(

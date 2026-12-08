@@ -42,6 +42,32 @@ internal sealed class Downloader
             ct: default,
             chapterFrom: chapterFrom);
 
+    /// <summary>
+    /// Ensures <see cref="BookInfo.TitleEn"/> is populated when translation is enabled so
+    /// <see cref="IsEpubAlreadyDownloaded"/> resolves the same output filename as
+    /// <see cref="BookService.ProcessBook"/>.
+    /// </summary>
+    public async Task EnsureBookTitleTranslatedAsync(BookInfo book, bool translate = true)
+    {
+        if (!BookService.ShouldTranslate(book.IndexUrl, translate))
+            return;
+
+        if (!string.IsNullOrWhiteSpace(book.TitleEn) && book.TitleEn != book.Title)
+            return;
+
+        try
+        {
+            string translated = await _translator.Translate(
+                book.Title, msg => Console.WriteLine($"  {msg}"));
+            if (!string.IsNullOrWhiteSpace(translated))
+                book.TitleEn = translated.Trim();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  [Warning] Title translation failed for '{book.Title}': {ex.Message}");
+        }
+    }
+
     // ── Full pipeline ─────────────────────────────────────────────────────────
 
     /// <summary>CLI mode — prints progress to Console.</summary>
@@ -50,7 +76,7 @@ internal sealed class Downloader
         bool effectiveTranslate = BookService.ShouldTranslate(book.IndexUrl, translate);
         Console.WriteLine($"\n--- {book.Title} ({book.Total} chapters) [{book.Adapter.SiteName}] ---");
 
-        string checkpointPath = GetCheckpointPath(book.IndexUrl);
+        string checkpointPath = GetCheckpointPath(book, effectiveTranslate);
         var t0 = DateTime.Now;
 
         var progress = new SyncProgress(p =>
@@ -91,7 +117,8 @@ internal sealed class Downloader
         ct.ThrowIfCancellationRequested();
         LastTranslationLogPath = null;
 
-        string checkpointPath = GetCheckpointPath(book.IndexUrl);
+        bool effectiveTranslate = BookService.ShouldTranslate(book.IndexUrl, translate);
+        string checkpointPath = GetCheckpointPath(book, effectiveTranslate);
         var progress = new SyncProgress(p => onProgress(p.Current, p.Total, p.Message));
 
         try
@@ -144,7 +171,7 @@ internal sealed class Downloader
         if (book == null || _bookService.LastChapters == null || LastTranslationFailures.Count == 0)
             return Task.FromResult((0, 0));
 
-        string checkpointPath = GetCheckpointPath(book.IndexUrl);
+        string checkpointPath = GetCheckpointPath(book, translate: true);
         IProgress<ProgressEventArgs>? progress = onProgress != null
             ? new SyncProgress(p => onProgress(p.Current, p.Total, p.Message))
             : null;
@@ -156,9 +183,15 @@ internal sealed class Downloader
     }
 
     /// <summary>Generates a sample EPUB from already downloaded/checkpointed chapters.</summary>
-    public async Task<string?> GenerateSampleEpubAsync(string indexUrl, string? outFile = null, bool translate = true)
+    public async Task<string?> GenerateSampleEpubAsync(
+        string indexUrl,
+        string? outFile = null,
+        bool translate = true,
+        int chapterFrom = 0,
+        int chapterLimit = 0,
+        string? checkpointPath = null)
     {
-        string checkpointPath = GetCheckpointPath(indexUrl);
+        checkpointPath ??= GetCheckpointPath(indexUrl, translate, chapterFrom, chapterLimit);
         string? path = await _bookService.GenerateSampleEpubAsync(
             indexUrl,
             checkpointPath,
@@ -174,11 +207,18 @@ internal sealed class Downloader
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private static string GetCheckpointPath(string indexUrl)
+    private static string GetCheckpointPath(BookInfo book, bool translate = true) =>
+        GetCheckpointPath(book.IndexUrl, translate, book.ChapterFrom, book.ChapterLimit);
+
+    private static string GetCheckpointPath(
+        string indexUrl,
+        bool translate = true,
+        int chapterFrom = 0,
+        int chapterLimit = 0)
     {
         string cacheDir = Path.Combine(Path.GetTempPath(), "ShukaCache");
         Directory.CreateDirectory(cacheDir);
-        return CheckpointService.GetCheckpointPath(cacheDir, indexUrl);
+        return CheckpointService.GetCheckpointPath(cacheDir, indexUrl, translate, chapterFrom, chapterLimit);
     }
 
     private static Exception WrapCloudflareBlocked(CloudflareBlockedException cfEx) =>

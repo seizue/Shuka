@@ -118,8 +118,13 @@ public static class EpubValidator
             // Cover: at least one cover image entry must exist when referenced
             if (!entries.Keys.Any(k =>
                     k.StartsWith("OEBPS/cover.", StringComparison.OrdinalIgnoreCase) &&
-                    (k.EndsWith(".jpg") || k.EndsWith(".jpeg") || k.EndsWith(".png") ||
-                     k.EndsWith(".gif") || k.EndsWith(".webp") || k.EndsWith(".svg"))))
+                    (k.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".avif", StringComparison.OrdinalIgnoreCase) ||
+                     k.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))))
             {
                 result.Errors.Add("Missing cover image entry (OEBPS/cover.*).");
             }

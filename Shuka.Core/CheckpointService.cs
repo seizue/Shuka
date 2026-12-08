@@ -19,16 +19,48 @@ public static class CheckpointService
         string Author, string AuthorEn,
         string? CoverUrl);
 
-    private record CheckpointData(string Url, List<ChapterRecord> Chapters, BookMeta? Meta = null);
+    /// <summary>Summary metadata for a saved checkpoint file.</summary>
+    public record CheckpointSummary(
+        string FilePath,
+        string Url,
+        int Count,
+        bool? Translate = null,
+        int ChapterFrom = 0,
+        int ChapterLimit = 0);
+
+    private record CheckpointData(
+        string Url,
+        List<ChapterRecord> Chapters,
+        BookMeta? Meta = null,
+        bool? Translate = null,
+        int ChapterFrom = 0,
+        int ChapterLimit = 0);
+
+    private static int NormalizeChapterFrom(int chapterFrom) =>
+        chapterFrom <= 1 ? 0 : chapterFrom;
 
     /// <summary>
-    /// Returns the checkpoint file path for a given download URL.
-    /// The path is deterministic so retries always find the same file.
+    /// Returns the checkpoint file path for a given download URL, translation mode, and chapter range.
+    /// The path is deterministic so retries with the same parameters always find the same file,
+    /// while different ranges or translation modes never collide.
     /// </summary>
-    public static string GetCheckpointPath(string cacheDir, string url)
+    public static string GetCheckpointPath(
+        string cacheDir,
+        string url,
+        bool translate = true,
+        int chapterFrom = 0,
+        int chapterLimit = 0)
     {
-        // Use a stable MD5 hash of the URL as the filename (GetHashCode is randomized per-run in .NET Core)
-        byte[] hashBytes = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(url));
+        bool effectiveTranslate = BookService.ShouldTranslate(url, translate);
+        int normFrom = NormalizeChapterFrom(chapterFrom);
+        int normLimit = Math.Max(0, chapterLimit);
+        // Keep the legacy MD5(url) key for the default full-book translated mode so
+        // existing in-progress checkpoints created before range/mode scoping still resume.
+        string key = effectiveTranslate && normFrom == 0 && normLimit == 0
+            ? url
+            : $"{url}|t={(effectiveTranslate ? 1 : 0)}|from={normFrom}|limit={normLimit}";
+        // Use a stable MD5 hash as the filename (GetHashCode is randomized per-run in .NET Core)
+        byte[] hashBytes = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(key));
         string hex = Convert.ToHexString(hashBytes);
         return Path.Combine(cacheDir, $"_checkpoint_{hex}.json");
     }
@@ -67,7 +99,10 @@ public static class CheckpointService
     public static async Task SaveChapterAsync(
         string checkpointPath, string url,
         int index, string title, string text,
-        SemaphoreSlim writeLock)
+        SemaphoreSlim writeLock,
+        bool? translate = null,
+        int chapterFrom = 0,
+        int chapterLimit = 0)
     {
         await writeLock.WaitAsync();
         try
@@ -92,6 +127,12 @@ public static class CheckpointService
             // Add this chapter (avoid duplicates)
             data.Chapters.RemoveAll(c => c.Index == index);
             data.Chapters.Add(new ChapterRecord(index, title, text));
+            data = data with
+            {
+                Translate = translate ?? data.Translate,
+                ChapterFrom = chapterFrom > 0 ? NormalizeChapterFrom(chapterFrom) : data.ChapterFrom,
+                ChapterLimit = chapterLimit > 0 ? chapterLimit : data.ChapterLimit,
+            };
 
             await File.WriteAllTextAsync(checkpointPath,
                 JsonSerializer.Serialize(data));
@@ -103,7 +144,13 @@ public static class CheckpointService
     /// Saves book-level metadata (title, author, cover URL) into the checkpoint file.
     /// Called once after title/author translation so export can skip re-fetching.
     /// </summary>
-    public static async Task SaveBookMetaAsync(string checkpointPath, string url, BookMeta meta)
+    public static async Task SaveBookMetaAsync(
+        string checkpointPath,
+        string url,
+        BookMeta meta,
+        bool? translate = null,
+        int chapterFrom = 0,
+        int chapterLimit = 0)
     {
         // Use a dedicated lock per path — reuse the chapter write pattern (no external lock needed
         // here since this is called once before the chapter loop starts).
@@ -123,7 +170,13 @@ public static class CheckpointService
             data = new CheckpointData(url, new List<ChapterRecord>());
         }
 
-        data = data with { Meta = meta };
+        data = data with
+        {
+            Meta = meta,
+            Translate = translate ?? data.Translate,
+            ChapterFrom = chapterFrom > 0 ? NormalizeChapterFrom(chapterFrom) : data.ChapterFrom,
+            ChapterLimit = chapterLimit > 0 ? chapterLimit : data.ChapterLimit,
+        };
         await File.WriteAllTextAsync(checkpointPath, JsonSerializer.Serialize(data));
     }
 
@@ -210,12 +263,12 @@ public static class CheckpointService
 
     /// <summary>
     /// Scans <paramref name="cacheDir"/> for all checkpoint files and returns
-    /// a summary of each one: (FilePath, Url, ChapterCount).
+    /// detailed summaries (including range and translation mode).
     /// Files that cannot be read or have no chapters are skipped.
     /// </summary>
-    public static List<(string FilePath, string Url, int Count)> ListAllCheckpoints(string cacheDir)
+    public static List<CheckpointSummary> ListAllCheckpointSummaries(string cacheDir)
     {
-        var results = new List<(string FilePath, string Url, int Count)>();
+        var results = new List<CheckpointSummary>();
         if (!Directory.Exists(cacheDir)) return results;
 
         foreach (string file in Directory.GetFiles(cacheDir, "_checkpoint_*.json"))
@@ -225,7 +278,15 @@ public static class CheckpointService
                 string json = File.ReadAllText(file);
                 var data = JsonSerializer.Deserialize<CheckpointData>(json);
                 if (data?.Url != null && data.Chapters?.Count > 0)
-                    results.Add((file, data.Url, data.Chapters.Count));
+                {
+                    results.Add(new CheckpointSummary(
+                        file,
+                        data.Url,
+                        data.Chapters.Count,
+                        data.Translate,
+                        data.ChapterFrom,
+                        data.ChapterLimit));
+                }
             }
             catch { /* skip corrupt files */ }
         }
@@ -236,4 +297,14 @@ public static class CheckpointService
 
         return results;
     }
+
+    /// <summary>
+    /// Scans <paramref name="cacheDir"/> for all checkpoint files and returns
+    /// a summary of each one: (FilePath, Url, ChapterCount).
+    /// Files that cannot be read or have no chapters are skipped.
+    /// </summary>
+    public static List<(string FilePath, string Url, int Count)> ListAllCheckpoints(string cacheDir) =>
+        ListAllCheckpointSummaries(cacheDir)
+            .Select(s => (s.FilePath, s.Url, s.Count))
+            .ToList();
 }

@@ -462,6 +462,12 @@ internal static class SettingsScreens
         infoTable.AddRow(
             "[grey]Releases (Windows CLI and Android)[/]",
             "[link=https://github.com/seizue/Shuka/releases][indianred1]github.com/seizue/Shuka/releases[/][/]");
+        if (ReleaseUpdateService.PendingNotice is { } update)
+        {
+            infoTable.AddRow(
+                "[yellow]Update Available[/]",
+                $"[bold yellow]{Markup.Escape(update.Tag)}[/] — [link={update.ReleasePageUrl}][cyan]{Markup.Escape(update.ReleasePageUrl)}[/][/]");
+        }
 
         AnsiConsole.Write(infoTable);
         AnsiConsole.WriteLine();

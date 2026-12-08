@@ -15,13 +15,25 @@ internal static class ReleaseUpdateService
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shuka");
     private static readonly string StateFile = Path.Combine(StateDir, "update-state.json");
 
+    private static readonly object NoticeLock = new();
+    private static UpdateNotice? _pendingNotice;
+
+    public static UpdateNotice? PendingNotice
+    {
+        get
+        {
+            lock (NoticeLock)
+                return _pendingNotice;
+        }
+    }
+
     static ReleaseUpdateService()
     {
         Http.DefaultRequestHeaders.Add("User-Agent", "Shuka-Windows-Updater/1.0");
         Http.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
     }
 
-    public static void StartBackgroundCheck(Action<string> notify)
+    public static void StartBackgroundCheck(Action<string>? notify = null)
     {
         _ = Task.Run(async () =>
         {
@@ -36,7 +48,7 @@ internal static class ReleaseUpdateService
         });
     }
 
-    private static async Task CheckOnceAsync(Action<string> notify)
+    private static async Task CheckOnceAsync(Action<string>? notify)
     {
         if (!System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable())
             return;
@@ -72,7 +84,11 @@ internal static class ReleaseUpdateService
 
         string message =
             $"[Update] New release {latest.Tag} is available: {latest.ReleasePageUrl}";
-        notify(message);
+        lock (NoticeLock)
+        {
+            _pendingNotice = new UpdateNotice(latest.Tag, latest.Version, latest.ReleasePageUrl, message);
+        }
+        notify?.Invoke(message);
     }
 
     private static bool TryGetCurrentVersion(out Version version)
@@ -161,4 +177,6 @@ internal static class ReleaseUpdateService
     }
 
     private sealed record ReleaseCheckResult(string Tag, Version Version, string ReleasePageUrl);
+
+    public sealed record UpdateNotice(string Tag, Version Version, string ReleasePageUrl, string Message);
 }

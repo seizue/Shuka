@@ -237,7 +237,10 @@ public class BookService
                 new CheckpointService.BookMeta(
                     book.Title, book.TitleEn!,
                     book.Author, book.AuthorEn!,
-                    book.CoverUrl));
+                    book.CoverUrl),
+                translate,
+                book.ChapterFrom,
+                book.ChapterLimit);
         }
 
         ct.ThrowIfCancellationRequested();
@@ -417,32 +420,14 @@ public class BookService
                 continue;
             }
 
-            const string TitleSep = "\n===TITLE===\n";
-            string combined = chRef.Title + TitleSep + rawChinese;
-
             string chapterTitle = chRef.Title;
             string text = "";
             bool success = false;
 
             try
             {
-                string translated = await _translator.Translate(combined, log, ct);
-                int sepIdx = translated.IndexOf("===TITLE===", StringComparison.OrdinalIgnoreCase);
-                if (sepIdx >= 0)
-                {
-                    chapterTitle = translated[..sepIdx].Trim();
-                    text = translated[(sepIdx + "===TITLE===".Length)..].Trim();
-                }
-                else
-                {
-                    chapterTitle = chRef.Title;
-                    text = translated;
-                }
-
-                if (!Translator.IsUntranslatedChinese(combined, text))
-                {
-                    success = true;
-                }
+                (chapterTitle, text) = await TranslateChapterOnceAsync(chRef.Title, rawChinese, log, ct);
+                success = true;
             }
             catch (OperationCanceledException) { throw; }
             catch (TranslationFatalException) { throw; }
@@ -459,7 +444,8 @@ public class BookService
                 {
                     EnsureCheckpointDirectory(checkpointPath);
                     await CheckpointService.SaveChapterAsync(
-                        checkpointPath, book.IndexUrl, chIdx, chapterTitle, text, writeLock);
+                        checkpointPath, book.IndexUrl, chIdx, chapterTitle, text, writeLock,
+                        translate: true, book.ChapterFrom, book.ChapterLimit);
                 }
             }
             else
@@ -677,39 +663,14 @@ public class BookService
             {
                 if (translate)
                 {
-                    // Translate title and body together so we only need one translation call
-                    // when both succeed. Title is prepended with a sentinel separator so we
-                    // can split the result back out without ambiguity.
-                    const string TitleSep = "\n===TITLE===\n";
-                    string combined = ch.Title + TitleSep + string.Join("\n", paras);
+                    string rawBody = string.Join("\n", paras);
 
                     int maxAttempts = _translator.IsRateLimited ? 2 : 5;
                     for (int transAttempt = 1; transAttempt <= maxAttempts; transAttempt++)
                     {
                         try
                         {
-                            string translated = await _translator.Translate(combined, log, ct);
-
-                            // Split translated result back into title + body
-                            int sepIdx = translated.IndexOf("===TITLE===", StringComparison.OrdinalIgnoreCase);
-                            if (sepIdx >= 0)
-                            {
-                                chapterTitle = translated[..sepIdx].Trim();
-                                text         = translated[(sepIdx + "===TITLE===".Length)..].Trim();
-                            }
-                            else
-                            {
-                                // Separator was lost in translation — keep original title, use full result as body
-                                chapterTitle = ch.Title;
-                                text         = translated;
-                            }
-
-                            // Verify that the translated body is not still untranslated Chinese
-                            if (Translator.IsUntranslatedChinese(combined, text))
-                            {
-                                throw new TranslationFailedException("Translation result still contained untranslated Chinese.");
-                            }
-
+                            (chapterTitle, text) = await TranslateChapterOnceAsync(ch.Title, rawBody, log, ct);
                             translationFailed = false;
                             break;
                         }
@@ -755,7 +716,8 @@ public class BookService
             {
                 EnsureCheckpointDirectory(checkpointPath);
                 await CheckpointService.SaveChapterAsync(
-                    checkpointPath, book.IndexUrl, i, chapterTitle, text, writeLock);
+                    checkpointPath, book.IndexUrl, i, chapterTitle, text, writeLock,
+                    translate, book.ChapterFrom, book.ChapterLimit);
             }
 
             progress?.Report(new ProgressEventArgs
@@ -788,6 +750,68 @@ public class BookService
         }
 
         return (results, lockedFromChapter);
+    }
+
+    private static readonly Regex TitleDelimiterRegex =
+        new(@"===\s*TITLE\s*===", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>
+    /// Translates a chapter's title and body in a single call, falling back to a separate
+    /// <see cref="ITextTranslator.TranslateTitle"/> call if the delimiter was dropped or altered.
+    /// </summary>
+    private async Task<(string chapterTitle, string text)> TranslateChapterOnceAsync(
+        string originalTitle, string rawBody, Action<string>? log, CancellationToken ct)
+    {
+        const string TitleSep = "\n===TITLE===\n";
+        string combined = originalTitle + TitleSep + rawBody;
+        string translated = await _translator.Translate(combined, log, ct);
+
+        string chapterTitle;
+        string text;
+        bool needTitleFallback = false;
+
+        var sepMatch = TitleDelimiterRegex.Match(translated);
+        if (sepMatch.Success)
+        {
+            chapterTitle = translated[..sepMatch.Index].Trim();
+            text = translated[(sepMatch.Index + sepMatch.Length)..].Trim();
+            if (string.IsNullOrWhiteSpace(chapterTitle) ||
+                Translator.IsUntranslatedChinese(originalTitle, chapterTitle))
+            {
+                needTitleFallback = true;
+            }
+        }
+        else
+        {
+            // Delimiter was dropped or altered in translation — keep full translated output as body,
+            // and translate the chapter title separately once body translation is verified.
+            chapterTitle = originalTitle;
+            text = translated.Trim();
+            needTitleFallback = true;
+        }
+
+        if (Translator.IsUntranslatedChinese(combined, text))
+            throw new TranslationFailedException("Translation result still contained untranslated Chinese.");
+
+        if (needTitleFallback && !string.IsNullOrWhiteSpace(originalTitle))
+        {
+            try
+            {
+                string fallbackTitle = await _translator.TranslateTitle(originalTitle, ct);
+                if (!string.IsNullOrWhiteSpace(fallbackTitle) &&
+                    !Translator.IsUntranslatedChinese(originalTitle, fallbackTitle))
+                {
+                    chapterTitle = fallbackTitle.Trim();
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                log?.Invoke($"[title fallback failed: {ex.Message} — keeping original title]");
+            }
+        }
+
+        return (chapterTitle, text);
     }
 
     private async Task<(byte[]? bytes, string mime)> DownloadCover(

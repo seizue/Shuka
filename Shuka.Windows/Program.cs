@@ -25,21 +25,8 @@ args = argsList.ToArray();
 // Load translator engine preference (persisted in %LocalAppData%\Shuka\translator-settings.json)
 var translatorSettings = TranslatorSettings.Load();
 
-// Background release check (non-blocking).
-ReleaseUpdateService.StartBackgroundCheck(message =>
-{
-    try
-    {
-        Console.WriteLine();
-        Console.WriteLine(message);
-        Console.WriteLine("Open releases: https://github.com/seizue/Shuka/releases");
-        Console.WriteLine();
-    }
-    catch
-    {
-        // Keep CLI flow resilient if console output fails.
-    }
-});
+// Background release check (non-blocking; notice is stored and rendered safely by TUI/CLI).
+ReleaseUpdateService.StartBackgroundCheck();
 
 // ── Usage ─────────────────────────────────────────────────────────────────────
 if (args.Length == 0)
@@ -141,6 +128,7 @@ if (sampleOnly)
     string? outFile = args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]) ? args[1] : null;
     Console.WriteLine("=== Generating Sample EPUB from checkpoint ===");
     await downloader.GenerateSampleEpubAsync(sampleUrl, outFile, translate);
+    PrintPendingUpdateNotice();
     return;
 }
 
@@ -170,6 +158,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
                 Console.WriteLine($"  [skip] {item.Url} — no chapters found (requested: {Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)})");
                 continue;
             }
+            await downloader.EnsureBookTitleTranslatedAsync(book, translate);
             books.Add(book);
         }
         catch (Exception ex) { Console.WriteLine($"  [skip] {item.Url} — {ex.Message}"); }
@@ -183,7 +172,10 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         string rangeNote = (b.ChapterFrom > 0 || b.ChapterLimit > 0)
             ? $" (range: {Downloader.FormatChapterRange(b.ChapterFrom, b.ChapterLimit)})"
             : "";
-        Console.WriteLine($"  [{i + 1}] {b.Title} by {b.Author} — {b.Total} chapters{rangeNote}" +
+        string displayTitle = !string.IsNullOrWhiteSpace(b.TitleEn) && b.TitleEn != b.Title
+            ? $"{b.TitleEn} ({b.Title})"
+            : b.Title;
+        Console.WriteLine($"  [{i + 1}] {displayTitle} by {b.Author} — {b.Total} chapters{rangeNote}" +
                           $" — cover: {(b.CoverUrl != null ? "found" : "none")} {done}");
     }
     Console.WriteLine();
@@ -200,7 +192,8 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         // checkpoints resume automatically inside ProcessBookAsync.
         if (Downloader.IsEpubAlreadyDownloaded(b))
         {
-            Console.WriteLine($"\n[{i + 1}/{books.Count}] [skip] {b.Title} — EPUB already exists (previously completed)");
+            string skipTitle = b.TitleEn ?? b.Title;
+            Console.WriteLine($"\n[{i + 1}/{books.Count}] [skip] {skipTitle} — EPUB already exists (previously completed)");
             skippedDone++;
             continue;
         }
@@ -229,6 +222,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         Console.WriteLine("\nRe-run the same --batch command to retry the failed novel(s).");
         Console.WriteLine("Completed novels are skipped automatically; interrupted ones resume from their checkpoints.");
     }
+    PrintPendingUpdateNotice();
     return;
 }
 
@@ -260,7 +254,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     Console.WriteLine($"  Cover:    {book.CoverUrl ?? "none (will generate)"}");
     Console.WriteLine();
 
-    if (book.Total == 0) { Console.WriteLine("No chapters found."); return; }
+    if (book.Total == 0) { Console.WriteLine("No chapters found."); PrintPendingUpdateNotice(); return; }
 
     Console.WriteLine("=== Phase 2: Downloading & building EPUB ===");
     try
@@ -272,5 +266,24 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         Console.WriteLine($"\n[Error] {ex.Message}");
         Console.WriteLine("Google Translate hit rate limits and online fallbacks failed.");
         Console.WriteLine("To download the Local AI offline fallback model (~468MB), run Shuka and select 'Translation Engine' -> 'Use Local AI · Qwen2.5'.");
+    }
+    PrintPendingUpdateNotice();
+}
+
+static void PrintPendingUpdateNotice()
+{
+    if (ReleaseUpdateService.PendingNotice is not { } update)
+        return;
+
+    try
+    {
+        Console.WriteLine();
+        Console.WriteLine(update.Message);
+        Console.WriteLine("Open releases: https://github.com/seizue/Shuka/releases");
+        Console.WriteLine();
+    }
+    catch
+    {
+        // Keep CLI flow resilient if console output fails.
     }
 }

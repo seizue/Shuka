@@ -857,7 +857,7 @@ internal static class BatchDownloadScreen
             BatchStateService.Save(queue);
         }
 
-        int initialSavedCount = TuiUi.GetCheckpointSavedCount(book.IndexUrl);
+        int initialSavedCount = TuiUi.GetCheckpointSavedCount(book, translate);
 
         string display = Markup.Escape(book.TitleEn ?? book.Title);
         string rangeLabel = (novel.ChapterFrom > 0 || novel.ChapterLimit > 0)

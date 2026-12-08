@@ -25,9 +25,17 @@ public static class EpubBuilder
         var items = new List<(string Id, string Fname, string Label)>();
 
         string coverItemId   = "cover-image";
-        string coverExt      = coverMime == "image/png" ? "png" : coverMime == "image/gif" ? "gif" : "jpg";
+        string coverExt      = coverMime?.ToLowerInvariant() switch
+        {
+            "image/png"     => "png",
+            "image/gif"     => "gif",
+            "image/webp"    => "webp",
+            "image/avif"    => "avif",
+            "image/svg+xml" => "svg",
+            _               => "jpg",
+        };
         string coverImgFname = $"cover.{coverExt}";
-        string coverMimeAttr = coverMime;
+        string coverMimeAttr = string.IsNullOrWhiteSpace(coverMime) ? "image/jpeg" : coverMime;
 
         if (coverBytes != null)
         {
