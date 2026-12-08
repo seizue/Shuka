@@ -12,12 +12,18 @@ public class BookmarkService
     public static readonly BookmarkService Instance = new();
 
     private const string LegacyPrefKeyBookmarks = "bookmarks_json";
+    private const string PrefKeyDefaultTags = "bookmark_default_tags_json";
     private const string BookmarksFileName = "bookmarks.json";
+
+    private static readonly string[] InitialDefaultTags =
+        { "Downloaded", "Reading", "Completed", "Favorite", "To Read" };
 
     private static string BookmarksFilePath =>
         Path.Combine(FileSystem.AppDataDirectory, BookmarksFileName);
 
     private readonly object _saveLock = new();
+    private readonly object _defaultTagsLock = new();
+    private List<string> _defaultTags = new();
     private long _mutationVersion;
     private long _savedVersion;
 
@@ -30,6 +36,7 @@ public class BookmarkService
 
     private BookmarkService()
     {
+        LoadDefaultTags();
         LoadBookmarks();
     }
 
@@ -192,6 +199,140 @@ public class BookmarkService
         });
     }
 
+    /// <summary>
+    /// Returns the persisted list of default tags shown in the tag manager.
+    /// </summary>
+    public List<string> GetDefaultTags()
+    {
+        lock (_defaultTagsLock)
+            return new List<string>(_defaultTags);
+    }
+
+    /// <summary>
+    /// Renames a tag in the persisted default tag list (if present) and across all bookmarks.
+    /// </summary>
+    public void RenameTag(string oldTag, string newTag)
+    {
+        if (string.IsNullOrWhiteSpace(oldTag) || string.IsNullOrWhiteSpace(newTag))
+            return;
+
+        string oldTrimmed = oldTag.Trim();
+        string newTrimmed = newTag.Trim();
+        if (string.Equals(oldTrimmed, newTrimmed, StringComparison.Ordinal))
+            return;
+
+        lock (_defaultTagsLock)
+        {
+            int idx = _defaultTags.FindIndex(t =>
+                string.Equals(t, oldTrimmed, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                bool targetExists = _defaultTags.Where((_, i) => i != idx)
+                    .Any(t => string.Equals(t, newTrimmed, StringComparison.OrdinalIgnoreCase));
+                if (targetExists)
+                    _defaultTags.RemoveAt(idx);
+                else
+                    _defaultTags[idx] = newTrimmed;
+                SaveDefaultTagsLocked();
+            }
+        }
+
+        UpdateMatchingBookmarks(_ => true, bookmark =>
+        {
+            if (bookmark.Tags == null || bookmark.Tags.Count == 0)
+                return false;
+
+            bool changed = false;
+            var updated = new List<string>(bookmark.Tags.Count);
+            foreach (var existing in bookmark.Tags)
+            {
+                string candidate = string.Equals(existing, oldTrimmed, StringComparison.OrdinalIgnoreCase)
+                    ? newTrimmed
+                    : existing;
+                if (!string.Equals(candidate, existing, StringComparison.Ordinal))
+                    changed = true;
+
+                if (!updated.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    updated.Add(candidate);
+                else if (string.Equals(existing, oldTrimmed, StringComparison.OrdinalIgnoreCase))
+                    changed = true;
+            }
+
+            if (changed)
+                bookmark.Tags = updated;
+            return changed;
+        });
+    }
+
+    /// <summary>
+    /// Deletes a tag from the persisted default tag list and removes it from all bookmarks.
+    /// </summary>
+    public void DeleteTag(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag))
+            return;
+
+        string trimmed = tag.Trim();
+
+        lock (_defaultTagsLock)
+        {
+            if (_defaultTags.RemoveAll(t =>
+                    string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                SaveDefaultTagsLocked();
+            }
+        }
+
+        UpdateMatchingBookmarks(_ => true, bookmark =>
+        {
+            if (bookmark.Tags == null || bookmark.Tags.Count == 0)
+                return false;
+
+            return bookmark.Tags.RemoveAll(t =>
+                string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+    }
+
+    private void LoadDefaultTags()
+    {
+        lock (_defaultTagsLock)
+        {
+            try
+            {
+                if (Preferences.Default.ContainsKey(PrefKeyDefaultTags))
+                {
+                    string json = Preferences.Default.Get(PrefKeyDefaultTags, "[]");
+                    var loaded = JsonSerializer.Deserialize<List<string>>(json);
+                    _defaultTags = loaded != null
+                        ? loaded.Where(t => !string.IsNullOrWhiteSpace(t))
+                            .Select(t => t.Trim())
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList()
+                        : new List<string>();
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[BookmarkService] Error loading default tags: {ex.Message}");
+            }
+
+            _defaultTags = new List<string>(InitialDefaultTags);
+        }
+    }
+
+    private void SaveDefaultTagsLocked()
+    {
+        try
+        {
+            Preferences.Default.Set(PrefKeyDefaultTags, JsonSerializer.Serialize(_defaultTags));
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarkService] Error saving default tags: {ex.Message}");
+        }
+    }
+
     private void UpdateTagsForBookmarks(IEnumerable<string> urls, Func<BookmarkItem, bool> mutator)
     {
         if (urls == null)
@@ -204,6 +345,13 @@ public class BookmarkService
         if (normalizedTargets.Count == 0)
             return;
 
+        UpdateMatchingBookmarks(
+            bookmark => normalizedTargets.Contains(NormalizeUrlKey(bookmark.Url)),
+            mutator);
+    }
+
+    private void UpdateMatchingBookmarks(Func<BookmarkItem, bool> predicate, Func<BookmarkItem, bool> mutator)
+    {
         long version = 0;
         List<BookmarkItem>? snapshot = null;
 
@@ -212,7 +360,7 @@ public class BookmarkService
             bool changed = false;
             foreach (var bookmark in Bookmarks)
             {
-                if (normalizedTargets.Contains(NormalizeUrlKey(bookmark.Url)) && mutator(bookmark))
+                if (predicate(bookmark) && mutator(bookmark))
                     changed = true;
             }
 

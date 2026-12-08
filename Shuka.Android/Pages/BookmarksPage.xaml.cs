@@ -9,9 +9,6 @@ namespace Shuka.Android.Pages;
 /// </summary>
 public partial class BookmarksPage : ContentPage
 {
-    private static readonly string[] _predefinedTags =
-        { "Downloaded", "Reading", "Completed", "Favorite", "To Read" };
-
     private string? _filterSiteName;  // Changed to non-readonly to allow dynamic filtering
     private bool _selectMode = false;
     private readonly HashSet<string> _selectedUrls = new();
@@ -1418,13 +1415,28 @@ public partial class BookmarksPage : ContentPage
             : $"{totalCount} selected bookmarks";
         TagSheetClearAllBtn.IsVisible = _tagSheetBookmarks.Any(b => b.Tags.Count > 0);
 
-        // Include predefined tags followed by any custom tags already on the target bookmark(s).
-        var availableTags = new List<string>(_predefinedTags);
-        var seen = new HashSet<string>(_predefinedTags, StringComparer.OrdinalIgnoreCase);
+        // Include persisted default tags followed by any custom tags already on the target bookmark(s).
+        var defaultTags = BookmarkService.Instance.GetDefaultTags();
+        var availableTags = new List<string>(defaultTags);
+        var seen = new HashSet<string>(defaultTags, StringComparer.OrdinalIgnoreCase);
         foreach (var customTag in _tagSheetBookmarks.SelectMany(b => b.Tags))
         {
             if (!string.IsNullOrWhiteSpace(customTag) && seen.Add(customTag))
                 availableTags.Add(customTag);
+        }
+
+        if (availableTags.Count == 0)
+        {
+            var emptyLabel = new Label
+            {
+                Text = "No tags yet. Tap \"+ Custom Tag\" to create one.",
+                FontSize = 12,
+                HorizontalTextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 16),
+            };
+            emptyLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            TagSheetOptionsList.Add(emptyLabel);
+            return;
         }
 
         foreach (var tag in availableTags)
@@ -1437,7 +1449,7 @@ public partial class BookmarksPage : ContentPage
             var row = new Border
             {
                 StrokeThickness = 1,
-                Padding = new Thickness(12, 10),
+                Padding = new Thickness(12, 8),
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
             };
             row.SetDynamicResource(Border.BackgroundColorProperty,
@@ -1449,9 +1461,20 @@ public partial class BookmarksPage : ContentPage
             {
                 ColumnDefinitions = new ColumnDefinitionCollection
                 {
-                    new ColumnDefinition(GridLength.Auto),
                     new ColumnDefinition(GridLength.Star),
                     new ColumnDefinition(GridLength.Auto),
+                    new ColumnDefinition(GridLength.Auto)
+                },
+                ColumnSpacing = 6
+            };
+
+            // Left tap area: checkbox + tag name + optional selection count badge
+            var toggleGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitionCollection
+                {
+                    new ColumnDefinition(GridLength.Auto),
+                    new ColumnDefinition(GridLength.Star),
                     new ColumnDefinition(GridLength.Auto)
                 },
                 ColumnSpacing = 10
@@ -1472,13 +1495,14 @@ public partial class BookmarksPage : ContentPage
                 Text = tag,
                 FontSize = 13,
                 FontAttributes = FontAttributes.Bold,
-                VerticalOptions = LayoutOptions.Center
+                VerticalOptions = LayoutOptions.Center,
+                LineBreakMode = LineBreakMode.TailTruncation
             };
             title.SetDynamicResource(Label.TextColorProperty,
                 allSelected ? "AccentLight" : "TextPrimary");
 
-            grid.Add(icon, 0, 0);
-            grid.Add(title, 1, 0);
+            toggleGrid.Add(icon, 0, 0);
+            toggleGrid.Add(title, 1, 0);
 
             if (totalCount > 1 && matchCount > 0)
             {
@@ -1490,21 +1514,10 @@ public partial class BookmarksPage : ContentPage
                     VerticalOptions = LayoutOptions.Center
                 };
                 countBadge.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-                grid.Add(countBadge, 2, 0);
+                toggleGrid.Add(countBadge, 2, 0);
             }
 
-            var chevron = new Label
-            {
-                Text = "\uE5CC",
-                FontFamily = "MaterialSymbols",
-                FontSize = 18,
-                VerticalOptions = LayoutOptions.Center
-            };
-            chevron.SetDynamicResource(Label.TextColorProperty, allSelected ? "AccentLight" : "TextMuted");
-
-            grid.Add(chevron, 3, 0);
-            row.Content = grid;
-            row.GestureRecognizers.Add(new TapGestureRecognizer
+            toggleGrid.GestureRecognizers.Add(new TapGestureRecognizer
             {
                 Command = new Command(() =>
                 {
@@ -1519,8 +1532,83 @@ public partial class BookmarksPage : ContentPage
                 })
             });
 
+            var editBtn = CreateTagActionButton("\uE3C9", "TextMuted", () => _ = EditTagAsync(tag));
+            var deleteBtn = CreateTagActionButton("\uE872", "Warning", () => _ = DeleteTagAsync(tag));
+
+            grid.Add(toggleGrid, 0, 0);
+            grid.Add(editBtn, 1, 0);
+            grid.Add(deleteBtn, 2, 0);
+            row.Content = grid;
+
             TagSheetOptionsList.Add(row);
         }
+    }
+
+    private static Grid CreateTagActionButton(string glyph, string colorKey, Action onTapped)
+    {
+        var icon = new Label
+        {
+            Text = glyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
+        };
+        icon.SetDynamicResource(Label.TextColorProperty, colorKey);
+
+        var btn = new Grid
+        {
+            WidthRequest = 32,
+            HeightRequest = 32,
+            VerticalOptions = LayoutOptions.Center
+        };
+        btn.Add(icon);
+        btn.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                await btn.ScaleToAsync(0.85, 60, Easing.CubicOut);
+                await btn.ScaleToAsync(1.0, 60, Easing.SpringOut);
+                onTapped();
+            })
+        });
+        return btn;
+    }
+
+    private async Task EditTagAsync(string tag)
+    {
+        string? newName = await DisplayPromptAsync("Edit Tag",
+            $"Rename \"{tag}\" to:",
+            "Save", "Cancel",
+            initialValue: tag,
+            maxLength: 20);
+
+        if (string.IsNullOrWhiteSpace(newName))
+            return;
+
+        string trimmed = newName.Trim();
+        if (string.Equals(trimmed, tag, StringComparison.Ordinal))
+            return;
+
+        BookmarkService.Instance.RenameTag(tag, trimmed);
+        RefreshTagSheetTargets();
+        BuildTagSheetOptions();
+        BuildBookmarksList();
+    }
+
+    private async Task DeleteTagAsync(string tag)
+    {
+        bool confirm = await DisplayAlertAsync("Delete Tag",
+            $"Delete \"{tag}\" from tags and remove it from all bookmarks?",
+            "Delete", "Cancel");
+
+        if (!confirm)
+            return;
+
+        BookmarkService.Instance.DeleteTag(tag);
+        RefreshTagSheetTargets();
+        BuildTagSheetOptions();
+        BuildBookmarksList();
     }
 
     private void RefreshTagSheetTargets()
