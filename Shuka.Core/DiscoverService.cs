@@ -66,9 +66,23 @@ public class DiscoverService
         string url = source.GetSearchUrl(query, page);
         var postInfo = source.GetSearchPostBody(query, page);
 
-        string html = postInfo.HasValue
-            ? await _fetcher.FetchPost(url, postInfo.Value.postBody, postInfo.Value.charset, log: log, ct: ct)
-            : await _fetcher.Fetch(url, log: log, ct: ct);
+        string html;
+        if (postInfo.HasValue)
+        {
+            try
+            {
+                html = await _fetcher.FetchPost(url, postInfo.Value.postBody, postInfo.Value.charset, log: log, ct: ct);
+            }
+            catch (CloudflareExpiredException)
+            {
+                // Fall back to GET search URL via CF bypass (WebView) when POST hits Cloudflare
+                html = await _fetcher.Fetch(url, log: log, ct: ct, forceBypass: true);
+            }
+        }
+        else
+        {
+            html = await _fetcher.Fetch(url, log: log, ct: ct);
+        }
 
         return source.ParseListing(html, url);
     }

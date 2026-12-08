@@ -16,7 +16,7 @@ public class ShubaowBrowse : IBrowsableAdapter
     public string SiteName => "shubaow.net";
     public string Description => "Chinese novels";
     public string IconGlyph => "\uE894"; // globe icon
-    public bool RequiresCfBypass => false;
+    public bool RequiresCfBypass => true;
 
     public string HomeUrl => "https://www.shubaow.net/top/monthvisit/";
 
@@ -60,6 +60,9 @@ public class ShubaowBrowse : IBrowsableAdapter
 
     public ListingPage ParseListing(string html, string pageUrl)
     {
+        if (CloudflareHelper.IsChallenge(html))
+            throw new CloudflareExpiredException("shubaow.net");
+
         var novels = new List<NovelEntry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

@@ -310,12 +310,13 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             bool isNoveldexChapter = Regex.IsMatch(url,
                 @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase);
 
-            // 69shuba pages (both index and chapters): also reuse a persistent WebView.
+            // 69shuba and shubaow pages (both index and chapters): also reuse a persistent WebView.
             // Keeping a persistent WebView preserves the Cloudflare clearance session between the index page
             // and all chapter fetches, avoiding WebKit memory exhaustion and CF re-challenges.
             bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
+            bool isShubaow = url.Contains("shubaow.net", StringComparison.OrdinalIgnoreCase);
 
-            if (isNoveldexChapter || is69shuba)
+            if (isNoveldexChapter || is69shuba || isShubaow)
                 return await FetchWithPersistentWebViewAsync(url, ct);
 
             return await FetchInternalAsync(url, ct);

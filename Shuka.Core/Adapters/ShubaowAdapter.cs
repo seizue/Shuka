@@ -12,12 +12,12 @@ namespace Shuka.Core.Adapters;
 ///   https://www.shubaow.net/book/{bookId}/{chapterId}.html
 ///
 /// Encoding: GBK / GB2312 — auto-detected by HttpFetcher.
-/// Accessible directly without Cloudflare protection.
+/// Protected by Cloudflare — uses CF bypass when needed.
 /// </summary>
 public class ShubaowAdapter : ISiteAdapter
 {
     public string SiteName => "shubaow.net";
-    public bool RequiresCfBypass => false;
+    public bool RequiresCfBypass => true;
 
     public bool Matches(string url) =>
         url.Contains("shubaow.net", StringComparison.OrdinalIgnoreCase);
@@ -52,6 +52,9 @@ public class ShubaowAdapter : ISiteAdapter
 
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
+        if (CloudflareHelper.IsChallenge(html))
+            throw new CloudflareExpiredException("shubaow.net");
+
         // ── Book ID ───────────────────────────────────────────────────────────
         string bookId = Regex.Match(indexUrl, @"/book/(\d+)\.html").Groups[1].Value;
 

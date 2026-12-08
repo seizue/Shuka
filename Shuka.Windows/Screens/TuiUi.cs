@@ -147,8 +147,10 @@ internal static class TuiUi
 
     public static void PrintCloudflareHelp(string url)
     {
-        bool isCfSite = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) ||
-                        url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase);
+        bool isCfSite = BookService.Adapters.Any(a => a.RequiresCfBypass && a.Matches(url)) ||
+                        url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) ||
+                        url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase) ||
+                        url.Contains("shubaow.net", StringComparison.OrdinalIgnoreCase);
         if (!isCfSite) return;
 
         string siteOrigin = url;

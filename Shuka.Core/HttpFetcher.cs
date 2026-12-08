@@ -97,7 +97,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 // even if CF headers aren't present (some CDN configs omit them)
                 if ((int)resp.StatusCode == 403 || (int)resp.StatusCode == 503)
                 {
-                    bool isKnownCfSite = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) || url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase);
+                    bool isKnownCfSite = IsCfProtectedSite(url);
                     if (isKnownCfSite && _cfBypass != null)
                     {
                         log?.Invoke($"[CF bypass] {(int)resp.StatusCode} (no CF header) on {url}");
@@ -207,18 +207,24 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
             {
                 throw;
             }
+            catch (CloudflareExpiredException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 last = ex;
-                bool isKnownCfSite = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) ||
-                                     url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase) ||
-                                     url.Contains("czbooks.net", StringComparison.OrdinalIgnoreCase);
+                bool isKnownCfSite = IsCfProtectedSite(url);
                 if (isKnownCfSite && _cfBypass != null)
                 {
                     log?.Invoke($"[CF bypass] Request/connection failed on {url} ({ex.Message}). Falling back to CF bypass...");
                     try
                     {
                         return await _cfBypass.FetchAsync(url, ct);
+                    }
+                    catch (CloudflareExpiredException)
+                    {
+                        throw;
                     }
                     catch (Exception bypassEx)
                     {
@@ -252,6 +258,10 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 var uri = new Uri(url);
                 req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
 
+                string? bypassCookies = _cfBypass?.GetCookies(uri.Host);
+                if (!string.IsNullOrEmpty(bypassCookies))
+                    req.Headers.TryAddWithoutValidation("Cookie", bypassCookies);
+
                 // Encode the pre-built form body using ASCII (it's already %-encoded)
                 var bodyBytes = Encoding.ASCII.GetBytes(formBody);
                 req.Content = new ByteArrayContent(bodyBytes);
@@ -263,10 +273,17 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 linked.CancelAfter(TimeSpan.FromSeconds(15));
                 var resp = await _site.SendAsync(req, linked.Token);
 
+                bool isCf = resp.Headers.Contains("cf-ray") || resp.Headers.Server.ToString().Contains("cloudflare");
+                if (((int)resp.StatusCode == 403 || (int)resp.StatusCode == 503) && (isCf || IsCfProtectedSite(url)))
+                    throw new CloudflareExpiredException(uri.Host, url, false);
+
                 if (resp.IsSuccessStatusCode)
                 {
                     byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(ct);
                     string latin1 = Encoding.Latin1.GetString(rawBytes);
+
+                    if (CloudflareHelper.IsChallenge(latin1))
+                        throw new CloudflareExpiredException(uri.Host, url, false);
 
                     string charset = "utf-8";
                     string? ctHeader = resp.Content.Headers.ContentType?.CharSet;
@@ -289,18 +306,28 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                     Encoding enc;
                     try { enc = Encoding.GetEncoding(charset); }
                     catch { enc = Encoding.UTF8; }
-                    return enc.GetString(rawBytes);
+                    string decoded = enc.GetString(rawBytes);
+
+                    if (CloudflareHelper.IsChallenge(decoded))
+                        throw new CloudflareExpiredException(uri.Host, url, false);
+
+                    return decoded;
                 }
 
                 resp.EnsureSuccessStatusCode();
                 return "";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (CloudflareExpiredException) { throw; }
             catch (Exception ex) { last = ex; await Task.Delay(delay, ct); delay = Math.Min(delay * 2, 8000); }
         }
 
         throw new Exception($"FetchPost failed: {url} — {last?.Message}");
     }
+
+    private static bool IsCfProtectedSite(string url) =>
+        BookService.Adapters.Any(a => a.RequiresCfBypass && a.Matches(url)) ||
+        DiscoverService.Sources.Any(s => s.RequiresCfBypass && url.Contains(s.SiteName, StringComparison.OrdinalIgnoreCase));
 
     public void Dispose() => _site.Dispose();
 }

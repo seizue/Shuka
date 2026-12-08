@@ -22,7 +22,7 @@ internal static class SettingsScreens
         ("yamibo.com",          "https://www.yamibo.com/novel/267137",                  ""),
         ("zhenhunxiaoshuo.com", "https://www.zhenhunxiaoshuo.com/tadeshantadehai/",     ""),
         ("noveldex.io",         "https://noveldex.io/novel/some-novel",                 "[yellow]WebView (JS)[/]"),
-        ("shubaow.net",         "https://www.shubaow.net/book/1669.html",               ""),
+        ("shubaow.net",         "https://www.shubaow.net/book/1669.html",               "[yellow]CF bypass[/]"),
         ("sto9.com",            "https://sto9.com/book/17758.html",                     ""),
         ("ishuku.net",          "https://ishuku.net/books/jE2atSUSMoWh",                ""),
         ("fushuw.org",          "https://m.fushuw.org/chuanyuechongsheng/41341.html",   ""),

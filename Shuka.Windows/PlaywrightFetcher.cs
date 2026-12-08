@@ -118,7 +118,9 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     }
 
     Task<string> IBrowserFetcher.FetchAsync(string url, Action<string>? log, CancellationToken ct, bool forceBypass) =>
-        FetchAsync(url, ct: ct);
+        forceBypass
+            ? FetchWithPlaywrightVerified(url, ct: ct)
+            : FetchAsync(url, ct: ct);
 
     // ICloudflareBypass — used by Shuka.Core's HttpFetcher on Android;
     // on Windows we call FetchWithPlaywrightVerified directly.
@@ -137,11 +139,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 ct.ThrowIfCancellationRequested();
                 string html = await FetchWithPlaywright(url, ct);
 
-                bool isChallenge =
-                    html.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase) ||
+                bool isChallenge = CloudflareHelper.IsChallenge(html) ||
                     (html.Contains("请稍候", StringComparison.OrdinalIgnoreCase) &&
-                     html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase)) ||
-                    (html.Contains("Just a moment", StringComparison.OrdinalIgnoreCase) &&
                      html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase));
 
                 if (!isChallenge) return html;
@@ -153,7 +152,6 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 }
             }
             // All retries exhausted — still getting CF challenge. Throw so callers know why.
-            string lastHtml = await FetchWithPlaywright(url, ct);
             string host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : url;
             throw new CloudflareBlockedException(host, url);
         }
@@ -621,9 +619,11 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             "Shuka", "browser-profile");
         Directory.CreateDirectory(userDataDir);
 
-        _context = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, new()
+        string userAgent = BuildMatchingUserAgent(_playwright.Chromium.ExecutablePath);
+        var launchOptions = new BrowserTypeLaunchPersistentContextOptions
         {
             Headless = true,
+            Channel  = "chromium",
             Args     =
             [
                 "--disable-blink-features=AutomationControlled",
@@ -632,15 +632,20 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 "--disable-setuid-sandbox",
                 "--ignore-certificate-errors",
             ],
-            UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
-            ExtraHTTPHeaders = new Dictionary<string, string>
-            {
-                ["Accept-Language"] = "en-US,en;q=0.9",
-                ["Accept"]          = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-            },
-            ViewportSize = new() { Width = 1280, Height = 800 },
+            UserAgent         = userAgent,
+            ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,
-        });
+        };
+
+        try
+        {
+            _context = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
+        catch
+        {
+            launchOptions.Channel = null;
+            _context = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
 
         // Stealth: patch all the common headless fingerprints
         await _context.AddInitScriptAsync(@"
@@ -791,11 +796,12 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         Console.WriteLine();
 
         using var pw  = await Playwright.CreateAsync();
+        string userAgent = BuildMatchingUserAgent(pw.Chromium.ExecutablePath);
         var ctx = await pw.Chromium.LaunchPersistentContextAsync(userDataDir, new()
         {
-            Headless  = false,
-            Args      = ["--disable-blink-features=AutomationControlled"],
-            UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+            Headless     = false,
+            Args         = ["--disable-blink-features=AutomationControlled"],
+            UserAgent    = userAgent,
             ViewportSize = new() { Width = 1280, Height = 800 },
         });
 
@@ -813,14 +819,22 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 try
                 {
                     string t = await page.TitleAsync();
-                    bool isChallenge = t.Contains("Just a moment") || t.Contains("请稍候") ||
-                                       t.Contains("Checking") || t.Contains("Security") ||
-                                       string.IsNullOrWhiteSpace(t);
-                    if (!isChallenge) { Console.WriteLine($"\nPage loaded: {t}"); return; }
+                    bool titleIsChallenge = t.Contains("Just a moment") || t.Contains("请稍候") ||
+                                            t.Contains("Checking") || t.Contains("Security") ||
+                                            string.IsNullOrWhiteSpace(t);
+                    if (!titleIsChallenge)
+                    {
+                        string html = await page.ContentAsync();
+                        if (!CloudflareHelper.IsChallenge(html))
+                        {
+                            Console.WriteLine($"\nPage loaded: {t}");
+                            return;
+                        }
+                    }
                 }
                 catch { /* navigating */ }
                 Console.Write(".");
-                await Task.Delay(1000);
+                await Task.Delay(1000, cts.Token);
             }
         }, cts.Token);
 
@@ -834,6 +848,25 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static string BuildMatchingUserAgent(string? executablePath)
+    {
+        int major = 130;
+        try
+        {
+            if (!string.IsNullOrEmpty(executablePath) && File.Exists(executablePath))
+            {
+                var ver = System.Diagnostics.FileVersionInfo.GetVersionInfo(executablePath);
+                if (ver.ProductMajorPart >= 100)
+                    major = ver.ProductMajorPart;
+                else if (ver.FileMajorPart >= 100)
+                    major = ver.FileMajorPart;
+            }
+        }
+        catch { }
+
+        return $"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36";
+    }
 
     private static string DetectCharset(HttpResponseMessage resp, string latin1)
     {

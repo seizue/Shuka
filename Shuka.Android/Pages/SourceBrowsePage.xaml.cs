@@ -25,6 +25,7 @@ public partial class SourceBrowsePage : ContentPage
     private double _pageWidth;
     private CancellationTokenSource? _browseCts;
     private long _lastScrollCheckTicks;
+    private bool _openedWebViewForCf;
 
     private readonly List<NovelEntry> _loadedNovels = new();
     private readonly Dictionary<string, string> _translatedTitles = new(StringComparer.OrdinalIgnoreCase);
@@ -115,6 +116,12 @@ public partial class SourceBrowsePage : ContentPage
     {
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(false);
+
+        if (_openedWebViewForCf)
+        {
+            _openedWebViewForCf = false;
+            _ = LoadPageAsync(reset: true);
+        }
     }
 
     protected override void OnDisappearing()
@@ -551,7 +558,8 @@ public partial class SourceBrowsePage : ContentPage
                 try
                 {
                     LoadingState.IsVisible = false;
-                    if (ex is CloudflareExpiredException && NovelList.Children.Count == 0)
+                    if ((ex is CloudflareExpiredException || ex.InnerException is CloudflareExpiredException) &&
+                        NovelList.Children.Count == 0)
                     {
                         ShowWebViewOnlyState();
                         return;
@@ -662,6 +670,7 @@ public partial class SourceBrowsePage : ContentPage
                     {
                         var nav = Shell.Current?.Navigation;
                         if (nav == null) return;
+                        _openedWebViewForCf = true;
                         WebBrowsePage.OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url);
                         await nav.PushAsync(new WebBrowsePage(homeUrl), true);
                     }

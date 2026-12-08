@@ -69,8 +69,22 @@ internal static class SingleDownloadScreen
         int chapterFrom,
         TranslatorSettings settings)
     {
-        var book = await DownloadProgressRunner.GatherBookWithSpinnerAsync(
-            downloader, url, chapters, cover, chapterFrom);
+        BookInfo? book;
+        while (true)
+        {
+            try
+            {
+                book = await DownloadProgressRunner.GatherBookWithSpinnerAsync(
+                    downloader, url, chapters, cover, chapterFrom, rethrowCloudflare: true);
+                break;
+            }
+            catch (Exception ex) when (IsException<CloudflareExpiredException>(ex))
+            {
+                if (await PromptSolveCloudflareAsync(downloader, url, "Cloudflare is blocking access to this site."))
+                    continue;
+                return;
+            }
+        }
         if (book == null) return;
 
         ShowBookInfo(book);
@@ -340,17 +354,17 @@ internal static class SingleDownloadScreen
         return false;
     }
 
-    private static async Task<bool> HandleCloudflareBlockedAsync(
+    private static async Task<bool> PromptSolveCloudflareAsync(
         Downloader downloader,
-        BookInfo book,
-        bool translate)
+        string targetUrl,
+        string headline)
     {
-        string siteOrigin = Uri.TryCreate(book.IndexUrl, UriKind.Absolute, out var cfUri)
+        string siteOrigin = Uri.TryCreate(targetUrl, UriKind.Absolute, out var cfUri)
             ? $"{cfUri.Scheme}://{cfUri.Host}"
-            : book.IndexUrl;
+            : targetUrl;
 
         AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine("  [bold yellow]⚠  Cloudflare is blocking chapter downloads.[/]");
+        AnsiConsole.MarkupLine($"  [bold yellow]⚠  {Markup.Escape(headline)}[/]");
         AnsiConsole.MarkupLine($"  [grey]Site:[/] [cyan]{Markup.Escape(siteOrigin)}[/]");
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("  [grey]You need to solve the CF challenge once so the app can store the bypass cookie.[/]");
@@ -373,7 +387,7 @@ internal static class SingleDownloadScreen
         {
             AnsiConsole.MarkupLine("\n  [dim]Opening browser... complete the challenge then press Enter here.[/]\n");
             await downloader.Fetcher.ResetBrowserContextAsync();
-            await PlaywrightFetcher.SolveCfInteractiveAsync(siteOrigin);
+            await PlaywrightFetcher.SolveCfInteractiveAsync(targetUrl);
             AnsiConsole.MarkupLine("\n  [green]✓ CF cookies saved![/]");
             cfSolved = true;
         }
@@ -394,6 +408,17 @@ internal static class SingleDownloadScreen
         {
             // Ignore when console input is redirected without a console buffer.
         }
+
+        return true;
+    }
+
+    private static async Task<bool> HandleCloudflareBlockedAsync(
+        Downloader downloader,
+        BookInfo book,
+        bool translate)
+    {
+        if (!await PromptSolveCloudflareAsync(downloader, book.IndexUrl, "Cloudflare is blocking chapter downloads."))
+            return false;
 
         int cfSavedCount = TuiUi.GetCheckpointSavedCount(book.IndexUrl);
 
