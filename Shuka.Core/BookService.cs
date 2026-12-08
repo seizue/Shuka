@@ -182,7 +182,6 @@ public class BookService
     {
         translate = ShouldTranslate(book.IndexUrl, translate);
         ct.ThrowIfCancellationRequested();
-        Translator.ResetSemaphores();
 
         byte[]? coverBytes;
         string coverMime;

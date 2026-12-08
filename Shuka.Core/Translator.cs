@@ -28,11 +28,9 @@ public class Translator : ITextTranslator
     private static bool _isProbingGoogle = false;
 
     // ── Bing session caching ──────────────────────────────────────────────────
-    private static string? _bingIg;
-    private static string? _bingIid;
-    private static string? _bingKey;
-    private static string? _bingToken;
-    private static DateTime _bingTokenExpiry = DateTime.MinValue;
+    private sealed record BingSession(string Ig, string Iid, string Key, string Token, DateTime Expiry);
+    private static BingSession? _bingSession;
+    private static readonly object _bingSessionLock = new();
     private static readonly SemaphoreSlim _bingAuthLock = new(1, 1);
 
     private static readonly Regex SignificantChineseRegex =
@@ -70,15 +68,6 @@ public class Translator : ITextTranslator
             _googleRateLimitReset = DateTime.MinValue;
             _isProbingGoogle = false;
         }
-    }
-
-    /// <summary>
-    /// Restores semaphore permits if a previous task was cancelled before release.
-    /// </summary>
-    public static void ResetSemaphores()
-    {
-        try { while (_standardSem.CurrentCount < 3) _standardSem.Release(); } catch { }
-        try { while (_throttledSem.CurrentCount < 1) _throttledSem.Release(); } catch { }
     }
 
     public static bool IsUntranslatedChinese(string original, string result)
@@ -511,20 +500,21 @@ public class Translator : ITextTranslator
         for (int attempt = 1; attempt <= 2; attempt++)
         {
             ct.ThrowIfCancellationRequested();
+            BingSession? session = null;
             try
             {
-                await EnsureBingSessionAsync(ct, forceRefresh: attempt > 1);
-                if (_bingToken == null || _bingKey == null)
+                session = await EnsureBingSessionAsync(ct, forceRefresh: attempt > 1);
+                if (session == null)
                     return null;
 
-                string postUrl = $"https://www.bing.com/ttranslatev3?isVertical=1&IG={_bingIg}&IID={_bingIid}";
+                string postUrl = $"https://www.bing.com/ttranslatev3?isVertical=1&IG={session.Ig}&IID={session.Iid}";
                 var form = new Dictionary<string, string>
                 {
                     { "fromLang", fromLang },
                     { "to", "en" },
                     { "text", chunk },
-                    { "token", _bingToken },
-                    { "key", _bingKey }
+                    { "token", session.Token },
+                    { "key", session.Key }
                 };
 
                 using var postReq = new HttpRequestMessage(HttpMethod.Post, postUrl);
@@ -541,7 +531,7 @@ public class Translator : ITextTranslator
                 var resp = await _http.SendAsync(postReq, cts.Token);
                 if (!resp.IsSuccessStatusCode)
                 {
-                    _bingToken = null;
+                    InvalidateBingSession(session);
                     throw new Exception($"Bing HTTP {(int)resp.StatusCode}");
                 }
 
@@ -564,7 +554,9 @@ public class Translator : ITextTranslator
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception)
             {
-                _bingToken = null; // Invalidate cached session so retry or next chunk acquires a fresh session
+                // Invalidate only the session snapshot that failed so a newer session refreshed concurrently is preserved
+                if (session != null)
+                    InvalidateBingSession(session);
                 if (attempt == 2) throw;
                 await Task.Delay(300 * attempt, ct);
             }
@@ -573,16 +565,37 @@ public class Translator : ITextTranslator
         return null;
     }
 
-    private async Task EnsureBingSessionAsync(CancellationToken ct, bool forceRefresh = false)
+    private static void InvalidateBingSession(BingSession failedSession)
     {
-        if (!forceRefresh && _bingToken != null && DateTime.UtcNow < _bingTokenExpiry)
-            return;
+        lock (_bingSessionLock)
+        {
+            if (ReferenceEquals(_bingSession, failedSession))
+                _bingSession = null;
+        }
+    }
+
+    private async Task<BingSession?> EnsureBingSessionAsync(CancellationToken ct, bool forceRefresh = false)
+    {
+        if (!forceRefresh)
+        {
+            lock (_bingSessionLock)
+            {
+                if (_bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
+                    return cached;
+            }
+        }
 
         await _bingAuthLock.WaitAsync(ct);
         try
         {
-            if (!forceRefresh && _bingToken != null && DateTime.UtcNow < _bingTokenExpiry)
-                return;
+            if (!forceRefresh)
+            {
+                lock (_bingSessionLock)
+                {
+                    if (_bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
+                        return cached;
+                }
+            }
 
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://www.bing.com/translator");
             req.Headers.TryAddWithoutValidation("User-Agent",
@@ -597,18 +610,22 @@ public class Translator : ITextTranslator
             string html = await resp.Content.ReadAsStringAsync(cts.Token);
 
             var igMatch = Regex.Match(html, @"IG:""([a-zA-Z0-9]+)""");
-            _bingIg = igMatch.Success ? igMatch.Groups[1].Value : "";
+            string ig = igMatch.Success ? igMatch.Groups[1].Value : "";
 
             var iidMatch = Regex.Match(html, @"data-iid=""([^""]+)""");
-            _bingIid = iidMatch.Success ? iidMatch.Groups[1].Value : "translator.5026";
+            string iid = iidMatch.Success ? iidMatch.Groups[1].Value : "translator.5026";
 
             var helperMatch = Regex.Match(html, @"params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*""([^""]+)""");
-            if (helperMatch.Success)
+            BingSession? refreshed = helperMatch.Success
+                ? new BingSession(ig, iid, helperMatch.Groups[1].Value, helperMatch.Groups[2].Value, DateTime.UtcNow + TimeSpan.FromMinutes(10))
+                : null;
+
+            lock (_bingSessionLock)
             {
-                _bingKey = helperMatch.Groups[1].Value;
-                _bingToken = helperMatch.Groups[2].Value;
-                _bingTokenExpiry = DateTime.UtcNow + TimeSpan.FromMinutes(10);
+                _bingSession = refreshed;
             }
+
+            return refreshed;
         }
         finally
         {
