@@ -518,6 +518,135 @@
             </Border>
         </Grid>
 
+        <!-- Remove / Delete bottom sheet (matches SourceBrowsePage Card Options style) -->
+        <Grid x:Name="RemoveSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnRemoveSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="RemoveSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,10"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="30"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnRemoveSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="6">
+
+                    <!-- Header -->
+                    <Grid ColumnDefinitions="*,Auto"
+                          Padding="2,0,2,8">
+                        <VerticalStackLayout Spacing="2">
+                            <Label x:Name="RemoveSheetTitle"
+                                   Text="Remove from History"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="RemoveSheetNovelLabel"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1" />
+                            <Label x:Name="RemoveSheetInfoLabel"
+                                   FontSize="10"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   LineBreakMode="MiddleTruncation"
+                                   MaxLines="1" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnRemoveSheetCancelTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <!-- Remove from history only -->
+                    <Border x:Name="RemoveSheetHistoryOnlyBtn"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Padding="12,10">
+                        <Grid ColumnDefinitions="24,*,Auto"
+                              ColumnSpacing="10">
+                            <Label x:Name="RemoveSheetHistoryOnlyIcon"
+                                   Text="&#xE889;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="1"
+                                   x:Name="RemoveSheetHistoryOnlyLabel"
+                                   Text="Remove from history only"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="2"
+                                   x:Name="RemoveSheetHistoryOnlyChevron"
+                                   Text="&#xE5CC;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRemoveSheetHistoryOnlyTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                    <!-- Also delete EPUB file -->
+                    <Border x:Name="RemoveSheetDeleteEpubBtn"
+                            Stroke="{DynamicResource Danger}"
+                            StrokeThickness="1.5"
+                            StrokeShape="RoundRectangle 14"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Padding="12,10">
+                        <Grid ColumnDefinitions="24,*,Auto"
+                              ColumnSpacing="10">
+                            <Label Text="&#xE872;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource Danger}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="1"
+                                   x:Name="RemoveSheetDeleteEpubLabel"
+                                   Text="Also delete EPUB file"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource Danger}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="2"
+                                   Text="&#xE5CC;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource Danger}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRemoveSheetDeleteEpubTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
     </Grid>
 
 </ContentPage>

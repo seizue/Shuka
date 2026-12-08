@@ -17,8 +17,12 @@ public partial class HistoryPage : ContentPage
     private SortField _sortField     = SortField.Date;
     private bool      _sortAscending = false; // date defaults to newest-first
 
+    private enum RemoveSheetChoice { Cancel, HistoryOnly, DeleteEpub }
+
     private bool _isOptionsSheetOpen;
     private HistoryEntry? _activeOptionsEntry;
+    private bool _isRemoveSheetOpen;
+    private TaskCompletionSource<RemoveSheetChoice>? _removeSheetTcs;
     private bool _isCompactView;
     private bool _isVisible;
     private double _lastWidth = -1;
@@ -88,6 +92,14 @@ public partial class HistoryPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+
+        if (_isRemoveSheetOpen || _removeSheetTcs != null)
+        {
+            _isRemoveSheetOpen = false;
+            RemoveSheetOverlay.IsVisible = false;
+            _removeSheetTcs?.TrySetResult(RemoveSheetChoice.Cancel);
+            _removeSheetTcs = null;
+        }
     }
 
     /// <summary>
@@ -451,12 +463,9 @@ public partial class HistoryPage : ContentPage
         int count = toRemove.Count;
         var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
             toRemove,
-            promptTitle: count == 1
-                ? $"Remove \"{toRemove[0].Title}\"?"
-                : $"Remove {count} novels from history?",
-            noFileTitle: "Remove from History",
-            noFileMessage: $"Remove {count} novel{(count == 1 ? "" : "s")} from your history?",
-            noFileAction: "Remove");
+            sheetTitle: count == 1 ? "Remove from History" : "Remove Selected",
+            subjectLabel: count == 1 ? toRemove[0].Title : $"{count} novels selected",
+            noFileAction: count == 1 ? "Remove from history" : $"Remove {count} from history");
 
         if (!confirmed) return;
 
@@ -467,6 +476,16 @@ public partial class HistoryPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (_isRemoveSheetOpen)
+        {
+            _ = HideRemoveSheetAsync(RemoveSheetChoice.Cancel);
+            return true;
+        }
+        if (_isOptionsSheetOpen)
+        {
+            _ = HideOptionsSheetAsync();
+            return true;
+        }
         if (_selectMode)
         {
             ExitSelectMode();
@@ -821,10 +840,9 @@ public partial class HistoryPage : ContentPage
 
         var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
             allEntries,
-            promptTitle: $"Clear all {allEntries.Count} history entries?",
-            noFileTitle: "Clear History",
-            noFileMessage: "Remove all novels from your history?",
-            noFileAction: "Clear");
+            sheetTitle: "Clear History",
+            subjectLabel: $"{allEntries.Count} {(allEntries.Count == 1 ? "novel" : "novels")} in history",
+            noFileAction: "Clear all history");
 
         if (confirmed)
         {
@@ -969,10 +987,9 @@ public partial class HistoryPage : ContentPage
 
         var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
             [entry],
-            promptTitle: $"Remove \"{entry.Title}\"?",
-            noFileTitle: "Remove from History",
-            noFileMessage: $"Remove \"{entry.Title}\" from your history?",
-            noFileAction: "Remove");
+            sheetTitle: "Remove from History",
+            subjectLabel: entry.Title,
+            noFileAction: "Remove from history");
 
         if (!confirmed) return;
 
@@ -982,9 +999,8 @@ public partial class HistoryPage : ContentPage
 
     private async Task<(bool Confirmed, bool DeleteEpub, Dictionary<Guid, string?> ResolvedPaths)> ConfirmRemovalAsync(
         IReadOnlyList<HistoryEntry> entries,
-        string promptTitle,
-        string noFileTitle,
-        string noFileMessage,
+        string sheetTitle,
+        string subjectLabel,
         string noFileAction)
     {
         var resolvedPaths = await Task.Run(() => entries.ToDictionary(
@@ -992,30 +1008,120 @@ public partial class HistoryPage : ContentPage
             e => EpubOpener.ResolveAccessiblePath(e.EpubPath, e.Title, e.Url)));
 
         int onDiskCount = resolvedPaths.Values.Count(p => !string.IsNullOrWhiteSpace(p));
-        if (onDiskCount == 0)
+
+        RemoveSheetChoice choice = await ShowRemoveSheetAsync(
+            onDiskCount: onDiskCount,
+            sheetTitle: sheetTitle,
+            subjectLabel: subjectLabel,
+            noFileAction: noFileAction);
+
+        return choice switch
         {
-            bool confirm = await DisplayAlertAsync(noFileTitle, noFileMessage, noFileAction, "Cancel");
-            return (confirm, false, resolvedPaths);
+            RemoveSheetChoice.HistoryOnly => (true, false, resolvedPaths),
+            RemoveSheetChoice.DeleteEpub => (true, true, resolvedPaths),
+            _ => (false, false, resolvedPaths)
+        };
+    }
+
+    private async Task<RemoveSheetChoice> ShowRemoveSheetAsync(
+        int onDiskCount,
+        string sheetTitle,
+        string subjectLabel,
+        string noFileAction)
+    {
+        if (_isRemoveSheetOpen)
+            return RemoveSheetChoice.Cancel;
+
+        _isRemoveSheetOpen = true;
+        var tcs = new TaskCompletionSource<RemoveSheetChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _removeSheetTcs = tcs;
+
+        bool hasDiskFiles = onDiskCount > 0;
+        RemoveSheetDeleteEpubBtn.IsVisible = hasDiskFiles;
+
+        RemoveSheetTitle.Text = sheetTitle;
+        RemoveSheetNovelLabel.Text = subjectLabel;
+        RemoveSheetInfoLabel.Text = hasDiskFiles
+            ? (onDiskCount == 1 ? "EPUB file found on disk" : $"{onDiskCount} EPUB files found on disk")
+            : "No EPUB file found on disk";
+
+        if (hasDiskFiles)
+        {
+            RemoveSheetHistoryOnlyBtn.SetDynamicResource(Border.StrokeProperty, "Stroke");
+            RemoveSheetHistoryOnlyBtn.StrokeThickness = 1;
+            RemoveSheetHistoryOnlyIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            RemoveSheetHistoryOnlyIcon.Text = "\uE889";
+            RemoveSheetHistoryOnlyLabel.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+            RemoveSheetHistoryOnlyLabel.Text = "Remove from history only";
+            RemoveSheetHistoryOnlyChevron.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+            RemoveSheetDeleteEpubLabel.Text = onDiskCount == 1
+                ? "Also delete EPUB file"
+                : $"Also delete EPUB files ({onDiskCount} on disk)";
+        }
+        else
+        {
+            RemoveSheetHistoryOnlyBtn.SetDynamicResource(Border.StrokeProperty, "Danger");
+            RemoveSheetHistoryOnlyBtn.StrokeThickness = 1.5;
+            RemoveSheetHistoryOnlyIcon.SetDynamicResource(Label.TextColorProperty, "Danger");
+            RemoveSheetHistoryOnlyIcon.Text = "\uE872";
+            RemoveSheetHistoryOnlyLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            RemoveSheetHistoryOnlyLabel.Text = noFileAction;
+            RemoveSheetHistoryOnlyChevron.SetDynamicResource(Label.TextColorProperty, "Danger");
         }
 
-        const string HistoryOnlyOption = "Remove from history only";
-        string deleteEpubOption = onDiskCount == 1
-            ? "Also delete EPUB file"
-            : $"Also delete EPUB files ({onDiskCount} on disk)";
+        RemoveSheetOverlay.IsVisible = true;
+        RemoveSheetOverlay.Opacity = 0;
+        RemoveSheet.Opacity = 0;
+        RemoveSheet.TranslationY = 30;
 
-        string? choice = await DisplayActionSheetAsync(
-            promptTitle,
-            "Cancel",
-            deleteEpubOption,
-            HistoryOnlyOption);
+        UpdateSheetBottomMargins();
 
-        if (choice == HistoryOnlyOption)
-            return (true, false, resolvedPaths);
-        if (choice == deleteEpubOption)
-            return (true, true, resolvedPaths);
+        await Task.WhenAll(
+            RemoveSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            RemoveSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            RemoveSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
 
-        return (false, false, resolvedPaths);
+        return await tcs.Task;
     }
+
+    private async Task HideRemoveSheetAsync(RemoveSheetChoice choice)
+    {
+        if (!_isRemoveSheetOpen)
+            return;
+
+        _isRemoveSheetOpen = false;
+        var tcs = _removeSheetTcs;
+        _removeSheetTcs = null;
+
+        RemoveSheet.CancelAnimations();
+        RemoveSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            RemoveSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            RemoveSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            RemoveSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        RemoveSheetOverlay.IsVisible = false;
+
+        tcs?.TrySetResult(choice);
+    }
+
+    private async void OnRemoveSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HideRemoveSheetAsync(RemoveSheetChoice.Cancel);
+
+    private void OnRemoveSheetTapped(object sender, TappedEventArgs e)
+    {
+        // Swallow tap so overlay handler does not close it.
+    }
+
+    private async void OnRemoveSheetCancelTapped(object sender, TappedEventArgs e)
+        => await HideRemoveSheetAsync(RemoveSheetChoice.Cancel);
+
+    private async void OnRemoveSheetHistoryOnlyTapped(object sender, TappedEventArgs e)
+        => await HideRemoveSheetAsync(RemoveSheetChoice.HistoryOnly);
+
+    private async void OnRemoveSheetDeleteEpubTapped(object sender, TappedEventArgs e)
+        => await HideRemoveSheetAsync(RemoveSheetChoice.DeleteEpub);
 
     private async Task NotifyPartialFileDeleteAsync(bool deleteEpub, int failedDeletes)
     {
@@ -1313,6 +1419,7 @@ public partial class HistoryPage : ContentPage
 #endif
 
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
     }
 
