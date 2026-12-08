@@ -40,6 +40,12 @@ public class DownloadItem : INotifyPropertyChanged
     public bool   ForceRebuild { get; set; } = false;
     /// <summary>Number of times this item has entered WaitingForCF state. Caps at 3 before marking Failed.</summary>
     public int    CfRetryCount { get; set; } = 0;
+    /// <summary>When true, the next run opens the Cloudflare verification overlay immediately instead of failing silently to a notification.</summary>
+    [JsonIgnore]
+    public bool   ForceInteractiveCf { get; set; } = false;
+    /// <summary>Exact URL that last triggered Cloudflare verification so interactive resume verifies it directly.</summary>
+    [JsonIgnore]
+    public string? LastCfChallengeUrl { get; set; }
     public DateTime EnqueuedAt { get; set; } = DateTime.UtcNow;
 
     // Resolved after GatherBookInfo

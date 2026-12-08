@@ -61,31 +61,33 @@ public partial class DownloadsPage : ContentPage
         TabTransition.Prepare(RootGrid, myTabIndex: 1);
         await TabTransition.SlideInAsync(RootGrid);
 
-        // Check if navigated from CF notification — scroll to the item so it's
-        // visible during the ~2s wait before the CF challenge overlay appears.
+        // Check if navigated from CF notification — show the loading verification overlay
+        // immediately so the user gets instant feedback while the challenge page loads.
         if (!string.IsNullOrEmpty(MainActivity.PendingCfItemId))
         {
             string cfId = MainActivity.PendingCfItemId;
             MainActivity.PendingCfItemId = null;
+            DownloadItem? cfItem = null;
             if (Guid.TryParse(cfId, out var cfGuid))
+                cfItem = DownloadManager.Instance.Downloads.FirstOrDefault(d => d.Id == cfGuid);
+
+            Platform.WebViewCloudflareBypass.ShowInteractiveLoadingOverlay(cfItem?.LastCfChallengeUrl ?? cfItem?.Url);
+
+            if (cfItem != null)
             {
-                var cfItem = DownloadManager.Instance.Downloads.FirstOrDefault(d => d.Id == cfGuid);
-                if (cfItem != null)
+                // Switch to whatever category the item currently belongs to so it's visible underneath.
+                DownloadCategory itemCategory = cfItem.Status switch
                 {
-                    // Switch to whatever category the item currently belongs to so it's visible.
-                    DownloadCategory itemCategory = cfItem.Status switch
-                    {
-                        DownloadStatus.WaitingForCF or DownloadStatus.Paused => DownloadCategory.Paused,
-                        DownloadStatus.Pending                                => DownloadCategory.Queued,
-                        DownloadStatus.Downloading or DownloadStatus.Resuming => DownloadCategory.Downloading,
-                        DownloadStatus.Failed or DownloadStatus.Cancelled     => DownloadCategory.Failed,
-                        DownloadStatus.Completed                              => DownloadCategory.Completed,
-                        _                                                     => DownloadCategory.Queued
-                    };
-                    SwitchCategory(itemCategory);
-                    await Task.Delay(300); // let the list render
-                    DownloadsCollectionView.ScrollTo(cfItem, animate: true);
-                }
+                    DownloadStatus.WaitingForCF or DownloadStatus.Paused => DownloadCategory.Paused,
+                    DownloadStatus.Pending                                => DownloadCategory.Queued,
+                    DownloadStatus.Downloading or DownloadStatus.Resuming => DownloadCategory.Downloading,
+                    DownloadStatus.Failed or DownloadStatus.Cancelled     => DownloadCategory.Failed,
+                    DownloadStatus.Completed                              => DownloadCategory.Completed,
+                    _                                                     => DownloadCategory.Queued
+                };
+                SwitchCategory(itemCategory);
+                await Task.Delay(300); // let the list render
+                DownloadsCollectionView.ScrollTo(cfItem, animate: true);
             }
         }
 
@@ -484,8 +486,8 @@ public partial class DownloadsPage : ContentPage
         {
             bool isRetry = item.Status is DownloadStatus.Failed or DownloadStatus.Cancelled;
             bool isWaitingCf = item.Status == DownloadStatus.WaitingForCF;
-            OptionsSheetResumeLabel.Text = isRetry ? "Retry Download" : (isWaitingCf ? "Resume (force retry CF)" : "Resume Download");
-            OptionsSheetResumeIcon.Text = isRetry ? "" : ""; // Refresh icon for retry, play icon for resume/WaitingForCF
+            OptionsSheetResumeLabel.Text = isRetry ? "Retry Download" : (isWaitingCf ? "Verify Human & Resume" : "Resume Download");
+            OptionsSheetResumeIcon.Text = isRetry ? "" : (isWaitingCf ? "" : "");
         }
 
         OptionsSheetCopyTitleBtn.IsVisible = !string.IsNullOrWhiteSpace(item.OriginalTitle);
@@ -637,8 +639,9 @@ public partial class DownloadsPage : ContentPage
     {
         if (_activeOptionsItem == null) return;
         var item = _activeOptionsItem;
+        bool interactiveCf = item.Status == DownloadStatus.WaitingForCF;
         await HideOptionsSheetAsync();
-        DownloadManager.Instance.Resume(item);
+        DownloadManager.Instance.Resume(item, interactiveCf: interactiveCf);
     }
 
     private async void OnOptionsSheetOpenInBrowserTapped(object sender, TappedEventArgs e)

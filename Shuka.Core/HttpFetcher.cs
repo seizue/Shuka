@@ -48,7 +48,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
             log?.Invoke($"[CF bypass] Forcing bypass on {url}");
             string bypassed = await _cfBypass.FetchAsync(url, ct);
             if (CloudflareHelper.IsChallenge(bypassed))
-                throw new CloudflareExpiredException(new Uri(url).Host);
+                throw new CloudflareExpiredException(new Uri(url).Host, url, false);
             return bypassed;
         }
 
@@ -87,7 +87,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                         log?.Invoke("[cloudflare] Using bypass...");
                         string bypassed = await _cfBypass.FetchAsync(url, ct);
                         if (CloudflareHelper.IsChallenge(bypassed))
-                            throw new CloudflareExpiredException(new Uri(url).Host);
+                            throw new CloudflareExpiredException(new Uri(url).Host, url, false);
                         return bypassed;
                     }
                     throw new Exception("Cloudflare blocked the request and no bypass is configured.");
@@ -103,7 +103,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                         log?.Invoke($"[CF bypass] {(int)resp.StatusCode} (no CF header) on {url}");
                         string bypassed = await _cfBypass.FetchAsync(url, ct);
                         if (CloudflareHelper.IsChallenge(bypassed))
-                            throw new CloudflareExpiredException(new Uri(url).Host);
+                            throw new CloudflareExpiredException(new Uri(url).Host, url, false);
                         log?.Invoke($"[CF bypass] got {bypassed.Length}b, cf={bypassed.Contains("cf-chl-opt")}");
                         return bypassed;
                     }

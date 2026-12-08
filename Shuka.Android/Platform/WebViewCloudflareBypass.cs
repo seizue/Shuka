@@ -15,22 +15,29 @@ namespace Shuka.Android.Platform;
 ///   1. Cookie-first HTTP path: if Android CookieManager already has CF clearance
 ///      cookies from a prior user session, make a direct HttpClient fetch with those
 ///      cookies — fast, no WebView spin-up needed.
-///   2. Hidden WebView: spin up a background WebView and wait up to 20 s for the CF
-///      JS challenge to auto-resolve (works for old-style JS challenges but NOT for
-///      CF Managed Challenge / Turnstile which require real user interaction).
-///   3. Fail-fast: if the WebView is still showing a CF challenge page at the end
-///      of the wait window, throw CloudflareExpiredException immediately so callers
-///      (SourceBrowsePage, DownloadManager) can surface a "open in WebView" prompt
-///      to the user instead of hanging.
+///   2. Silent WebView auto-verify: spin up a hidden WebView and wait up to ~9 s for
+///      the CF JS challenge to auto-resolve invisibly without interrupting the UI.
+///   3. Fail-fast or Interactive: in background/silent mode, throw
+///      CloudflareExpiredException as soon as the silent window expires so callers
+///      (DownloadManager) can notify the user instead of hijacking MainPage. When
+///      interactiveOnChallenge is true (e.g. user tapped the notification or Verify),
+///      bring the WebView overlay to the foreground with a Close header so the user
+///      can manually check the Turnstile box.
 /// </summary>
 public class WebViewCloudflareBypass : ICloudflareBypass
 {
-    // Max time to wait for a hidden-WebView CF challenge to auto-resolve.
-    // Set to 2 minutes — when a CF Managed Challenge is detected, the persistent
-    // WebView is brought to the foreground so the user can solve it interactively.
-    // Old-style JS challenges auto-resolve in <10 s.
-    private const int MaxWaitMs   = 120000;
-    private const int PollMs      = 1000;
+    // Max time to wait in interactive mode while the user solves the CF challenge.
+    private const int MaxWaitMs            = 120000;
+    // Silent off-screen grace window before giving up on automatic JS resolution.
+    private const int SilentAutoVerifyMs   = 9000;
+    private const int PollMs               = 1000;
+
+    private readonly bool _interactiveOnChallenge;
+
+    public WebViewCloudflareBypass(bool interactiveOnChallenge = false)
+    {
+        _interactiveOnChallenge = interactiveOnChallenge;
+    }
 
     // Register extended encodings (GBK, Big5, etc.) once
     static WebViewCloudflareBypass()
@@ -89,35 +96,107 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 // If the persistent WebView doesn't exist yet, nothing to show.
                 if (_persistentWebView == null) return;
 
-                // Re-attach if detached (e.g. user navigated away since last fetch).
-#if ANDROID
-                bool isAttached = false;
-                if (_persistentWebView.Handler?.PlatformView is global::Android.Views.View nv)
-                    isAttached = nv.IsAttachedToWindow;
-                if (!isAttached)
-                {
-                    if (_persistentHost != null && _persistentOverlay != null)
-                        try { _persistentHost.Remove(_persistentOverlay); } catch { }
-                    (_persistentHost, _persistentOverlay) = AttachWebView(_persistentWebView);
-                }
-#endif
+                EnsurePersistentAttachedToCurrentPage();
 
                 // Navigate to the failing URL so the CF challenge re-appears.
                 _persistentWebView.Source = new UrlWebViewSource { Url = url };
 
-                // Bring the overlay to the foreground.
-                if (_persistentOverlay != null)
-                {
-                    _persistentOverlay.TranslationX    = 0;
-                    _persistentOverlay.TranslationY    = 0;
-                    _persistentOverlay.InputTransparent = false;
-                    _persistentOverlay.ZIndex           = 9999;
-                }
-                _persistentWebView.TranslationX    = 0;
-                _persistentWebView.InputTransparent = false;
+                string host = "";
+                try { host = new Uri(url).Host; } catch { }
+                RevealPersistentOverlay(host, loading: false);
             }
             catch { }
         });
+    }
+
+    /// <summary>
+    /// Opens the persistent WebView overlay interactively on <paramref name="url"/> so
+    /// the user can complete Cloudflare verification once before the download pipeline runs.
+    /// Shows the loading indicator immediately and keeps it visible until the challenge
+    /// appears or verification finishes (never hides and re-opens mid-flow).
+    /// </summary>
+    public static async Task VerifyInteractivelyAsync(string url, CancellationToken ct = default)
+    {
+        await _sem.WaitAsync(ct);
+        try
+        {
+            var helper = new WebViewCloudflareBypass(interactiveOnChallenge: true);
+            await helper.FetchWithPersistentWebViewAsync(url, ct, verifyOnly: true);
+        }
+        finally
+        {
+            _sem.Release();
+        }
+    }
+
+    /// <summary>
+    /// Immediately reveals the verification overlay with a loading spinner so the user
+    /// sees instant visual feedback after tapping a CF notification or Verify button,
+    /// before the persistent WebView finishes loading the challenge page.
+    /// </summary>
+    public static void ShowInteractiveLoadingOverlay(string? url = null)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            try
+            {
+                _interactiveDismissedBeforeFetch = false;
+                EnsurePersistentOverlayCreated();
+                EnsurePersistentAttachedToCurrentPage();
+                ConfigureAndroidWebView(_persistentWebView);
+
+                // If the user is already viewing the active CF checkbox (not loading), don't cover it back up.
+                if (_persistentOverlay != null &&
+                    _persistentOverlay.TranslationX == 0 &&
+                    _persistentLoadingOverlay != null &&
+                    !_persistentLoadingOverlay.IsVisible)
+                {
+                    return;
+                }
+
+                string? host = null;
+                if (!string.IsNullOrWhiteSpace(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                    host = uri.Host;
+
+                RevealPersistentOverlay(host, loading: true);
+            }
+            catch { }
+        });
+    }
+
+    private static void RevealPersistentOverlay(string? host = null, bool loading = false)
+    {
+        if (_persistentHeaderSub != null)
+        {
+            if (loading)
+            {
+                _persistentHeaderSub.Text = string.IsNullOrWhiteSpace(host)
+                    ? "Loading Cloudflare verification…"
+                    : $"Loading verification for {host}…";
+            }
+            else
+            {
+                _persistentHeaderSub.Text = string.IsNullOrWhiteSpace(host)
+                    ? "Complete the check below to continue"
+                    : $"{host} — check the box below to resume";
+            }
+        }
+        if (_persistentLoadingOverlay != null)
+        {
+            _persistentLoadingOverlay.IsVisible = loading;
+        }
+        if (_persistentOverlay != null)
+        {
+            _persistentOverlay.TranslationX     = 0;
+            _persistentOverlay.TranslationY     = 0;
+            _persistentOverlay.InputTransparent = false;
+            _persistentOverlay.ZIndex           = 9999;
+        }
+        if (_persistentWebView != null)
+        {
+            _persistentWebView.TranslationX     = 0;
+            _persistentWebView.InputTransparent = false;
+        }
     }
 
     /// <summary>
@@ -128,6 +207,10 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// </summary>
     private static void HidePersistentOverlay()
     {
+        if (_persistentLoadingOverlay != null)
+        {
+            _persistentLoadingOverlay.IsVisible = false;
+        }
         if (_persistentOverlay != null && _persistentOverlay.TranslationX == 0)
         {
             _persistentOverlay.TranslationX    = -10000;
@@ -141,12 +224,16 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         }
     }
 
-    // Persistent WebView reused for Noveldex chapter fetches.
+    // Persistent WebView reused for Noveldex and 69shuba fetches.
     // Navigating one long-lived WebView avoids WebKit DOM accumulation that
     // causes Android to freeze after 15+ separate WebView instances.
     private static WebView?   _persistentWebView;
     private static Grid?      _persistentOverlay;
+    private static Grid?      _persistentLoadingOverlay;
     private static Layout?    _persistentHost;
+    private static Label?     _persistentHeaderSub;
+    private static CancellationTokenSource? _interactiveDismissCts;
+    private static bool       _interactiveDismissedBeforeFetch;
 
     /// <summary>
     /// Returns cookies stored by Android's WebKit CookieManager for a given host.
@@ -206,6 +293,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     !fastIsChallenge)
                 {
                     System.Diagnostics.Debug.WriteLine($"[CFBypass] FetchAsync fast-path SUCCESS for {url}");
+                    if (_interactiveOnChallenge)
+                        MainThread.BeginInvokeOnMainThread(HidePersistentOverlay);
                     return fastHtml;
                 }
                 // Cookies exist but are expired/invalid — fall through to WebView path
@@ -412,100 +501,70 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// many chapters (e.g. Noveldex, 69shuba), so WebKit never accumulates stale DOM trees
     /// from hundreds of separate instances.
     /// </summary>
-    private Task<string> FetchWithPersistentWebViewAsync(string url, CancellationToken ct)
+    private Task<string> FetchWithPersistentWebViewAsync(string url, CancellationToken ct, bool verifyOnly = false)
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         MainThread.BeginInvokeOnMainThread(async () =>
         {
+            using var interactiveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _interactiveDismissCts = interactiveCts;
+            var loopCt = interactiveCts.Token;
+
             try
             {
-                // Create and attach the persistent WebView once
-                if (_persistentWebView == null)
+                Uri targetUri;
+                try { targetUri = new Uri(url); } catch { targetUri = new Uri("about:blank"); }
+                string targetHost = targetUri.Host;
+
+                if (_interactiveOnChallenge && _interactiveDismissedBeforeFetch)
                 {
-                    _persistentWebView = new WebView
-                    {
-                        IsVisible         = true,
-                        Opacity           = 1.0,
-                        InputTransparent  = true,
-                        HorizontalOptions = LayoutOptions.Fill,
-                        VerticalOptions   = LayoutOptions.Fill,
-                        TranslationX      = -10000,
-                    };
-
-#if ANDROID
-                    _persistentWebView.HandlerChanged += (s, e) =>
-                    {
-                        if (_persistentWebView?.Handler?.PlatformView is global::Android.Webkit.WebView awv)
-                        {
-                            try
-                            {
-                                awv.Settings.JavaScriptEnabled  = true;
-                                awv.Settings.DomStorageEnabled  = true;
-                                awv.Settings.DatabaseEnabled    = true;
-                                awv.Settings.UseWideViewPort    = true;
-                                awv.Settings.LoadWithOverviewMode = true;
-                                awv.Settings.SetSupportMultipleWindows(false);
-                                awv.Settings.JavaScriptCanOpenWindowsAutomatically = false;
-                                awv.Settings.UserAgentString    = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
-                                awv.OnResume();
-                                awv.ResumeTimers();
-                            }
-                            catch { }
-                        }
-                    };
-#endif
-
-                    (_persistentHost, _persistentOverlay) = AttachWebView(_persistentWebView);
+                    _interactiveDismissedBeforeFetch = false;
+                    HidePersistentOverlay();
+                    tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(targetHost, url, userDismissed: true));
+                    return;
                 }
-#if ANDROID
+
+                // Create the persistent WebView and framed overlay once
+                EnsurePersistentOverlayCreated();
+                EnsurePersistentAttachedToCurrentPage();
+                ConfigureAndroidWebView(_persistentWebView);
+
+                if (_interactiveOnChallenge)
+                {
+                    // Keep/show the overlay with its loading indicator right away so the user
+                    // sees immediate feedback while the challenge page loads.
+                    RevealPersistentOverlay(targetHost, loading: true);
+                }
                 else
                 {
-                    // Ensure the persistent WebView is still attached to the active window hierarchy.
-                    // If the user navigated between pages/tabs, the old host layout might have been detached.
-                    bool isAttached = false;
-                    if (_persistentWebView?.Handler?.PlatformView is global::Android.Views.View nativeView)
-                    {
-                        isAttached = nativeView.IsAttachedToWindow;
-                    }
-                    if (!isAttached)
-                    {
-                        if (_persistentHost != null && _persistentOverlay != null)
-                        {
-                            try { _persistentHost.Remove(_persistentOverlay); } catch { }
-                        }
-                        (_persistentHost, _persistentOverlay) = AttachWebView(_persistentWebView!);
-                    }
+                    // Always hide any leftover overlay before starting a background navigation
+                    HidePersistentOverlay();
                 }
-#endif
 
                 // Navigate to the new chapter URL.
                 // First navigate to about:blank to flush the previous page's DOM — this
                 // prevents GetPageHtmlAsync from returning stale content from the last chapter
                 // during the initial settle period before the new page finishes loading.
                 _persistentWebView!.Source = new UrlWebViewSource { Url = "about:blank" };
-                await Task.Delay(300, ct);
+                await Task.Delay(300, loopCt);
                 _persistentWebView.Source = new UrlWebViewSource { Url = url };
 
                 using var reg = ct.Register(() => tcs.TrySetCanceled(ct));
 
-                // Parse the target host+path so we can verify the WebView has actually
-                // navigated away from about:blank / the previous chapter.
-                Uri targetUri;
-                try { targetUri = new Uri(url); } catch { targetUri = new Uri("about:blank"); }
-                string targetHost = targetUri.Host;
-
                 // Brief settle delay then poll
-                await Task.Delay(1500, ct);
+                await Task.Delay(1500, loopCt);
 
                 string? html = null;
                 int waited = 0;
                 bool timedOut = false;
+                bool sawChallenge = false;
+                bool overlayShown = false;
 
                 while (waited < MaxWaitMs)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    await Task.Delay(PollMs, ct);
+                    loopCt.ThrowIfCancellationRequested();
+                    await Task.Delay(PollMs, loopCt);
                     waited += PollMs;
 
 #if ANDROID
@@ -538,6 +597,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
 
                     if (titleIsChallenge)
                     {
+                        sawChallenge = true;
                         bool hasCfClearanceCookie = false;
 #if ANDROID
                         try
@@ -548,55 +608,41 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         }
                         catch { }
 #endif
-                        // Always bring the WebView to the foreground on the first challenge detection
-                        // so the user can interact with CF Managed Challenge (Turnstile).
-                        // A hidden WebView with InputTransparent=true can never receive touch input.
-                        // We only do this once (waited <= 3000 means first detection), subsequent
-                        // polls just keep waiting while the user solves it.
-                        if (waited <= 3000)
+                        if (_interactiveOnChallenge)
                         {
-                            System.Diagnostics.Debug.WriteLine($"[CFBypass] PersistentWebView bringing overlay to foreground for CF challenge (hasClearance={hasCfClearanceCookie}): {url}");
-                            await MainThread.InvokeOnMainThreadAsync(() =>
+                            if (!overlayShown)
                             {
-                                if (_persistentOverlay != null)
+                                overlayShown = true;
+                                System.Diagnostics.Debug.WriteLine($"[CFBypass] PersistentWebView revealing interactive CF challenge (hasClearance={hasCfClearanceCookie}): {url}");
+                                await MainThread.InvokeOnMainThreadAsync(() =>
                                 {
-                                    _persistentOverlay.TranslationX     = 0;
-                                    _persistentOverlay.TranslationY     = 0;
-                                    _persistentOverlay.InputTransparent  = false;
-                                    _persistentOverlay.ZIndex            = 9999;
-                                }
-                                if (_persistentWebView != null)
-                                {
-                                    _persistentWebView.TranslationX     = 0;
-                                    _persistentWebView.InputTransparent  = false;
-                                }
-                            });
+                                    EnsurePersistentAttachedToCurrentPage();
+                                    RevealPersistentOverlay(targetHost, loading: false);
+                                });
+                            }
+                            System.Diagnostics.Debug.WriteLine($"[CFBypass] PersistentWebView interactive CF title at {waited}ms, hasClearance={hasCfClearanceCookie} — waiting for user: {url}");
+                            if (waited >= MaxWaitMs) timedOut = true;
+                            continue;
                         }
-                        System.Diagnostics.Debug.WriteLine($"[CFBypass] PersistentWebView CF title at {waited}ms, hasClearance={hasCfClearanceCookie} — waiting for user: {url}");
-                        if (waited >= MaxWaitMs) timedOut = true;
-                        continue;
+                        else
+                        {
+                            // Silent mode: stay off-screen up to SilentAutoVerifyMs so JS challenges
+                            // can resolve without interrupting MainPage. If still blocked, fail fast
+                            // so DownloadManager can notify the user instead.
+                            System.Diagnostics.Debug.WriteLine($"[CFBypass] PersistentWebView silent CF check at {waited}ms/{SilentAutoVerifyMs}ms (hasClearance={hasCfClearanceCookie}): {url}");
+                            if (waited >= SilentAutoVerifyMs)
+                                break;
+                            continue;
+                        }
                     }
 
-                    // CF challenge resolved — hide the WebView again if we made it visible
-                    await MainThread.InvokeOnMainThreadAsync(() =>
-                    {
-                        if (_persistentOverlay != null && _persistentOverlay.TranslationX == 0)
-                        {
-                            _persistentOverlay.TranslationX     = -10000;
-                            _persistentOverlay.InputTransparent  = true;
-                            _persistentOverlay.ZIndex            = -9999;
-                        }
-                        if (_persistentWebView != null && _persistentWebView.TranslationX == 0)
-                        {
-                            _persistentWebView.TranslationX     = -10000;
-                            _persistentWebView.InputTransparent  = true;
-                        }
-                    });
                     // Now read the actual page HTML
                     html = await GetPageHtmlAsync(_persistentWebView);
-                    ct.ThrowIfCancellationRequested();
+                    loopCt.ThrowIfCancellationRequested();
                     if (html == null || html.Length < 300)
                     {
+                        if (sawChallenge && !_interactiveOnChallenge && waited >= SilentAutoVerifyMs)
+                            break;
                         if (waited >= MaxWaitMs) timedOut = true;
                         continue;
                     }
@@ -618,104 +664,135 @@ public class WebViewCloudflareBypass : ICloudflareBypass
 
                     bool isChallenge = IsCloudflareChallenge(html);
 
-                    if (!isChallenge) break;
+                    if (isChallenge)
+                    {
+                        sawChallenge = true;
+                        if (_interactiveOnChallenge)
+                        {
+                            if (!overlayShown)
+                            {
+                                overlayShown = true;
+                                await MainThread.InvokeOnMainThreadAsync(() =>
+                                {
+                                    EnsurePersistentAttachedToCurrentPage();
+                                    RevealPersistentOverlay(targetHost, loading: false);
+                                });
+                            }
+                            if (waited >= MaxWaitMs) timedOut = true;
+                            continue;
+                        }
 
-                    if (waited >= MaxWaitMs) timedOut = true;
+                        if (waited >= SilentAutoVerifyMs)
+                            break;
+                        continue;
+                    }
+
+                    // Challenge passed — hide the overlay if we made it visible
+                    if (overlayShown || _interactiveOnChallenge)
+                    {
+                        overlayShown = false;
+                        await MainThread.InvokeOnMainThreadAsync(HidePersistentOverlay);
+                    }
+                    break;
                 }
 
-                bool hasCfChallenge = IsCloudflareChallenge(html);
+                bool hasCfChallenge = IsCloudflareChallenge(html) ||
+                    (sawChallenge && !_interactiveOnChallenge && (string.IsNullOrEmpty(html) || html.Length < 300));
                 if (hasCfChallenge)
                 {
                     HidePersistentOverlay();
                     tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                        new Uri(url).Host));
+                        new Uri(url).Host, url, false));
                     return;
                 }
 
-                // Noveldex-only: wait for Next.js SPA hydration and extract chapter text
-                bool isNoveldex = Regex.IsMatch(url,
-                    @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase);
-                if (isNoveldex)
+                if (!verifyOnly)
                 {
-                    await WaitForNoveldexChapterAsync(_persistentWebView, ct);
-                    ct.ThrowIfCancellationRequested();
-                    html = await GetPageHtmlAsync(_persistentWebView);
-                    if (string.IsNullOrEmpty(html) || !html.Contains("xorEncryption"))
+                    // Noveldex-only: wait for Next.js SPA hydration and extract chapter text
+                    bool isNoveldex = Regex.IsMatch(url,
+                        @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase);
+                    if (isNoveldex)
                     {
-                        string? noveldexHtml = await ExtractNoveldexChapterHtmlAsync(_persistentWebView);
-                        if (!string.IsNullOrEmpty(noveldexHtml)) html = noveldexHtml;
-                    }
-                }
-
-                // 69shuba-only: wait for server-rendered content to appear.
-                // For chapters, wait for .txtnav. For book index, wait for chapter links or book title.
-                bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
-                bool is69shubaChapter = is69shuba && (url.Contains("/txt/") || Regex.IsMatch(url, @"/txt/\d+/\d+"));
-                bool is69shubaIndex = is69shuba && (url.Contains("/book/") || Regex.IsMatch(url, @"/book/\d+"));
-
-                if (is69shubaChapter && (string.IsNullOrEmpty(html) || !html.Contains("txtnav", StringComparison.OrdinalIgnoreCase)))
-                {
-                    for (int extra = 0; extra < 8; extra++)
-                    {
+                        await WaitForNoveldexChapterAsync(_persistentWebView, ct);
                         ct.ThrowIfCancellationRequested();
-                        await Task.Delay(1000, ct);
                         html = await GetPageHtmlAsync(_persistentWebView);
-                        if (!string.IsNullOrEmpty(html) && html.Contains("txtnav", StringComparison.OrdinalIgnoreCase))
-                            break;
-                    }
-
-                    if (string.IsNullOrEmpty(html) || !html.Contains("txtnav", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (IsCloudflareChallenge(html) || (html != null && (html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) || html.Contains("cf-", StringComparison.OrdinalIgnoreCase))))
+                        if (string.IsNullOrEmpty(html) || !html.Contains("xorEncryption"))
                         {
-                            HidePersistentOverlay();
-                            tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(new Uri(url).Host));
-                            return;
+                            string? noveldexHtml = await ExtractNoveldexChapterHtmlAsync(_persistentWebView);
+                            if (!string.IsNullOrEmpty(noveldexHtml)) html = noveldexHtml;
                         }
-                        HidePersistentOverlay();
-                        tcs.TrySetException(new InvalidOperationException($"69shuba chapter content container (.txtnav) not found on {url}"));
-                        return;
                     }
-                }
-                else if (is69shubaIndex)
-                {
-                    static bool Has69shubaCatalog(string? h) =>
-                        !string.IsNullOrEmpty(h) &&
-                        (h.Contains("id=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
-                         h.Contains("id='catalog'", StringComparison.OrdinalIgnoreCase) ||
-                         h.Contains("class=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
-                         h.Contains("mu_contain", StringComparison.OrdinalIgnoreCase));
 
-                    bool isCatalogUrl = Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase);
-                    bool needsWait = string.IsNullOrEmpty(html) ||
-                                     (!html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) &&
-                                      !html.Contains("bookname", StringComparison.OrdinalIgnoreCase)) ||
-                                     (isCatalogUrl && !Has69shubaCatalog(html));
+                    // 69shuba-only: wait for server-rendered content to appear.
+                    // For chapters, wait for .txtnav. For book index, wait for chapter links or book title.
+                    bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
+                    bool is69shubaChapter = is69shuba && (url.Contains("/txt/") || Regex.IsMatch(url, @"/txt/\d+/\d+"));
+                    bool is69shubaIndex = is69shuba && (url.Contains("/book/") || Regex.IsMatch(url, @"/book/\d+"));
 
-                    if (needsWait)
+                    if (is69shubaChapter && (string.IsNullOrEmpty(html) || !html.Contains("txtnav", StringComparison.OrdinalIgnoreCase)))
                     {
-                        int maxPolls = isCatalogUrl && !Has69shubaCatalog(html) ? 5 : 8;
-                        for (int extra = 0; extra < maxPolls; extra++)
+                        for (int extra = 0; extra < 8; extra++)
                         {
                             ct.ThrowIfCancellationRequested();
                             await Task.Delay(1000, ct);
                             html = await GetPageHtmlAsync(_persistentWebView);
-                            if (Has69shubaCatalog(html) ||
-                                (!isCatalogUrl && !string.IsNullOrEmpty(html) &&
-                                 (html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) ||
-                                  html.Contains("bookname", StringComparison.OrdinalIgnoreCase))))
+                            if (!string.IsNullOrEmpty(html) && html.Contains("txtnav", StringComparison.OrdinalIgnoreCase))
                                 break;
                         }
-                    }
-                }
 
-                // Re-check after site-specific waits
-                if (IsCloudflareChallenge(html))
-                {
-                    HidePersistentOverlay();
-                    tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                        new Uri(url).Host));
-                    return;
+                        if (string.IsNullOrEmpty(html) || !html.Contains("txtnav", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (IsCloudflareChallenge(html) || (html != null && (html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) || html.Contains("cf-", StringComparison.OrdinalIgnoreCase))))
+                            {
+                                HidePersistentOverlay();
+                                tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(new Uri(url).Host, url, false));
+                                return;
+                            }
+                            HidePersistentOverlay();
+                            tcs.TrySetException(new InvalidOperationException($"69shuba chapter content container (.txtnav) not found on {url}"));
+                            return;
+                        }
+                    }
+                    else if (is69shubaIndex)
+                    {
+                        static bool Has69shubaCatalog(string? h) =>
+                            !string.IsNullOrEmpty(h) &&
+                            (h.Contains("id=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
+                             h.Contains("id='catalog'", StringComparison.OrdinalIgnoreCase) ||
+                             h.Contains("class=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
+                             h.Contains("mu_contain", StringComparison.OrdinalIgnoreCase));
+
+                        bool isCatalogUrl = Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase);
+                        bool needsWait = string.IsNullOrEmpty(html) ||
+                                         (!html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) &&
+                                          !html.Contains("bookname", StringComparison.OrdinalIgnoreCase)) ||
+                                         (isCatalogUrl && !Has69shubaCatalog(html));
+
+                        if (needsWait)
+                        {
+                            int maxPolls = isCatalogUrl && !Has69shubaCatalog(html) ? 5 : 8;
+                            for (int extra = 0; extra < maxPolls; extra++)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                await Task.Delay(1000, ct);
+                                html = await GetPageHtmlAsync(_persistentWebView);
+                                if (Has69shubaCatalog(html) ||
+                                    (!isCatalogUrl && !string.IsNullOrEmpty(html) &&
+                                     (html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) ||
+                                      html.Contains("bookname", StringComparison.OrdinalIgnoreCase))))
+                                    break;
+                            }
+                        }
+                    }
+
+                    // Re-check after site-specific waits
+                    if (IsCloudflareChallenge(html))
+                    {
+                        HidePersistentOverlay();
+                        tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
+                            new Uri(url).Host, url, false));
+                        return;
+                    }
                 }
 
                 if ((timedOut || waited >= MaxWaitMs) && (string.IsNullOrEmpty(html) || html.Length < 300))
@@ -736,12 +813,25 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             catch (OperationCanceledException)
             {
                 HidePersistentOverlay();
-                tcs.TrySetCanceled(ct);
+                if (!ct.IsCancellationRequested && interactiveCts.IsCancellationRequested)
+                {
+                    tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
+                        new Uri(url).Host, url, userDismissed: true));
+                }
+                else
+                {
+                    tcs.TrySetCanceled(ct);
+                }
             }
             catch (Exception ex)
             {
                 HidePersistentOverlay();
                 tcs.TrySetException(ex);
+            }
+            finally
+            {
+                if (ReferenceEquals(_interactiveDismissCts, interactiveCts))
+                    _interactiveDismissCts = null;
             }
             // NOTE: intentionally NOT cleaning up _persistentWebView here — it stays alive
         });
@@ -887,7 +977,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         {
                             System.Diagnostics.Debug.WriteLine($"[CFBypass] FetchInternal fast-fail (no clearance cookie, Managed Challenge) at {waited}ms: {url}");
                             tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                                new Uri(url).Host));
+                                new Uri(url).Host, url, false));
                             return;
                         }
                         System.Diagnostics.Debug.WriteLine($"[CFBypass] FetchInternal CF title at {waited}ms, hasClearance={hasCfClearanceCookie} — waiting: {url}");
@@ -948,7 +1038,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 if (hasCfChallenge)
                 {
                     tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                        new Uri(url).Host));
+                        new Uri(url).Host, url, false));
                     return;
                 }
 
@@ -1427,6 +1517,269 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         {
             return null;
         }
+    }
+
+    private static void EnsurePersistentOverlayCreated()
+    {
+        if (_persistentWebView == null)
+        {
+            _persistentWebView = new WebView
+            {
+                IsVisible         = true,
+                Opacity           = 1.0,
+                InputTransparent  = true,
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions   = LayoutOptions.Fill,
+                TranslationX      = -10000,
+            };
+
+#if ANDROID
+            _persistentWebView.HandlerChanged += (s, e) =>
+            {
+                ConfigureAndroidWebView(_persistentWebView);
+            };
+#endif
+
+            _persistentOverlay = CreatePersistentOverlay(_persistentWebView);
+        }
+        else if (_persistentOverlay == null)
+        {
+            _persistentOverlay = CreatePersistentOverlay(_persistentWebView);
+        }
+    }
+
+    private static Grid CreatePersistentOverlay(WebView webView)
+    {
+        var titleLabel = new Label
+        {
+            Text           = "Human Verification Required",
+            FontSize       = 14,
+            FontAttributes = FontAttributes.Bold,
+            LineBreakMode  = LineBreakMode.TailTruncation,
+            MaxLines       = 1
+        };
+        titleLabel.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var subLabel = new Label
+        {
+            Text          = "Complete the check below to continue",
+            FontSize      = 11,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            MaxLines      = 1
+        };
+        subLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        _persistentHeaderSub = subLabel;
+
+        var titleStack = new VerticalStackLayout
+        {
+            Spacing         = 2,
+            VerticalOptions = LayoutOptions.Center,
+            Children        = { titleLabel, subLabel }
+        };
+
+        var closeIcon = new Label
+        {
+            Text            = "\uE5CD", // close
+            FontFamily      = "MaterialSymbols",
+            FontSize        = 15,
+            VerticalOptions = LayoutOptions.Center
+        };
+        closeIcon.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var closeText = new Label
+        {
+            Text            = "Later",
+            FontSize        = 12,
+            FontAttributes  = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center
+        };
+        closeText.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var closeBtn = new Border
+        {
+            StrokeThickness   = 1,
+            StrokeShape       = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            Padding           = new Thickness(10, 6),
+            VerticalOptions   = LayoutOptions.Center,
+            HorizontalOptions = LayoutOptions.End,
+            Content           = new HorizontalStackLayout
+            {
+                Spacing  = 4,
+                Children = { closeIcon, closeText }
+            }
+        };
+        closeBtn.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+        closeBtn.SetDynamicResource(Border.StrokeProperty, "Stroke");
+        closeBtn.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(() =>
+            {
+                HidePersistentOverlay();
+                if (_interactiveDismissCts != null)
+                {
+                    try { _interactiveDismissCts.Cancel(); } catch { }
+                }
+                else
+                {
+                    _interactiveDismissedBeforeFetch = true;
+                }
+            })
+        });
+
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto }
+            },
+            ColumnSpacing = 12,
+            Padding       = new Thickness(16, 12)
+        };
+        headerGrid.SetDynamicResource(Grid.BackgroundColorProperty, "BgCard");
+        headerGrid.Add(titleStack, 0, 0);
+        headerGrid.Add(closeBtn, 1, 0);
+
+        var divider = new BoxView { HeightRequest = 1 };
+        divider.SetDynamicResource(BoxView.ColorProperty, "Stroke");
+
+        var headerContainer = new VerticalStackLayout
+        {
+            Spacing  = 0,
+            Children = { headerGrid, divider }
+        };
+
+        var spinner = new ActivityIndicator
+        {
+            IsRunning         = true,
+            WidthRequest      = 36,
+            HeightRequest     = 36,
+            HorizontalOptions = LayoutOptions.Center
+        };
+        spinner.SetDynamicResource(ActivityIndicator.ColorProperty, "AccentLight");
+
+        var loadingTitle = new Label
+        {
+            Text                    = "Loading Cloudflare verification…",
+            FontSize                = 14,
+            FontAttributes          = FontAttributes.Bold,
+            HorizontalTextAlignment = TextAlignment.Center
+        };
+        loadingTitle.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var loadingSub = new Label
+        {
+            Text                    = "Please wait while the check appears",
+            FontSize                = 12,
+            HorizontalTextAlignment = TextAlignment.Center
+        };
+        loadingSub.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        var loadingStack = new VerticalStackLayout
+        {
+            Spacing           = 10,
+            Padding           = new Thickness(24),
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions   = LayoutOptions.Center,
+            Children          = { spinner, loadingTitle, loadingSub }
+        };
+
+        var loadingOverlay = new Grid
+        {
+            IsVisible         = false,
+            InputTransparent  = false,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions   = LayoutOptions.Fill,
+            Children          = { loadingStack }
+        };
+        loadingOverlay.SetDynamicResource(Grid.BackgroundColorProperty, "BgPage");
+        _persistentLoadingOverlay = loadingOverlay;
+
+        var contentHost = new Grid
+        {
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions   = LayoutOptions.Fill,
+            Children          = { webView, loadingOverlay }
+        };
+
+        var overlay = new Grid
+        {
+            RowDefinitions = new RowDefinitionCollection
+            {
+                new RowDefinition { Height = GridLength.Auto },
+                new RowDefinition { Height = GridLength.Star }
+            },
+            IsVisible         = true,
+            Opacity           = 1.0,
+            InputTransparent  = true,
+            HorizontalOptions = LayoutOptions.Fill,
+            VerticalOptions   = LayoutOptions.Fill,
+            TranslationX      = -10000,
+            ZIndex            = -9999
+        };
+        overlay.SetDynamicResource(Grid.BackgroundColorProperty, "BgPage");
+
+        Grid.SetRow(headerContainer, 0);
+        Grid.SetRow(contentHost, 1);
+        overlay.Add(headerContainer);
+        overlay.Add(contentHost);
+        return overlay;
+    }
+
+    private static void EnsurePersistentAttachedToCurrentPage()
+    {
+        if (_persistentOverlay == null || _persistentWebView == null) return;
+
+        var page = GetCurrentPage();
+        Layout? targetHost = page != null ? FindAttachableLayout(page) : null;
+        if (targetHost == null) return;
+
+        bool isAttached = true;
+#if ANDROID
+        if (_persistentWebView.Handler?.PlatformView is global::Android.Views.View nv)
+            isAttached = nv.IsAttachedToWindow;
+#endif
+        if (ReferenceEquals(_persistentHost, targetHost) && isAttached && targetHost.Contains(_persistentOverlay))
+            return;
+
+        if (_persistentHost != null && _persistentHost.Contains(_persistentOverlay))
+        {
+            try { _persistentHost.Remove(_persistentOverlay); } catch { }
+        }
+
+        if (targetHost is Grid)
+        {
+            Grid.SetRow(_persistentOverlay, 0);
+            Grid.SetColumn(_persistentOverlay, 0);
+            Grid.SetRowSpan(_persistentOverlay, 99);
+            Grid.SetColumnSpan(_persistentOverlay, 99);
+        }
+        targetHost.Add(_persistentOverlay);
+        _persistentHost = targetHost;
+    }
+
+    private static void ConfigureAndroidWebView(WebView? webView)
+    {
+#if ANDROID
+        if (webView?.Handler?.PlatformView is global::Android.Webkit.WebView awv)
+        {
+            try
+            {
+                var settings = awv.Settings;
+                settings.JavaScriptEnabled  = true;
+                settings.DomStorageEnabled  = true;
+                settings.DatabaseEnabled    = true;
+                settings.UseWideViewPort    = true;
+                settings.LoadWithOverviewMode = true;
+                settings.SetSupportMultipleWindows(false);
+                settings.JavaScriptCanOpenWindowsAutomatically = false;
+                settings.UserAgentString    = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+                awv.OnResume();
+                awv.ResumeTimers();
+            }
+            catch { }
+        }
+#endif
     }
 
     /// <summary>

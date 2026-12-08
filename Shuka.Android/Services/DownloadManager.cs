@@ -28,6 +28,7 @@ public class DownloadManager
 
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private bool _savePending;
+    private Guid? _pendingInteractiveCfItemId;
 
     private DownloadManager()
     {
@@ -269,6 +270,14 @@ public class DownloadManager
                 await HistoryService.Instance.AddAsync(orphan);
             }
 
+            if (_pendingInteractiveCfItemId is Guid pendingCfId)
+            {
+                _pendingInteractiveCfItemId = null;
+                var pendingItem = Downloads.FirstOrDefault(d => d.Id == pendingCfId);
+                if (pendingItem != null)
+                    Resume(pendingItem, interactiveCf: true);
+            }
+
             if (Downloads.Any(d => d.Status == DownloadStatus.Pending))
                 await ProcessQueueAsync();
         }
@@ -479,20 +488,53 @@ public class DownloadManager
     }
 
     /// <summary>Resume a paused, failed, cancelled, or WaitingForCF download.</summary>
-    public void Resume(DownloadItem item)
+    public void Resume(DownloadItem item, bool interactiveCf = false)
     {
         if (item.Status is DownloadStatus.Paused or DownloadStatus.Failed or DownloadStatus.Cancelled or DownloadStatus.WaitingForCF)
         {
+            if (interactiveCf)
+            {
+                try
+                {
+                    if (Uri.TryCreate(item.Url, UriKind.Absolute, out var uri))
+                        CancelCloudflareNotification(uri.Host);
+                }
+                catch { }
+            }
+
             MainThread.BeginInvokeOnMainThread(() =>
             {
+                if (interactiveCf)
+                    WebViewCloudflareBypass.ShowInteractiveLoadingOverlay(item.LastCfChallengeUrl ?? item.Url);
+
                 item.Cts = new CancellationTokenSource();
                 // Reset the CF retry counter so manual retries don't consume the automatic cap.
                 item.CfRetryCount = 0;
-                item.StatusText = "Queued — waiting for slot...";
+                item.ForceInteractiveCf = interactiveCf;
+                item.StatusText = interactiveCf
+                    ? "Opening Cloudflare verification..."
+                    : "Queued — waiting for slot...";
                 item.Status     = DownloadStatus.Pending;
                 _ = ProcessQueueAsync();
             });
         }
+    }
+
+    /// <summary>
+    /// Resumes an item by ID (e.g. from a notification tap), queuing it if the
+    /// download list has not finished loading on cold start.
+    /// </summary>
+    public void ResumeById(Guid itemId, bool interactiveCf = false)
+    {
+        var item = Downloads.FirstOrDefault(d => d.Id == itemId);
+        if (item != null)
+        {
+            Resume(item, interactiveCf);
+            return;
+        }
+
+        if (interactiveCf)
+            _pendingInteractiveCfItemId = itemId;
     }
 
     /// <summary>Pause all running/queued downloads.</summary>
@@ -1025,9 +1067,20 @@ public class DownloadManager
 #endif
 
             item.Status     = DownloadStatus.Downloading;
-            item.StatusText = "Gathering book info...";
 
-            var service = new BookService(new WebViewCloudflareBypass());
+            bool interactiveCf = item.ForceInteractiveCf;
+            item.ForceInteractiveCf = false;
+            if (interactiveCf)
+            {
+                string verifyUrl = !string.IsNullOrWhiteSpace(item.LastCfChallengeUrl)
+                    ? item.LastCfChallengeUrl
+                    : item.Url;
+                item.StatusText = "Waiting for Cloudflare verification...";
+                await WebViewCloudflareBypass.VerifyInteractivelyAsync(verifyUrl, ct);
+            }
+
+            item.StatusText = "Gathering book info...";
+            var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: false));
 
             ct.ThrowIfCancellationRequested();
 
@@ -1236,8 +1289,11 @@ public class DownloadManager
         }
         catch (Shuka.Core.CloudflareExpiredException ex)
         {
+            if (!string.IsNullOrWhiteSpace(ex.FailedUrl))
+                item.LastCfChallengeUrl = ex.FailedUrl;
             Log($"Cloudflare verification required for {ex.SiteUrl}.");
-            NotifyCloudflareCookieExpired(ex.SiteUrl, item.Id);
+            if (!ex.UserDismissed)
+                NotifyCloudflareCookieExpired(ex.SiteUrl, item.Id, item.Title);
 
             if (item.CfRetryCount >= 3)
             {
@@ -1245,7 +1301,7 @@ public class DownloadManager
                 Log($"Cloudflare retry limit reached for {ex.SiteUrl}.");
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
-                    item.StatusText = "Cloudflare retry limit reached — please open the site in WebBrowsePage and retry manually.";
+                    item.StatusText = "Cloudflare verification needed — tap notification or Verify Human to retry.";
                     item.Status     = DownloadStatus.Failed;
                 });
             }
@@ -1257,7 +1313,7 @@ public class DownloadManager
 
                 await MainThread.InvokeOnMainThreadAsync(() =>
                 {
-                    item.StatusText = "Waiting for Cloudflare — open the site in browser, then download resumes automatically";
+                    item.StatusText = "Verification needed — tap notification or Verify Human to check the box";
                     item.Status     = DownloadStatus.WaitingForCF;
                 });
 
@@ -1270,6 +1326,7 @@ public class DownloadManager
                     // Unsubscribe immediately — one-shot
                     Platform.WebViewCloudflareBypass.CookiesRefreshed -= cookieHandler;
                     cookieRefreshCts.Cancel();
+                    CancelCloudflareNotification(ex.SiteUrl);
                     System.Diagnostics.Debug.WriteLine($"[DownloadManager] CookiesRefreshed fired — scheduling re-queue for '{item.Title}' in 1.5s");
 
                     // Small delay so the CookieManager flush has fully propagated to WebKit
@@ -1539,17 +1596,13 @@ public class DownloadManager
     }
 
     /// <summary>
-    /// Posts a notification telling the user their Cloudflare cookie has expired.
-    /// Tapping the notification resumes the waiting download, which re-starts
-    /// FetchWithPersistentWebViewAsync and naturally shows the CF challenge overlay.
+    /// Posts a notification telling the user that Cloudflare human verification is needed.
+    /// Tapping the notification opens the app to DownloadsPage and immediately launches
+    /// the interactive WebView overlay so the user can check the human verification box.
     /// </summary>
-    private static void NotifyCloudflareCookieExpired(string siteHost, Guid itemId)
+    private static void NotifyCloudflareCookieExpired(string siteHost, Guid itemId, string? bookTitle = null)
     {
 #if ANDROID
-        // When the app is foreground the persistent WebView overlay is already showing
-        // the CF challenge — no notification needed.
-        if (MainActivity.IsAppInForeground) return;
-
         const string ChannelId = "shuka_cf_channel";
         var ctx = global::Android.App.Application.Context;
 
@@ -1565,19 +1618,15 @@ public class DownloadManager
                     ChannelId, "Cloudflare Alerts",
                     global::Android.App.NotificationImportance.High)
                 {
-                    Description = "Alerts when Cloudflare cookie needs renewal"
+                    Description = "Alerts when Cloudflare human verification is needed"
                 };
                 nm?.CreateNotificationChannel(ch);
             }
 #pragma warning restore CA1416
         }
 
-        // Tapping the notification calls Resume() on the item by its ID.
-        // Resume() re-starts FetchWithPersistentWebViewAsync which detects the CF
-        // challenge and brings the overlay to the foreground — same as tapping
-        // "Resume (force retry CF)" in the Downloads options sheet.
-        // The item ID is passed directly from the caller (not looked up by status)
-        // so there is no race with the WaitingForCF status being set asynchronously.
+        // Tapping the notification resumes the item with interactiveCf=true so the
+        // verification WebView opens immediately for the user to check the box.
         var intent = new global::Android.Content.Intent(ctx, typeof(MainActivity));
         intent.SetAction(global::Android.Content.Intent.ActionMain);
         intent.AddCategory(global::Android.Content.Intent.CategoryLauncher);
@@ -1597,10 +1646,14 @@ public class DownloadManager
 
         if (pi == null) return;
 
+        string targetLabel = !string.IsNullOrWhiteSpace(bookTitle) && bookTitle != "Loading..."
+            ? $"\"{bookTitle}\""
+            : siteHost;
+
 #pragma warning disable CS8602
         var notification = new AndroidX.Core.App.NotificationCompat.Builder(ctx, ChannelId)
             .SetContentTitle("Cloudflare verification needed")
-            .SetContentText($"Tap to verify on {siteHost} and resume download.")
+            .SetContentText($"Tap to verify you're human on {siteHost} and resume {targetLabel}.")
             .SetSmallIcon(global::Android.Resource.Drawable.StatSysWarning)
             .SetAutoCancel(true)
             .SetContentIntent(pi)
@@ -1609,7 +1662,24 @@ public class DownloadManager
 #pragma warning restore CS8602
 
         var mgr = AndroidX.Core.App.NotificationManagerCompat.From(ctx);
-        mgr?.Notify(Math.Abs(siteHost.GetHashCode() % 9000) + 3000, notification);
+        mgr?.Notify(GetCfNotificationId(siteHost), notification);
+#endif
+    }
+
+    private static int GetCfNotificationId(string siteHost)
+        => Math.Abs(siteHost.GetHashCode() % 9000) + 3000;
+
+    private static void CancelCloudflareNotification(string siteHost)
+    {
+#if ANDROID
+        try
+        {
+            if (string.IsNullOrWhiteSpace(siteHost)) return;
+            var ctx = global::Android.App.Application.Context;
+            var mgr = AndroidX.Core.App.NotificationManagerCompat.From(ctx);
+            mgr?.Cancel(GetCfNotificationId(siteHost));
+        }
+        catch { }
 #endif
     }
 

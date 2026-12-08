@@ -406,10 +406,7 @@ public class MainActivity : MauiAppCompatActivity
             // Both are handled by the status switch in OnAppearing.
             if (Guid.TryParse(cfItemId, out var cfId))
             {
-                var cfItem = Services.DownloadManager.Instance.Downloads
-                    .FirstOrDefault(d => d.Id == cfId);
-                if (cfItem != null)
-                    Services.DownloadManager.Instance.Resume(cfItem);
+                Services.DownloadManager.Instance.ResumeById(cfId, interactiveCf: true);
             }
             // Navigate to Downloads so the item is visible during the ~2s wait for the CF overlay.
             PendingCfItemId = cfItemId;

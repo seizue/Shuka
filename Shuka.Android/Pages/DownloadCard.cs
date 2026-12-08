@@ -40,6 +40,7 @@ public class DownloadCard : ContentView
     private readonly Border _retranslateBtn;
     private readonly Label  _retranslateIcon;
     private readonly Label  _retranslateLabel;
+    private readonly Border _verifyCfBtn;
     private readonly Grid   _trackContainer;
     private string? _lastStrokeKey;
 
@@ -150,11 +151,17 @@ public class DownloadCard : ContentView
             })
         });
 
+        _verifyCfBtn = CreateActionPillButton("\uE8E8", "Verify Human", () =>
+        {
+            if (_item != null && _item.Status == DownloadStatus.WaitingForCF)
+                DownloadManager.Instance.Resume(_item, interactiveCf: true);
+        });
+
         var textStack = new VerticalStackLayout
         {
             Spacing         = 3,
             VerticalOptions = LayoutOptions.Center,
-            Children        = { _titleLabel, _authorLabel, _statusTextLabel, _retranslateBtn }
+            Children        = { _titleLabel, _authorLabel, _statusTextLabel, _retranslateBtn, _verifyCfBtn }
         };
 
         // ── Log sheet button ─────────────────────────────────────────────────
@@ -386,9 +393,10 @@ public class DownloadCard : ContentView
             _statusIconLabel.TextColor = _item.StatusColor;
 
         bool done    = _item.IsDone;
+        bool waitingCf = _item.Status == DownloadStatus.WaitingForCF;
 
         bool hasFailed = done && _item.HasFailedChapters;
-        if (hasFailed)
+        if (hasFailed || waitingCf)
         {
             _statusTextLabel.TextColor = Color.FromArgb("#FF9F0A");
         }
@@ -399,6 +407,9 @@ public class DownloadCard : ContentView
 
         if (_retranslateBtn.IsVisible != hasFailed)
             _retranslateBtn.IsVisible = hasFailed;
+
+        if (_verifyCfBtn.IsVisible != waitingCf)
+            _verifyCfBtn.IsVisible = waitingCf;
 
         if (hasFailed)
         {
@@ -437,6 +448,41 @@ public class DownloadCard : ContentView
                 _progressFill.WidthRequest = newWidth;
             }
         }
+    }
+
+    private static Border CreateActionPillButton(string iconGlyph, string labelText, Action onTap)
+    {
+        var accent = Color.FromArgb("#FF9F0A");
+        var icon = new Label
+        {
+            Text            = iconGlyph,
+            FontFamily      = "MaterialSymbols",
+            FontSize        = 13,
+            TextColor       = accent,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        var label = new Label
+        {
+            Text            = labelText,
+            FontSize        = 11,
+            FontAttributes  = FontAttributes.Bold,
+            TextColor       = accent,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        var pill = new Border
+        {
+            StrokeThickness   = 1,
+            Stroke            = new SolidColorBrush(accent),
+            StrokeShape       = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+            BackgroundColor   = Color.FromArgb("#26FF9F0A"),
+            Padding           = new Thickness(8, 3),
+            Margin            = new Thickness(0, 3, 0, 0),
+            HorizontalOptions = LayoutOptions.Start,
+            Content           = new HorizontalStackLayout { Spacing = 4, Children = { icon, label } },
+            IsVisible         = false
+        };
+        pill.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(onTap) });
+        return pill;
     }
 
 }
