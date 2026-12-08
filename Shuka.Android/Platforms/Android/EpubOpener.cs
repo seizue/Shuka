@@ -789,6 +789,61 @@ public static class EpubOpener
         return 0;
     }
 
+    /// <summary>
+    /// Deletes an EPUB file from disk or SAF storage if present.
+    /// Returns <c>true</c> if the file was deleted or is no longer accessible.
+    /// </summary>
+    public static bool DeleteFile(string? storedPath, string? resolvedPath = null)
+    {
+        var candidates = new List<string>();
+        void AddCandidate(string? p)
+        {
+            if (!string.IsNullOrWhiteSpace(p) &&
+                !candidates.Contains(p, StringComparer.OrdinalIgnoreCase))
+            {
+                candidates.Add(p);
+            }
+        }
+
+        AddCandidate(resolvedPath);
+        AddCandidate(storedPath);
+        if (resolvedPath?.StartsWith("content://", StringComparison.OrdinalIgnoreCase) == true)
+            AddCandidate(SafContentUriToRealPath(resolvedPath));
+        if (storedPath?.StartsWith("content://", StringComparison.OrdinalIgnoreCase) == true)
+            AddCandidate(SafContentUriToRealPath(storedPath));
+
+        if (candidates.Count == 0)
+            return true;
+
+        var ctx = global::Android.App.Application.Context;
+
+        foreach (string candidate in candidates)
+        {
+            try
+            {
+                if (candidate.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+                {
+                    var uri = global::Android.Net.Uri.Parse(candidate);
+                    if (uri != null && ctx.ContentResolver != null)
+                    {
+                        global::Android.Provider.DocumentsContract.DeleteDocument(ctx.ContentResolver, uri);
+                    }
+                }
+                else if (File.Exists(candidate))
+                {
+                    File.Delete(candidate);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[EpubOpener.DeleteFile] Failed to delete '{candidate}': {ex.Message}");
+            }
+        }
+
+        return !candidates.Any(IsAccessible);
+    }
+
     private static string SanitizeFileName(string name)
     {
         foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');

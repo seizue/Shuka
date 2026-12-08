@@ -442,21 +442,27 @@ public partial class HistoryPage : ContentPage
     {
         if (_selectedIds.Count == 0) return;
 
-        int count = _selectedIds.Count;
-        bool confirm = await DisplayAlertAsync(
-            "Remove from History",
-            $"Remove {count} novel{(count == 1 ? "" : "s")} from your history? EPUB files on disk are not deleted.",
-            "Remove", "Cancel");
-
-        if (!confirm) return;
-
         var selectedIds = _selectedIds.ToHashSet();
         var toRemove = HistoryService.Instance.Entries
             .Where(entry => selectedIds.Contains(entry.Id))
             .ToList();
+        if (toRemove.Count == 0) return;
+
+        int count = toRemove.Count;
+        var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
+            toRemove,
+            promptTitle: count == 1
+                ? $"Remove \"{toRemove[0].Title}\"?"
+                : $"Remove {count} novels from history?",
+            noFileTitle: "Remove from History",
+            noFileMessage: $"Remove {count} novel{(count == 1 ? "" : "s")} from your history?",
+            noFileAction: "Remove");
+
+        if (!confirmed) return;
 
         ExitSelectMode();
-        await HistoryService.Instance.RemoveRangeAsync(toRemove);
+        int failedDeletes = await HistoryService.Instance.RemoveRangeAsync(toRemove, deleteEpub, resolvedPaths);
+        await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
     }
 
     protected override bool OnBackButtonPressed()
@@ -810,22 +816,26 @@ public partial class HistoryPage : ContentPage
         await btn.ScaleToAsync(0.95, 80, Easing.CubicOut);
         await btn.ScaleToAsync(1.0, 80, Easing.SpringOut);
 
-        if (HistoryService.Instance.Entries.Count == 0) return;
+        var allEntries = HistoryService.Instance.Entries.ToList();
+        if (allEntries.Count == 0) return;
 
-        bool confirm = await DisplayAlertAsync(
-            "Clear History",
-            "Remove all novels from your history? EPUB files on disk are not deleted.",
-            "Clear", "Cancel");
+        var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
+            allEntries,
+            promptTitle: $"Clear all {allEntries.Count} history entries?",
+            noFileTitle: "Clear History",
+            noFileMessage: "Remove all novels from your history?",
+            noFileAction: "Clear");
 
-        if (confirm)
+        if (confirmed)
         {
             SearchEntry.Text = "";
-            await HistoryService.Instance.ClearAllAsync();
+            int failedDeletes = await HistoryService.Instance.ClearAllAsync(deleteEpub, resolvedPaths);
             _cards.Clear();
             _currentLoadedCount = 0;
             _filteredAndSortedEntries.Clear();
             RenderCurrentBatch();
             UpdateCountLabel();
+            await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
         }
     }
 
@@ -955,13 +965,66 @@ public partial class HistoryPage : ContentPage
 
     private async void OnDeleteRequested(HistoryEntry entry)
     {
-        bool confirm = await DisplayAlertAsync(
-            "Remove from History",
-            $"Remove \"{entry.Title}\" from your history? The EPUB file on disk is not deleted.",
-            "Remove", "Cancel");
+        if (entry == null) return;
 
-        if (confirm)
-            await HistoryService.Instance.RemoveAsync(entry);
+        var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
+            [entry],
+            promptTitle: $"Remove \"{entry.Title}\"?",
+            noFileTitle: "Remove from History",
+            noFileMessage: $"Remove \"{entry.Title}\" from your history?",
+            noFileAction: "Remove");
+
+        if (!confirmed) return;
+
+        int failedDeletes = await HistoryService.Instance.RemoveAsync(entry, deleteEpub, resolvedPaths);
+        await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
+    }
+
+    private async Task<(bool Confirmed, bool DeleteEpub, Dictionary<Guid, string?> ResolvedPaths)> ConfirmRemovalAsync(
+        IReadOnlyList<HistoryEntry> entries,
+        string promptTitle,
+        string noFileTitle,
+        string noFileMessage,
+        string noFileAction)
+    {
+        var resolvedPaths = await Task.Run(() => entries.ToDictionary(
+            e => e.Id,
+            e => EpubOpener.ResolveAccessiblePath(e.EpubPath, e.Title, e.Url)));
+
+        int onDiskCount = resolvedPaths.Values.Count(p => !string.IsNullOrWhiteSpace(p));
+        if (onDiskCount == 0)
+        {
+            bool confirm = await DisplayAlertAsync(noFileTitle, noFileMessage, noFileAction, "Cancel");
+            return (confirm, false, resolvedPaths);
+        }
+
+        const string HistoryOnlyOption = "Remove from history only";
+        string deleteEpubOption = onDiskCount == 1
+            ? "Also delete EPUB file"
+            : $"Also delete EPUB files ({onDiskCount} on disk)";
+
+        string? choice = await DisplayActionSheetAsync(
+            promptTitle,
+            "Cancel",
+            deleteEpubOption,
+            HistoryOnlyOption);
+
+        if (choice == HistoryOnlyOption)
+            return (true, false, resolvedPaths);
+        if (choice == deleteEpubOption)
+            return (true, true, resolvedPaths);
+
+        return (false, false, resolvedPaths);
+    }
+
+    private async Task NotifyPartialFileDeleteAsync(bool deleteEpub, int failedDeletes)
+    {
+        if (!deleteEpub || failedDeletes <= 0) return;
+
+        await DisplayAlertAsync(
+            "Removed from History",
+            $"Removed from history, but {failedDeletes} EPUB file{(failedDeletes == 1 ? "" : "s")} could not be deleted from storage.",
+            "OK");
     }
 
     private async void OnRedownloadRequested(HistoryEntry entry)

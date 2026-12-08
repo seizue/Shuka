@@ -209,23 +209,67 @@ public class HistoryService
         await SaveAsync();
     }
 
-    /// <summary>Remove a single entry and delete its cached cover.</summary>
-    public async Task RemoveAsync(HistoryEntry entry)
+    /// <summary>Remove a single entry and delete its cached cover (and optionally its EPUB file).</summary>
+    public Task<int> RemoveAsync(
+        HistoryEntry entry,
+        bool deleteEpub = false,
+        IReadOnlyDictionary<Guid, string?>? resolvedPaths = null)
     {
-        await RemoveRangeAsync([entry]);
+        return RemoveRangeAsync([entry], deleteEpub, resolvedPaths);
     }
 
-    /// <summary>Remove multiple entries in one collection update and delete their cached covers.</summary>
-    public async Task RemoveRangeAsync(IEnumerable<HistoryEntry> entries)
+    /// <summary>Remove multiple entries in one collection update and delete their cached covers (and optionally EPUB files).</summary>
+    public async Task<int> RemoveRangeAsync(
+        IEnumerable<HistoryEntry> entries,
+        bool deleteEpub = false,
+        IReadOnlyDictionary<Guid, string?>? resolvedPaths = null)
     {
         var toRemove = entries?.Where(e => e != null).ToList();
-        if (toRemove == null || toRemove.Count == 0) return;
+        if (toRemove == null || toRemove.Count == 0) return 0;
 
         await MainThread.InvokeOnMainThreadAsync(() => Entries.RemoveRange(toRemove));
 
         RecordDismissed(toRemove, clearedAll: false);
 
-        foreach (var entry in toRemove)
+        int failedEpubDeletes = await Task.Run(() =>
+            DeleteEntryAssets(toRemove, deleteEpub, resolvedPaths));
+
+        await SaveDismissedAsync();
+        await SaveAsync();
+        return failedEpubDeletes;
+    }
+
+    /// <summary>Clear all history entries and cached covers (and optionally EPUB files).</summary>
+    public async Task<int> ClearAllAsync(
+        bool deleteEpub = false,
+        IReadOnlyDictionary<Guid, string?>? resolvedPaths = null)
+    {
+        var entries = Entries.ToList();
+        await MainThread.InvokeOnMainThreadAsync(() => Entries.Clear());
+
+        RecordDismissed(entries, clearedAll: true);
+
+        lock (_coverImageLock)
+        {
+            _coverImageCache.Clear();
+        }
+
+        int failedEpubDeletes = await Task.Run(() =>
+            DeleteEntryAssets(entries, deleteEpub, resolvedPaths));
+
+        await SaveDismissedAsync();
+        await SaveAsync();
+        return failedEpubDeletes;
+    }
+
+    private static int DeleteEntryAssets(
+        IEnumerable<HistoryEntry> entries,
+        bool deleteEpub,
+        IReadOnlyDictionary<Guid, string?>? resolvedPaths)
+    {
+        int failedEpubDeletes = 0;
+
+        foreach (var entry in entries)
         {
             if (!string.IsNullOrWhiteSpace(entry.CoverLocalPath))
             {
@@ -239,36 +283,23 @@ public class HistoryService
                     try { File.Delete(entry.CoverLocalPath); } catch { }
                 }
             }
-        }
 
-        await SaveDismissedAsync();
-        await SaveAsync();
-    }
-
-    /// <summary>Clear all history entries and cached covers.</summary>
-    public async Task ClearAllAsync()
-    {
-        var entries = Entries.ToList();
-        await MainThread.InvokeOnMainThreadAsync(() => Entries.Clear());
-
-        RecordDismissed(entries, clearedAll: true);
-
-        lock (_coverImageLock)
-        {
-            _coverImageCache.Clear();
-        }
-
-        foreach (var e in entries)
-        {
-            if (!string.IsNullOrWhiteSpace(e.CoverLocalPath) &&
-                File.Exists(e.CoverLocalPath))
+            if (deleteEpub)
             {
-                try { File.Delete(e.CoverLocalPath); } catch { }
+                string? resolved = null;
+                resolvedPaths?.TryGetValue(entry.Id, out resolved);
+                resolved ??= Shuka.Android.Platforms.Android.EpubOpener.ResolveAccessiblePath(
+                    entry.EpubPath, entry.Title, entry.Url);
+
+                if (!string.IsNullOrWhiteSpace(resolved) || !string.IsNullOrWhiteSpace(entry.EpubPath))
+                {
+                    if (!Shuka.Android.Platforms.Android.EpubOpener.DeleteFile(entry.EpubPath, resolved))
+                        failedEpubDeletes++;
+                }
             }
         }
 
-        await SaveDismissedAsync();
-        await SaveAsync();
+        return failedEpubDeletes;
     }
 
     /// <summary>
