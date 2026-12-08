@@ -381,18 +381,19 @@ public class BookService
         for (int f = 0; f < LastTranslationFailures.Count; f++)
         {
             ct.ThrowIfCancellationRequested();
-            int chNum = LastTranslationFailures[f]; // 1-based
-            int chIdx = chNum - 1; // 0-based
+            int chNum = LastTranslationFailures[f]; // 1-based position in book.ChapterUrls
+            int urlIdx = chNum - 1; // 0-based index into book.ChapterUrls and checkpoint
+            int chapterListIdx = chapters.FindIndex(c => c.Idx == chNum);
 
-            if (chIdx < 0 || chIdx >= chapters.Count || chIdx >= book.ChapterUrls.Count)
+            if (urlIdx < 0 || urlIdx >= book.ChapterUrls.Count || chapterListIdx < 0)
                 continue;
 
-            var chRef = book.ChapterUrls[chIdx];
+            var chRef = book.ChapterUrls[urlIdx];
             string statusMsg = $"Retranslating ch {chNum} ({f + 1}/{totalToRetry})...";
             log?.Invoke(statusMsg);
             progress?.Report(new ProgressEventArgs { Current = f + 1, Total = totalToRetry, Message = statusMsg });
 
-            string existingText = chapters[chIdx].Text;
+            string existingText = chapters[chapterListIdx].Text;
             const string Notice = "[Translation unavailable — original text below]\n";
             string rawChinese = existingText.StartsWith(Notice)
                 ? existingText[Notice.Length..]
@@ -438,13 +439,13 @@ public class BookService
 
             if (success)
             {
-                chapters[chIdx] = (chNum, chapterTitle, text);
+                chapters[chapterListIdx] = (chNum, chapterTitle, text);
                 resolved++;
                 if (checkpointPath != null)
                 {
                     EnsureCheckpointDirectory(checkpointPath);
                     await CheckpointService.SaveChapterAsync(
-                        checkpointPath, book.IndexUrl, chIdx, chapterTitle, text, writeLock,
+                        checkpointPath, book.IndexUrl, urlIdx, chapterTitle, text, writeLock,
                         translate: true, book.ChapterFrom, book.ChapterLimit);
                 }
             }
