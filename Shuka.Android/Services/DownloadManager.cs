@@ -1265,7 +1265,7 @@ public class DownloadManager
         }
         catch (OperationCanceledException)
         {
-            MainThread.BeginInvokeOnMainThread(() =>
+            await MainThread.InvokeOnMainThreadAsync(() =>
             {
                 if (item.Status == DownloadStatus.Paused)
                 {
@@ -1304,7 +1304,7 @@ public class DownloadManager
             {
                 // Hit the retry cap — give up and mark Failed so the user knows to intervene.
                 Log($"Cloudflare retry limit reached for {ex.SiteUrl}.");
-                MainThread.BeginInvokeOnMainThread(() =>
+                await MainThread.InvokeOnMainThreadAsync(() =>
                 {
                     item.StatusText = "Cloudflare verification needed — tap notification or Verify Human to retry.";
                     item.Status     = DownloadStatus.Failed;
@@ -1381,7 +1381,7 @@ public class DownloadManager
         catch (Exception ex)
         {
             Log($"Error: {ex.Message}");
-            MainThread.BeginInvokeOnMainThread(() =>
+            await MainThread.InvokeOnMainThreadAsync(() =>
             {
                 item.StatusText = $"Failed: {ex.Message}";
                 item.Status     = DownloadStatus.Failed;
@@ -1392,13 +1392,16 @@ public class DownloadManager
             // Clean up temp file in cache
             try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
 
-            // Release is replaced by calling ProcessQueueAsync:
-            _ = ProcessQueueAsync();
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                // Release is replaced by calling ProcessQueueAsync:
+                _ = ProcessQueueAsync();
 
 #if ANDROID
-            if (!Downloads.Any(d => d.IsRunning))
-                DownloadForegroundService.Stop();
+                if (!Downloads.Any(d => d.IsRunning))
+                    DownloadForegroundService.Stop();
 #endif
+            });
         }
     }
 
