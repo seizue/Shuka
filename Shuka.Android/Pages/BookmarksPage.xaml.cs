@@ -1,28 +1,50 @@
 using System.Security.Cryptography;
 using Shuka.Android.Behaviors;
+using Shuka.Android.Platforms.Android;
 using Shuka.Android.Services;
 
 namespace Shuka.Android.Pages;
 
 /// <summary>
 /// Displays all bookmarked novels organized by source site.
-/// Supports search, filtering, multi-select, tagging, and batch operations.
+/// Supports search, filtering, list/grid views, multi-select, tagging, and batch operations.
 /// </summary>
 public partial class BookmarksPage : ContentPage
 {
+    private const string PrefKeyViewMode = "bookmarks_view_mode";
+    private const string UntaggedFilterKey = "__untagged__";
+    private const int InitialBatchSize = 40;
+    private const int IncrementalBatchSize = 40;
+    private const int MaxCachedCovers = 150;
+
     private string? _filterSiteName;  // Changed to non-readonly to allow dynamic filtering
+    private string? _filterTag;       // null = All Tags, UntaggedFilterKey = Untagged, else tag name
     private bool _selectMode = false;
-    private readonly HashSet<string> _selectedUrls = new();
+    private readonly HashSet<string> _selectedUrls = new(StringComparer.OrdinalIgnoreCase);
     private string _searchQuery = "";
     private string _sortFilter = "latest"; // latest, chapters
+    private bool _isCompactView;
+    private double _lastWidth = -1;
+    private double _gridCardHeight = 120;
     private bool _isTagSheetOpen;
+    private bool _isGlobalTagManagerMode;
+    private bool _isTagFilterPickerOpen;
     private List<BookmarkItem> _tagSheetBookmarks = new();
-    private bool _isRebuildingList = false;
-    private readonly object _rebuildLock = new();
     private bool _isRemoveBookmarkSheetOpen;
     private BookmarkItem? _removeBookmarkTarget;
     private bool _isCardActionSheetOpen;
     private BookmarkItem? _cardActionTarget;
+
+    // CollectionView & incremental rendering state
+    private readonly ObservableCollectionEx<BookmarkDisplayEntry> _displayedEntries = new();
+    private List<BookmarkItem> _allFilteredBookmarks = new();
+    private List<BookmarkDisplayEntry> _allDisplayEntries = new();
+    private int _loadedEntryCount = 0;
+    private bool _isAppendingBatch = false;
+    private long _renderGeneration = 0;
+    private long _loadedMutationVersion = -1;
+    private bool _hasLoadedOnce = false;
+    private CancellationTokenSource? _searchDebounceCts;
 
     // ── Cover image loading (with header support for hotlink-protected CDNs) ─
     private static readonly HttpClient _coverHttp = new(new HttpClientHandler
@@ -40,7 +62,9 @@ public partial class BookmarksPage : ContentPage
         }
     };
     private static readonly Dictionary<string, byte[]> _coverBytesCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> _coverCacheOrder = new();
     private static readonly object _coverCacheLock = new();
+    private static readonly SemaphoreSlim _coverHttpSemaphore = new(4, 4);
 
 
     /// <summary>
@@ -57,6 +81,23 @@ public partial class BookmarksPage : ContentPage
             TitleLabel.Text = $"{filterSiteName} Bookmarks";
         }
 
+        _isCompactView = Preferences.Default.Get(PrefKeyViewMode, false);
+        _gridCardHeight = ComputeGridCardHeight(-1);
+
+        BookmarksListCollectionView.ItemTemplate = new BookmarkListTemplateSelector(
+            OnOpenBookmarkRequested,
+            OnToggleSelectionRequested,
+            OnLongPressBookmarkRequested,
+            OnBookmarkMenuRequested);
+
+        BookmarksGridCollectionView.ItemTemplate = new DataTemplate(() => new BookmarkGridCard(
+            OnOpenBookmarkRequested,
+            OnToggleSelectionRequested,
+            OnLongPressBookmarkRequested,
+            OnBookmarkMenuRequested));
+
+        RefreshToggleViewPill();
+        UpdateTagFilterSelectorUI();
         BuildFilterChips();
     }
 
@@ -65,14 +106,69 @@ public partial class BookmarksPage : ContentPage
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(true);
         UpdateSheetBottomMargins();
-        BuildFilterChips();   // refresh source chips in case bookmarks changed
-        BuildBookmarksList();
+
+        long currentVersion = BookmarkService.Instance.MutationVersion;
+        if (!_hasLoadedOnce || currentVersion != _loadedMutationVersion)
+        {
+            BuildFilterChips();   // refresh source chips in case bookmarks changed
+            BuildBookmarksList();
+        }
     }
 
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
         UpdateSheetBottomMargins();
+
+        if (width > 0 && Math.Abs(_lastWidth - width) > 0.5)
+        {
+            _lastWidth = width;
+            double newHeight = ComputeGridCardHeight(width);
+            if (Math.Abs(newHeight - _gridCardHeight) > 0.5)
+            {
+                _gridCardHeight = newHeight;
+                foreach (var entry in _allDisplayEntries)
+                {
+                    if (entry is BookmarkRowEntry row)
+                        row.GridCardHeight = newHeight;
+                }
+            }
+        }
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (_isCardActionSheetOpen)
+        {
+            _ = HideCardActionSheetAsync();
+            return true;
+        }
+        if (_isRemoveBookmarkSheetOpen)
+        {
+            _ = HideRemoveBookmarkSheetAsync();
+            return true;
+        }
+        if (_isTagFilterPickerOpen)
+        {
+            _ = HideTagFilterPickerAsync();
+            return true;
+        }
+        if (_isTagSheetOpen)
+        {
+            _ = HideTagSheetAsync();
+            return true;
+        }
+        if (PageActionSheetOverlay.IsVisible)
+        {
+            HidePageActionSheet();
+            return true;
+        }
+        if (_selectMode)
+        {
+            ExitSelectMode();
+            return true;
+        }
+        return base.OnBackButtonPressed();
     }
 
     private async void OnBackTapped(object sender, TappedEventArgs e)
@@ -135,6 +231,15 @@ public partial class BookmarksPage : ContentPage
         EnterSelectMode();
     }
 
+    private async void OnPageActionManageTagsTapped(object sender, TappedEventArgs e)
+    {
+        HidePageActionSheet();
+        await Task.Delay(180);
+        _tagSheetBookmarks = new List<BookmarkItem>();
+        _isGlobalTagManagerMode = true;
+        await ShowTagSheetAsync();
+    }
+
     private async void OnPageActionClearAllTapped(object sender, TappedEventArgs e)
     {
         HidePageActionSheet();
@@ -151,10 +256,12 @@ public partial class BookmarksPage : ContentPage
             EnterSelectMode();
     }
 
-    private void EnterSelectMode()
+    private void EnterSelectMode(BookmarkItem? initialSelection = null)
     {
         _selectMode = true;
         _selectedUrls.Clear();
+        if (initialSelection != null)
+            _selectedUrls.Add(initialSelection.Url);
 
         System.Diagnostics.Debug.WriteLine("[BookmarksPage] Entering select mode");
 
@@ -167,7 +274,8 @@ public partial class BookmarksPage : ContentPage
 
         SelectionActionBar.SetDynamicResource(Border.StrokeProperty, "Stroke");
 
-        BuildBookmarksList();
+        RefreshAllRowSelectionStates();
+        UpdateSelectionCount();
     }
 
     private void ExitSelectMode()
@@ -188,7 +296,45 @@ public partial class BookmarksPage : ContentPage
 
         SelectionActionBar.IsVisible = false;
 
-        BuildBookmarksList();
+        RefreshAllRowSelectionStates();
+    }
+
+    private void OnSelectAllTapped(object sender, TappedEventArgs e)
+    {
+        if (!_selectMode || _allFilteredBookmarks.Count == 0)
+            return;
+
+        bool allSelected = _allFilteredBookmarks.All(b => _selectedUrls.Contains(b.Url));
+        if (allSelected)
+        {
+            foreach (var b in _allFilteredBookmarks)
+                _selectedUrls.Remove(b.Url);
+        }
+        else
+        {
+            foreach (var b in _allFilteredBookmarks)
+                _selectedUrls.Add(b.Url);
+        }
+
+        RefreshAllRowSelectionStates();
+        UpdateSelectionCount();
+    }
+
+    private void OnCancelSelectionTapped(object sender, TappedEventArgs e)
+    {
+        ExitSelectMode();
+    }
+
+    private void RefreshAllRowSelectionStates()
+    {
+        foreach (var entry in _allDisplayEntries)
+        {
+            if (entry is BookmarkRowEntry row)
+            {
+                row.IsSelectMode = _selectMode;
+                row.IsSelected = _selectMode && _selectedUrls.Contains(row.Bookmark.Url);
+            }
+        }
     }
 
     private void OnActionButtonTapped(object sender, TappedEventArgs e)
@@ -207,33 +353,46 @@ public partial class BookmarksPage : ContentPage
         {
             if (!string.IsNullOrEmpty(_filterSiteName))
             {
-                // Clear only bookmarks for this site
+                // Clear only bookmarks for this site in a single batch
                 var bookmarks = BookmarkService.Instance.GetBookmarksForSite(_filterSiteName);
-                foreach (var bookmark in bookmarks)
-                {
-                    BookmarkService.Instance.RemoveBookmark(bookmark.Url);
-                }
+                BookmarkService.Instance.RemoveBookmarks(bookmarks.Select(b => b.Url));
             }
             else
             {
                 // Clear all bookmarks
                 BookmarkService.Instance.ClearAll();
             }
+            BuildFilterChips();
             BuildBookmarksList();
         }
     }
 
     // ── Search ────────────────────────────────────────────────────────────────
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    private async void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         _searchQuery = e.NewTextValue?.Trim() ?? "";
         SearchClearBtn.IsVisible = !string.IsNullOrEmpty(_searchQuery);
-        BuildBookmarksList();
+
+        _searchDebounceCts?.Cancel();
+        _searchDebounceCts = new CancellationTokenSource();
+        var token = _searchDebounceCts.Token;
+
+        try
+        {
+            await Task.Delay(200, token);
+            if (!token.IsCancellationRequested)
+                BuildBookmarksList();
+        }
+        catch (TaskCanceledException)
+        {
+            // Superseded by newer keystroke
+        }
     }
 
     private void OnSearchClearTapped(object sender, TappedEventArgs e)
     {
+        _searchDebounceCts?.Cancel();
         SearchEntry.Text = "";
         _searchQuery = "";
         SearchClearBtn.IsVisible = false;
@@ -430,350 +589,345 @@ public partial class BookmarksPage : ContentPage
         return chip;
     }
 
-    // ── Build list ────────────────────────────────────────────────────────────
+    // ── View mode toggle ──────────────────────────────────────────────────────
 
-    private void BuildBookmarksList()
+    private void RefreshToggleViewPill()
     {
-        lock (_rebuildLock)
+        if (_isCompactView)
         {
-            if (_isRebuildingList)
-            {
-                System.Diagnostics.Debug.WriteLine("[BookmarksPage] BuildBookmarksList already in progress, skipping");
-                return;
-            }
-            _isRebuildingList = true;
+            ToggleViewPill.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+            ToggleViewPill.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            ToggleViewIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            ToggleViewIcon.Text = "\uE9B0"; // grid_view
+            ToggleViewLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            ToggleViewLabel.Text = "Grid";
         }
-
-        try
+        else
         {
-            ContentStack.Clear();
+            ToggleViewPill.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
+            ToggleViewPill.SetDynamicResource(Border.StrokeProperty, "Stroke");
+            ToggleViewIcon.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            ToggleViewIcon.Text = "\uE8EF"; // view_list
+            ToggleViewLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            ToggleViewLabel.Text = "List";
+        }
+    }
 
-            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] BuildBookmarksList called. Current selected: {_selectedUrls.Count}");
+    private async void OnToggleViewTapped(object sender, TappedEventArgs e)
+    {
+        var btn = (Border)sender;
+        await btn.ScaleToAsync(0.95, 70, Easing.CubicOut);
+        await btn.ScaleToAsync(1.0, 70, Easing.SpringOut);
 
-            var allBookmarks = BookmarkService.Instance.Bookmarks.ToList();
+        _isCompactView = !_isCompactView;
+        Preferences.Default.Set(PrefKeyViewMode, _isCompactView);
 
-        // Filter by site if specified
+        RefreshToggleViewPill();
+        RebuildDisplayEntriesOnly();
+    }
+
+    private double ComputeGridCardHeight(double pageWidth)
+    {
+        double width = pageWidth > 0 ? pageWidth : _lastWidth;
+        if (width <= 0)
+        {
+            try
+            {
+                double density = DeviceDisplay.Current.MainDisplayInfo.Density;
+                if (density <= 0) density = 1.0;
+                width = DeviceDisplay.Current.MainDisplayInfo.Width / density;
+            }
+            catch
+            {
+                width = 360;
+            }
+        }
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0)
+            width = 360;
+
+        double cardWidth = width > 48 ? (width - 48) / 4.0 : 80;
+        return Math.Round(cardWidth * 1.5);
+    }
+
+    // ── Build list & incremental rendering ────────────────────────────────────
+
+    private List<BookmarkItem> GetSiteFilteredBookmarks()
+    {
+        var allBookmarks = BookmarkService.Instance.Bookmarks.ToList();
         if (!string.IsNullOrEmpty(_filterSiteName))
         {
             allBookmarks = allBookmarks
                 .Where(b => string.Equals(b.SiteName, _filterSiteName, StringComparison.OrdinalIgnoreCase))
                 .ToList();
         }
+        return allBookmarks;
+    }
 
-        // Filter by search query
-        if (!string.IsNullOrEmpty(_searchQuery))
+    private void BuildBookmarksList()
+    {
+        try
         {
-            allBookmarks = allBookmarks
-                .Where(b =>
-                    b.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
-                    b.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
-                    b.Tags.Any(t => t.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-        }
+            _loadedMutationVersion = BookmarkService.Instance.MutationVersion;
+            _hasLoadedOnce = true;
 
-        // Apply sorting
-        allBookmarks = _sortFilter switch
-        {
-            "chapters" => allBookmarks.OrderByDescending(b => b.ChapterCount).ToList(),
-            _ => allBookmarks.OrderByDescending(b => b.BookmarkedAt).ToList() // latest
-        };
+            var allBookmarks = GetSiteFilteredBookmarks();
 
-        // Show empty state if no bookmarks
-        if (allBookmarks.Count == 0)
-        {
-            EmptyState.IsVisible = true;
+            // Filter by tag if selected
+            if (string.Equals(_filterTag, UntaggedFilterKey, StringComparison.Ordinal))
+            {
+                allBookmarks = allBookmarks
+                    .Where(b => b.Tags == null || b.Tags.Count == 0)
+                    .ToList();
+            }
+            else if (!string.IsNullOrEmpty(_filterTag))
+            {
+                allBookmarks = allBookmarks
+                    .Where(b => b.Tags != null && b.Tags.Contains(_filterTag, StringComparer.OrdinalIgnoreCase))
+                    .ToList();
+            }
 
+            // Filter by search query
             if (!string.IsNullOrEmpty(_searchQuery))
             {
-                EmptyStateTitle.Text = "No results found";
+                allBookmarks = allBookmarks
+                    .Where(b =>
+                        b.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                        b.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase) ||
+                        b.Tags.Any(t => t.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
             }
-            else
+
+            // Apply sorting
+            _allFilteredBookmarks = _sortFilter switch
             {
-                EmptyStateTitle.Text = "No bookmarks yet";
-            }
-            return;
-        }
-
-        EmptyState.IsVisible = false;
-
-        // Group by site
-        var groupedBookmarks = allBookmarks
-            .GroupBy(b => b.SiteName)
-            .OrderBy(g => g.Key);
-
-        foreach (var group in groupedBookmarks)
-        {
-            // Site header
-            var siteHeader = new Label
-            {
-                Text = $"{group.Key} ({group.Count()})",
-                FontSize = 13,
-                FontAttributes = FontAttributes.Bold,
-                Margin = new Thickness(4, 8, 0, 8),
-                CharacterSpacing = 1.2,
+                "chapters" => allBookmarks.OrderByDescending(b => b.ChapterCount).ToList(),
+                _ => allBookmarks.OrderByDescending(b => b.BookmarkedAt).ToList() // latest
             };
-            siteHeader.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            ContentStack.Add(siteHeader);
 
-            // Bookmark cards
-            foreach (var bookmark in group)
-            {
-                ContentStack.Add(BuildBookmarkCard(bookmark));
-            }
-        }
-
-        UpdateSelectionCount();
+            UpdateTagFilterSelectorUI();
+            RebuildDisplayEntriesOnly();
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList: {ex.Message}");
             System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Stack trace: {ex.StackTrace}");
         }
+    }
+
+    private void RebuildDisplayEntriesOnly()
+    {
+        long gen = ++_renderGeneration;
+        _isAppendingBatch = false;
+
+        if (_allFilteredBookmarks.Count == 0)
+        {
+            _allDisplayEntries.Clear();
+            _displayedEntries.Clear();
+            _loadedEntryCount = 0;
+
+            BookmarksListCollectionView.ItemsSource = null;
+            BookmarksGridCollectionView.ItemsSource = null;
+            BookmarksListCollectionView.IsVisible = false;
+            BookmarksGridCollectionView.IsVisible = false;
+            EmptyState.IsVisible = true;
+            if (!string.IsNullOrEmpty(_searchQuery))
+                EmptyStateTitle.Text = "No results found";
+            else if (string.Equals(_filterTag, UntaggedFilterKey, StringComparison.Ordinal))
+                EmptyStateTitle.Text = "No untagged bookmarks";
+            else if (!string.IsNullOrEmpty(_filterTag))
+                EmptyStateTitle.Text = $"No bookmarks tagged \"{_filterTag}\"";
+            else
+                EmptyStateTitle.Text = "No bookmarks yet";
+
+            UpdateSelectionCount();
+            return;
+        }
+
+        EmptyState.IsVisible = false;
+        _gridCardHeight = ComputeGridCardHeight(_lastWidth);
+
+        var entries = new List<BookmarkDisplayEntry>(_allFilteredBookmarks.Count + 8);
+        if (_isCompactView)
+        {
+            foreach (var bookmark in _allFilteredBookmarks)
+                entries.Add(CreateRowEntry(bookmark));
+        }
+        else
+        {
+            var groupedBookmarks = _allFilteredBookmarks
+                .GroupBy(b => b.SiteName)
+                .OrderBy(g => g.Key);
+
+            bool isFirstGroup = true;
+            foreach (var group in groupedBookmarks)
+            {
+                entries.Add(new BookmarkGroupHeaderEntry(group.Key, group.Count(), isFirstGroup));
+                isFirstGroup = false;
+
+                foreach (var bookmark in group)
+                    entries.Add(CreateRowEntry(bookmark));
+            }
+        }
+
+        if (gen != _renderGeneration)
+            return;
+
+        _allDisplayEntries = entries;
+
+        int initialCount = Math.Min(InitialBatchSize, _allDisplayEntries.Count);
+        _loadedEntryCount = initialCount;
+
+        // Bind only the active CollectionView to avoid unnecessary off-screen adapter work
+        if (_isCompactView)
+        {
+            BookmarksListCollectionView.IsVisible = false;
+            BookmarksListCollectionView.ItemsSource = null;
+
+            _displayedEntries.Clear();
+            _displayedEntries.AddRange(_allDisplayEntries.Take(initialCount));
+
+            if (!ReferenceEquals(BookmarksGridCollectionView.ItemsSource, _displayedEntries))
+                BookmarksGridCollectionView.ItemsSource = _displayedEntries;
+            BookmarksGridCollectionView.IsVisible = true;
+        }
+        else
+        {
+            BookmarksGridCollectionView.IsVisible = false;
+            BookmarksGridCollectionView.ItemsSource = null;
+
+            _displayedEntries.Clear();
+            _displayedEntries.AddRange(_allDisplayEntries.Take(initialCount));
+
+            if (!ReferenceEquals(BookmarksListCollectionView.ItemsSource, _displayedEntries))
+                BookmarksListCollectionView.ItemsSource = _displayedEntries;
+            BookmarksListCollectionView.IsVisible = true;
+        }
+
+        UpdateSelectionCount();
+    }
+
+    private BookmarkRowEntry CreateRowEntry(BookmarkItem bookmark)
+    {
+        return new BookmarkRowEntry(
+            bookmark,
+            NormalizeBookmarkCoverUrl(bookmark.CoverUrl, bookmark.SiteName, bookmark.Url),
+            FormatDate(bookmark.BookmarkedAt),
+            _selectMode,
+            _selectMode && _selectedUrls.Contains(bookmark.Url),
+            _gridCardHeight);
+    }
+
+    private void OnRemainingItemsThresholdReached(object? sender, EventArgs e)
+    {
+        if (_isAppendingBatch || _loadedEntryCount >= _allDisplayEntries.Count)
+            return;
+
+        _isAppendingBatch = true;
+        long gen = _renderGeneration;
+
+        try
+        {
+            if (gen != _renderGeneration)
+                return;
+
+            int remaining = _allDisplayEntries.Count - _loadedEntryCount;
+            int toAdd = Math.Min(IncrementalBatchSize, remaining);
+            if (toAdd <= 0)
+                return;
+
+            int start = _loadedEntryCount;
+            for (int i = 0; i < toAdd; i++)
+            {
+                _displayedEntries.Add(_allDisplayEntries[start + i]);
+            }
+            _loadedEntryCount += toAdd;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] OnRemainingItemsThresholdReached error: {ex.Message}");
+        }
         finally
         {
-            lock (_rebuildLock)
-            {
-                _isRebuildingList = false;
-            }
+            _isAppendingBatch = false;
         }
     }
 
-    private View BuildBookmarkCard(BookmarkItem bookmark)
+    private async void OnOpenBookmarkRequested(BookmarkItem bookmark)
     {
-        bool isSelected = _selectedUrls.Contains(bookmark.Url);
-
-        // ── Cover thumbnail ────────────────────────────────────────────────
-        string? coverUrl = NormalizeBookmarkCoverUrl(bookmark.CoverUrl, bookmark.SiteName, bookmark.Url);
-        View coverThumbnail;
-        if (!string.IsNullOrWhiteSpace(coverUrl) &&
-            Uri.TryCreate(coverUrl, UriKind.Absolute, out var bmCoverUri))
+        try
         {
-            var placeholderLily = new Image
-            {
-                Source = ImageSource.FromFile("lily.png"),
-                Aspect = Aspect.AspectFit,
-                WidthRequest = 20,
-                HeightRequest = 20,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center,
-                Opacity = 0.35,
-            };
+            var webPage = new WebBrowsePage(bookmark.Url);
+            var nav = Shell.Current?.Navigation;
+            if (nav != null && !(nav.NavigationStack?.LastOrDefault() is WebBrowsePage))
+                await nav.PushAsync(webPage);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] OpenWebView: {ex.Message}");
+        }
+    }
 
-            var coverImg = new Image
-            {
-                Aspect = Aspect.AspectFill,
-                WidthRequest = 44,
-                HeightRequest = 62,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center,
-                IsVisible = false,
-            };
+    private void OnToggleSelectionRequested(BookmarkItem bookmark)
+    {
+        if (!_selectMode)
+            return;
 
-            var coverGrid = new Grid
-            {
-                WidthRequest = 44,
-                HeightRequest = 62,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center,
-            };
-            coverGrid.Add(placeholderLily);
-            coverGrid.Add(coverImg);
-
-            var coverBorder = new Border
-            {
-                StrokeThickness = 0,
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
-                WidthRequest = 44,
-                HeightRequest = 62,
-                VerticalOptions = LayoutOptions.Center,
-                Content = coverGrid,
-            };
-            coverBorder.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
-            coverThumbnail = coverBorder;
-
-            LoadBookmarkCoverAsync(coverImg, coverUrl, placeholderLily, bookmark.SiteName);
+        bool isSelected;
+        if (!_selectedUrls.Add(bookmark.Url))
+        {
+            _selectedUrls.Remove(bookmark.Url);
+            isSelected = false;
         }
         else
         {
-            var fallback = new Border
-            {
-                StrokeThickness = 0,
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
-                WidthRequest = 44,
-                HeightRequest = 62,
-                VerticalOptions = LayoutOptions.Center,
-                Content = new Image
-                {
-                    Source = ImageSource.FromFile("lily.png"),
-                    Aspect = Aspect.AspectFit,
-                    WidthRequest = 22,
-                    HeightRequest = 22,
-                    HorizontalOptions = LayoutOptions.Center,
-                    VerticalOptions = LayoutOptions.Center,
-                    Opacity = 0.45,
-                },
-            };
-            fallback.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
-            coverThumbnail = fallback;
+            isSelected = true;
         }
 
-        // ── Text info ────────────────────────────────────────────────────
-        var titleLabel = new Label
+        foreach (var entry in _allDisplayEntries)
         {
-            Text = bookmark.Title, FontSize = 13,
-            FontAttributes = FontAttributes.Bold,
-            LineBreakMode = LineBreakMode.TailTruncation, MaxLines = 2,
-        };
-        titleLabel.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
-
-        var infoLabel = new Label
-        {
-            Text = bookmark.ChapterCount > 0
-                ? $"{bookmark.Author} \u2022 {bookmark.ChapterCount} ch"
-                : bookmark.Author,
-            FontSize = 10, LineBreakMode = LineBreakMode.TailTruncation,
-        };
-        infoLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-
-        var dateLabel = new Label { Text = FormatDate(bookmark.BookmarkedAt), FontSize = 9 };
-        dateLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-
-        var textStack = new VerticalStackLayout
-        {
-            Spacing = 2, VerticalOptions = LayoutOptions.Center,
-            Children = { titleLabel, infoLabel, dateLabel },
-        };
-
-        if (bookmark.Tags.Count > 0)
-        {
-            var tagsStack = new HorizontalStackLayout { Spacing = 4, Margin = new Thickness(0, 3, 0, 0) };
-            foreach (var tag in bookmark.Tags.Take(3))
-                tagsStack.Add(CreateTagBadge(tag));
-            if (bookmark.Tags.Count > 3)
+            if (entry is BookmarkRowEntry row &&
+                string.Equals(row.Bookmark.Url, bookmark.Url, StringComparison.OrdinalIgnoreCase))
             {
-                var ml = new Label { Text = $"+{bookmark.Tags.Count - 3}", FontSize = 9, VerticalOptions = LayoutOptions.Center };
-                ml.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-                tagsStack.Add(ml);
+                row.IsSelected = isSelected;
+                break;
             }
-            textStack.Add(tagsStack);
         }
 
-        // ── Right widget: checkmark (select mode) or three-dot menu ───────────
-        View rightWidget;
+        UpdateSelectionCount();
+    }
+
+    private void OnLongPressBookmarkRequested(BookmarkItem bookmark)
+    {
+        if (!_selectMode)
+        {
+            EnterSelectMode(bookmark);
+            return;
+        }
+
+        if (_selectedUrls.Add(bookmark.Url))
+        {
+            foreach (var entry in _allDisplayEntries)
+            {
+                if (entry is BookmarkRowEntry row &&
+                    string.Equals(row.Bookmark.Url, bookmark.Url, StringComparison.OrdinalIgnoreCase))
+                {
+                    row.IsSelected = true;
+                    break;
+                }
+            }
+            UpdateSelectionCount();
+        }
+    }
+
+    private async void OnBookmarkMenuRequested(BookmarkItem bookmark)
+    {
         if (_selectMode)
         {
-            var checkIcon = new Label
-            {
-                Text = isSelected ? "\uE876" : "\uE835",
-                FontFamily = "MaterialSymbols", FontSize = 22,
-                VerticalOptions = LayoutOptions.Center,
-                HorizontalOptions = LayoutOptions.Center,
-            };
-            checkIcon.SetDynamicResource(Label.TextColorProperty, isSelected ? "AccentLight" : "TextMuted");
-            rightWidget = checkIcon;
-        }
-        else
-        {
-            var menuIcon = new Label
-            {
-                Text = "\uE5D4",  // more_vert
-                FontFamily = "MaterialSymbols", FontSize = 22,
-                VerticalOptions = LayoutOptions.Center,
-                HorizontalOptions = LayoutOptions.Center,
-            };
-            menuIcon.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-
-            var menuBtn = new Grid
-            {
-                WidthRequest = 36, HeightRequest = 36,
-                VerticalOptions = LayoutOptions.Center,
-            };
-            menuBtn.Add(menuIcon);
-            menuBtn.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(async () =>
-                {
-                    await menuBtn.ScaleToAsync(0.85, 60, Easing.CubicOut);
-                    await menuBtn.ScaleToAsync(1.0, 60, Easing.SpringOut);
-                    await ShowCardActionSheetAsync(bookmark);
-                })
-            });
-            rightWidget = menuBtn;
+            OnToggleSelectionRequested(bookmark);
+            return;
         }
 
-        // ── Card layout: cover | text | right widget ──────────────────────
-        var mainContent = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitionCollection
-            {
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Star },
-                new ColumnDefinition { Width = GridLength.Auto },
-            },
-            ColumnSpacing = 10,
-        };
-        mainContent.Add(coverThumbnail, 0, 0);
-        mainContent.Add(textStack, 1, 0);
-        mainContent.Add(rightWidget, 2, 0);
-
-        var card = new Border
-        {
-            StrokeThickness = (isSelected && _selectMode) ? 3 : 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
-            Padding = new Thickness(10),
-            Content = mainContent,
-        };
-        card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        card.SetDynamicResource(Border.StrokeProperty, (isSelected && _selectMode) ? "AccentLight" : "Stroke");
-
-        // ── Gestures: Long-press to select, tap to open / toggle ──────────
-        var longPress = card.AttachLongPress(() =>
-        {
-            if (!_selectMode) EnterSelectMode();
-            if (!_selectedUrls.Contains(bookmark.Url))
-            {
-                _selectedUrls.Add(bookmark.Url);
-                BuildBookmarksList();
-            }
-        });
-
-        // Tap handling via TapGestureRecognizer (avoids conflicting with scroll gestures)
-        card.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                if (longPress.ConsumeLongPress())
-                    return;
-
-                if (_selectMode)
-                {
-                    if (_selectedUrls.Contains(bookmark.Url))
-                        _selectedUrls.Remove(bookmark.Url);
-                    else
-                        _selectedUrls.Add(bookmark.Url);
-
-                    BuildBookmarksList();
-                }
-                else
-                {
-                    try
-                    {
-                        await card.ScaleToAsync(0.95, 50, Easing.CubicOut);
-                        await card.ScaleToAsync(1.0, 100, Easing.SpringOut);
-                        var webPage = new WebBrowsePage(bookmark.Url);
-                        var nav = Shell.Current?.Navigation;
-                        if (nav != null && !(nav.NavigationStack?.LastOrDefault() is WebBrowsePage))
-                            await nav.PushAsync(webPage);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[BookmarksPage] OpenWebView: {ex.Message}");
-                    }
-                }
-            })
-        });
-
-        return card;
+        await ShowCardActionSheetAsync(bookmark);
     }
 
     private static string? NormalizeBookmarkCoverUrl(string? coverUrl, string? siteName, string? novelUrl)
@@ -808,12 +962,66 @@ public partial class BookmarksPage : ContentPage
         return Uri.IsWellFormedUriString(url, UriKind.Absolute) ? url : null;
     }
 
+    private static byte[]? TryGetCachedCoverBytes(string coverUrl)
+    {
+        lock (_coverCacheLock)
+        {
+            if (_coverBytesCache.TryGetValue(coverUrl, out var bytes))
+            {
+                _coverCacheOrder.Remove(coverUrl);
+                _coverCacheOrder.AddLast(coverUrl);
+                return bytes;
+            }
+            return null;
+        }
+    }
+
+    private static void CacheCoverBytes(string coverUrl, byte[] bytes)
+    {
+        if (bytes == null || bytes.Length == 0)
+            return;
+
+        lock (_coverCacheLock)
+        {
+            if (_coverBytesCache.ContainsKey(coverUrl))
+            {
+                _coverCacheOrder.Remove(coverUrl);
+                _coverCacheOrder.AddLast(coverUrl);
+                _coverBytesCache[coverUrl] = bytes;
+                return;
+            }
+
+            while (_coverCacheOrder.Count >= MaxCachedCovers)
+            {
+                var oldest = _coverCacheOrder.First?.Value;
+                if (oldest != null)
+                {
+                    _coverCacheOrder.RemoveFirst();
+                    _coverBytesCache.Remove(oldest);
+                }
+                else
+                {
+                    break;
+                }
+            }
+
+            _coverCacheOrder.AddLast(coverUrl);
+            _coverBytesCache[coverUrl] = bytes;
+        }
+    }
+
     /// <summary>
     /// Downloads a cover image with proper browser headers so hotlink-protected
     /// CDNs (e.g. media.noveldex.io) return the real image instead of a 403.
-    /// Uses a two-level cache (memory + disk) so repeated rebuilds and cold starts skip the network.
+    /// Uses a bounded LRU memory cache + disk cache and respects cell-recycling cancellation.
     /// </summary>
-    private static void LoadBookmarkCoverAsync(Image targetImg, string? coverUrl, View? placeholderView = null, string? siteName = null)
+    internal static void LoadBookmarkCoverAsync(
+        Image targetImg,
+        string? coverUrl,
+        View? placeholderView = null,
+        string? siteName = null,
+        CancellationToken cancellationToken = default,
+        Func<bool>? isStillValid = null)
     {
         if (string.IsNullOrWhiteSpace(coverUrl) ||
             !Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri))
@@ -823,16 +1031,16 @@ public partial class BookmarksPage : ContentPage
             return;
         }
 
-        // Check memory cache first
-        byte[]? cached;
-        lock (_coverCacheLock)
-            _coverBytesCache.TryGetValue(coverUrl, out cached);
-
+        // Check bounded LRU memory cache first
+        var cached = TryGetCachedCoverBytes(coverUrl);
         if (cached != null)
         {
-            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(cached));
-            targetImg.IsVisible = true;
-            if (placeholderView != null) placeholderView.IsVisible = false;
+            if (isStillValid == null || isStillValid())
+            {
+                targetImg.Source = ImageSource.FromStream(() => new MemoryStream(cached));
+                targetImg.IsVisible = true;
+                if (placeholderView != null) placeholderView.IsVisible = false;
+            }
             return;
         }
 
@@ -842,24 +1050,51 @@ public partial class BookmarksPage : ContentPage
 
         _ = Task.Run(async () =>
         {
+            if (cancellationToken.IsCancellationRequested)
+                return;
+
             // Check disk cache before hitting the network
             var diskBytes = TryLoadFromDiskCache(coverUrl);
             if (diskBytes != null)
             {
-                lock (_coverCacheLock)
-                    _coverBytesCache[coverUrl] = diskBytes;
+                var downsampledDisk = CoverImageCacheService.DownsampleBytes(diskBytes);
+                CacheCoverBytes(coverUrl, downsampledDisk);
 
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
-                    targetImg.Source = ImageSource.FromStream(() => new MemoryStream(diskBytes));
+                    if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
+                        return;
+                    targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampledDisk));
                     targetImg.IsVisible = true;
                     if (placeholderView != null) placeholderView.IsVisible = false;
                 });
                 return;
             }
 
+            bool acquired = false;
             try
             {
+                await _coverHttpSemaphore.WaitAsync(cancellationToken);
+                acquired = true;
+
+                if (cancellationToken.IsCancellationRequested)
+                    return;
+
+                // Re-check memory cache after waiting in queue
+                var queuedCached = TryGetCachedCoverBytes(coverUrl);
+                if (queuedCached != null)
+                {
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
+                            return;
+                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(queuedCached));
+                        targetImg.IsVisible = true;
+                        if (placeholderView != null) placeholderView.IsVisible = false;
+                    });
+                    return;
+                }
+
                 using var req = new HttpRequestMessage(HttpMethod.Get, uri);
 
                 // Set Referer to the page origin so CDN hotlink checks pass.
@@ -871,31 +1106,41 @@ public partial class BookmarksPage : ContentPage
 
                 try { req.Headers.Referrer = new Uri(referer); } catch { }
 
-                using var resp = await _coverHttp.SendAsync(req);
+                using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
                 if (resp.IsSuccessStatusCode)
                 {
-                    var data = await resp.Content.ReadAsByteArrayAsync();
+                    var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
                     if (data != null && data.Length > 0)
                     {
-                        lock (_coverCacheLock)
-                            _coverBytesCache[coverUrl] = data;
-
-                        SaveToDiskCache(coverUrl, data);
+                        var downsampled = CoverImageCacheService.DownsampleBytes(data);
+                        CacheCoverBytes(coverUrl, downsampled);
+                        SaveToDiskCache(coverUrl, downsampled);
 
                         MainThread.BeginInvokeOnMainThread(() =>
                         {
-                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(data));
+                            if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
+                                return;
+                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
                             targetImg.IsVisible = true;
                             if (placeholderView != null) placeholderView.IsVisible = false;
                         });
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                // Card recycled or page closed before download completed
+            }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Cover load failed for {coverUrl}: {ex.Message}");
             }
-        });
+            finally
+            {
+                if (acquired)
+                    _coverHttpSemaphore.Release();
+            }
+        }, cancellationToken);
     }
 
     /// <summary>Returns the full file path for a cached cover, keyed by MD5 of the URL.</summary>
@@ -1042,7 +1287,7 @@ public partial class BookmarksPage : ContentPage
         return button;
     }
 
-    private Border CreateTagBadge(string tag)
+    internal static Border CreateTagBadge(string tag)
     {
         var tagLabel = new Label
         {
@@ -1118,12 +1363,14 @@ public partial class BookmarksPage : ContentPage
 
     private void UpdateSelectionCount()
     {
-        SelectionCountLabel.Text = $"{_selectedUrls.Count} selected";
+        int count = _selectedUrls.Count;
+        SelectionCountLabel.Text = count == 1 ? "1 selected" : $"{count} selected";
 
-        // Show action bar only when items are selected
-        SelectionActionBar.IsVisible = _selectMode && _selectedUrls.Count > 0;
+        bool allSelected = _allFilteredBookmarks.Count > 0 &&
+                           _allFilteredBookmarks.All(b => _selectedUrls.Contains(b.Url));
+        SelectAllLabel.Text = allSelected ? "Deselect All" : "Select All";
 
-        System.Diagnostics.Debug.WriteLine($"[BookmarksPage] UpdateSelectionCount: {_selectedUrls.Count}, ActionBar visible: {SelectionActionBar.IsVisible}");
+        SelectionActionBar.IsVisible = _selectMode;
     }
 
     private async void OnDownloadSelectedTapped(object sender, TappedEventArgs e)
@@ -1193,24 +1440,11 @@ public partial class BookmarksPage : ContentPage
 
             if (confirm)
             {
-                foreach (var url in _selectedUrls.ToList())
-                {
-                    BookmarkService.Instance.RemoveBookmark(url);
-                }
+                BookmarkService.Instance.RemoveBookmarks(_selectedUrls.ToList());
 
                 ExitSelectMode();
-                MainThread.BeginInvokeOnMainThread(async () =>
-                {
-                    try
-                    {
-                        await Task.Delay(100);
-                        BuildBookmarksList();
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList (DeleteSelected): {ex.Message}");
-                    }
-                });
+                BuildFilterChips();
+                BuildBookmarksList();
             }
         }
         catch (Exception ex)
@@ -1253,6 +1487,7 @@ public partial class BookmarksPage : ContentPage
 
     private async Task ShowTagDialogAsync(List<BookmarkItem> bookmarks)
     {
+        _isGlobalTagManagerMode = false;
         _tagSheetBookmarks = bookmarks;
         await ShowTagSheetAsync();
     }
@@ -1313,25 +1548,20 @@ public partial class BookmarksPage : ContentPage
 
     private void BuildTagSheetOptions()
     {
-        if (_tagSheetBookmarks.Count == 0)
+        if (!_isGlobalTagManagerMode && _tagSheetBookmarks.Count == 0)
             return;
 
         TagSheetOptionsList.Clear();
         int totalCount = _tagSheetBookmarks.Count;
-        TagSheetSubtitle.Text = totalCount == 1
-            ? _tagSheetBookmarks[0].Title
-            : $"{totalCount} selected bookmarks";
-        TagSheetClearAllBtn.IsVisible = _tagSheetBookmarks.Any(b => b.Tags.Count > 0);
+        TagSheetSubtitle.Text = _isGlobalTagManagerMode
+            ? "Create, rename, or delete tags"
+            : (totalCount == 1
+                ? _tagSheetBookmarks[0].Title
+                : $"{totalCount} selected bookmarks");
+        TagSheetClearAllBtn.IsVisible = !_isGlobalTagManagerMode && _tagSheetBookmarks.Any(b => b.Tags.Count > 0);
 
-        // Include persisted default tags followed by any custom tags already on the target bookmark(s).
-        var defaultTags = BookmarkService.Instance.GetDefaultTags();
-        var availableTags = new List<string>(defaultTags);
-        var seen = new HashSet<string>(defaultTags, StringComparer.OrdinalIgnoreCase);
-        foreach (var customTag in _tagSheetBookmarks.SelectMany(b => b.Tags))
-        {
-            if (!string.IsNullOrWhiteSpace(customTag) && seen.Add(customTag))
-                availableTags.Add(customTag);
-        }
+        // Include persisted tags plus any custom tags already present on any bookmark.
+        var availableTags = BookmarkService.Instance.GetAllTags();
 
         if (availableTags.Count == 0)
         {
@@ -1349,10 +1579,12 @@ public partial class BookmarksPage : ContentPage
 
         foreach (var tag in availableTags)
         {
-            int matchCount = _tagSheetBookmarks.Count(b =>
-                b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
-            bool allSelected = matchCount == totalCount;
-            bool someSelected = matchCount > 0 && !allSelected;
+            int matchCount = _isGlobalTagManagerMode
+                ? 0
+                : _tagSheetBookmarks.Count(b =>
+                    b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+            bool allSelected = !_isGlobalTagManagerMode && matchCount == totalCount;
+            bool someSelected = !_isGlobalTagManagerMode && matchCount > 0 && !allSelected;
 
             var row = new Border
             {
@@ -1373,10 +1605,10 @@ public partial class BookmarksPage : ContentPage
                     new ColumnDefinition(GridLength.Auto),
                     new ColumnDefinition(GridLength.Auto)
                 },
-                ColumnSpacing = 6
+                ColumnSpacing = 4
             };
 
-            // Left tap area: checkbox + tag name + optional selection count badge
+            // Left area: icon + tag name + optional selection/usage count badge
             var toggleGrid = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitionCollection
@@ -1385,18 +1617,21 @@ public partial class BookmarksPage : ContentPage
                     new ColumnDefinition(GridLength.Star),
                     new ColumnDefinition(GridLength.Auto)
                 },
-                ColumnSpacing = 10
+                ColumnSpacing = 10,
+                BackgroundColor = Colors.Transparent,
             };
 
             var icon = new Label
             {
-                Text = allSelected ? "\uE876" : (someSelected ? "\uE15B" : "\uE835"),
+                Text = _isGlobalTagManagerMode
+                    ? "\uE893"
+                    : (allSelected ? "\uE876" : (someSelected ? "\uE15B" : "\uE835")),
                 FontFamily = "MaterialSymbols",
                 FontSize = 18,
                 VerticalOptions = LayoutOptions.Center
             };
             icon.SetDynamicResource(Label.TextColorProperty,
-                (allSelected || someSelected) ? "AccentLight" : "TextMuted");
+                (_isGlobalTagManagerMode || allSelected || someSelected) ? "AccentLight" : "TextMuted");
 
             var title = new Label
             {
@@ -1412,7 +1647,21 @@ public partial class BookmarksPage : ContentPage
             toggleGrid.Add(icon, 0, 0);
             toggleGrid.Add(title, 1, 0);
 
-            if (totalCount > 1 && matchCount > 0)
+            if (_isGlobalTagManagerMode)
+            {
+                int usageCount = BookmarkService.Instance.Bookmarks.Count(b =>
+                    b.Tags != null && b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+                var countBadge = new Label
+                {
+                    Text = usageCount == 1 ? "1 novel" : $"{usageCount} novels",
+                    FontSize = 11,
+                    VerticalOptions = LayoutOptions.Center,
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                countBadge.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                toggleGrid.Add(countBadge, 2, 0);
+            }
+            else if (totalCount > 1 && matchCount > 0)
             {
                 var countBadge = new Label
                 {
@@ -1425,20 +1674,23 @@ public partial class BookmarksPage : ContentPage
                 toggleGrid.Add(countBadge, 2, 0);
             }
 
-            toggleGrid.GestureRecognizers.Add(new TapGestureRecognizer
+            if (!_isGlobalTagManagerMode)
             {
-                Command = new Command(() =>
+                toggleGrid.GestureRecognizers.Add(new TapGestureRecognizer
                 {
-                    try
+                    Command = new Command(() =>
                     {
-                        ToggleTag(tag);
-                    }
-                    catch (Exception ex)
-                    {
-                        System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in tag toggle: {ex.Message}");
-                    }
-                })
-            });
+                        try
+                        {
+                            ToggleTag(tag);
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in tag toggle: {ex.Message}");
+                        }
+                    })
+                });
+            }
 
             var editBtn = CreateTagActionButton("\uE3C9", "TextMuted", () => _ = EditTagAsync(tag));
             var deleteBtn = CreateTagActionButton("\uE872", "Warning", () => _ = DeleteTagAsync(tag));
@@ -1452,7 +1704,7 @@ public partial class BookmarksPage : ContentPage
         }
     }
 
-    private static Grid CreateTagActionButton(string glyph, string colorKey, Action onTapped)
+    private static Border CreateTagActionButton(string glyph, string colorKey, Action onTapped)
     {
         var icon = new Label
         {
@@ -1464,13 +1716,16 @@ public partial class BookmarksPage : ContentPage
         };
         icon.SetDynamicResource(Label.TextColorProperty, colorKey);
 
-        var btn = new Grid
+        var btn = new Border
         {
-            WidthRequest = 32,
-            HeightRequest = 32,
-            VerticalOptions = LayoutOptions.Center
+            WidthRequest = 36,
+            HeightRequest = 36,
+            StrokeThickness = 0,
+            BackgroundColor = Colors.Transparent,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+            VerticalOptions = LayoutOptions.Center,
+            Content = icon,
         };
-        btn.Add(icon);
         btn.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
@@ -1499,9 +1754,11 @@ public partial class BookmarksPage : ContentPage
             return;
 
         BookmarkService.Instance.RenameTag(tag, trimmed);
+        if (string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase))
+            _filterTag = trimmed;
         RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        BuildBookmarksList();
+        RefreshBookmarkMetadataAfterTagChange();
     }
 
     private async Task DeleteTagAsync(string tag)
@@ -1514,9 +1771,29 @@ public partial class BookmarksPage : ContentPage
             return;
 
         BookmarkService.Instance.DeleteTag(tag);
+        if (string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase))
+            _filterTag = null;
         RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        BuildBookmarksList();
+        RefreshBookmarkMetadataAfterTagChange();
+    }
+
+    private void RefreshBookmarkMetadataAfterTagChange()
+    {
+        _loadedMutationVersion = BookmarkService.Instance.MutationVersion;
+
+        if (!string.IsNullOrEmpty(_searchQuery) || !string.IsNullOrEmpty(_filterTag))
+        {
+            BuildBookmarksList();
+            return;
+        }
+
+        UpdateTagFilterSelectorUI();
+        foreach (var entry in _allDisplayEntries)
+        {
+            if (entry is BookmarkRowEntry row)
+                row.NotifyMetadataChanged();
+        }
     }
 
     private void RefreshTagSheetTargets()
@@ -1546,12 +1823,12 @@ public partial class BookmarksPage : ContentPage
 
         RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        BuildBookmarksList();
+        RefreshBookmarkMetadataAfterTagChange();
     }
 
     private async Task ShowTagSheetAsync()
     {
-        if (_isTagSheetOpen || _tagSheetBookmarks.Count == 0)
+        if (_isTagSheetOpen || (!_isGlobalTagManagerMode && _tagSheetBookmarks.Count == 0))
             return;
 
         _isTagSheetOpen = true;
@@ -1573,6 +1850,7 @@ public partial class BookmarksPage : ContentPage
             return;
 
         _isTagSheetOpen = false;
+        _isGlobalTagManagerMode = false;
         await Task.WhenAll(
             TagSheet.FadeToAsync(0, 140, Easing.CubicIn),
             TagSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
@@ -1605,12 +1883,12 @@ public partial class BookmarksPage : ContentPage
             _tagSheetBookmarks.Select(b => b.Url).ToList());
         RefreshTagSheetTargets();
         BuildTagSheetOptions();
-        BuildBookmarksList();
+        RefreshBookmarkMetadataAfterTagChange();
     }
 
     private async void OnTagSheetAddCustomTapped(object sender, TappedEventArgs e)
     {
-        if (_tagSheetBookmarks.Count == 0)
+        if (!_isGlobalTagManagerMode && _tagSheetBookmarks.Count == 0)
             return;
 
         string? customTag = await DisplayPromptAsync("Add Tag",
@@ -1621,12 +1899,19 @@ public partial class BookmarksPage : ContentPage
         if (string.IsNullOrWhiteSpace(customTag))
             return;
 
-        BookmarkService.Instance.AddTagToBookmarks(
-            _tagSheetBookmarks.Select(b => b.Url).ToList(),
-            customTag.Trim());
-        RefreshTagSheetTargets();
+        string trimmed = customTag.Trim();
+        BookmarkService.Instance.AddTagDefinition(trimmed);
+
+        if (!_isGlobalTagManagerMode && _tagSheetBookmarks.Count > 0)
+        {
+            BookmarkService.Instance.AddTagToBookmarks(
+                _tagSheetBookmarks.Select(b => b.Url).ToList(),
+                trimmed);
+            RefreshTagSheetTargets();
+        }
+
         BuildTagSheetOptions();
-        BuildBookmarksList();
+        RefreshBookmarkMetadataAfterTagChange();
     }
 
     private async Task ShowRemoveBookmarkSheetAsync(BookmarkItem bookmark)
@@ -1682,19 +1967,10 @@ public partial class BookmarksPage : ContentPage
     {
         if (_removeBookmarkTarget != null)
         {
+            _selectedUrls.Remove(_removeBookmarkTarget.Url);
             BookmarkService.Instance.RemoveBookmark(_removeBookmarkTarget.Url);
-            MainThread.BeginInvokeOnMainThread(async () =>
-            {
-                try
-                {
-                    await Task.Delay(100);
-                    BuildBookmarksList();
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Error in BuildBookmarksList (RemoveBookmark): {ex.Message}");
-                }
-            });
+            BuildFilterChips();
+            BuildBookmarksList();
         }
         await HideRemoveBookmarkSheetAsync();
     }
@@ -1708,10 +1984,229 @@ public partial class BookmarksPage : ContentPage
 #endif
 
         TagSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        TagFilterPickerSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RemoveBookmarkSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         CardActionSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         PageActionSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        SelectionActionBar.Margin = new Thickness(16, 0, 16, bottomInset);
     }
+
+    // ── Tag Filter Picker Sheet (matches DownloadsPage CategoryPickerSheet) ───
+
+    private void UpdateTagFilterSelectorUI()
+    {
+        var siteBookmarks = GetSiteFilteredBookmarks();
+        int activeCount;
+
+        if (string.IsNullOrEmpty(_filterTag))
+        {
+            TagFilterSelectorIcon.Text = "\uE893"; // label
+            TagFilterSelectorText.Text = "All Tags";
+            TagFilterSelectorBtn.SetDynamicResource(Border.StrokeProperty, "Stroke");
+            activeCount = siteBookmarks.Count;
+        }
+        else if (string.Equals(_filterTag, UntaggedFilterKey, StringComparison.Ordinal))
+        {
+            TagFilterSelectorIcon.Text = "\uE893";
+            TagFilterSelectorText.Text = "Untagged";
+            TagFilterSelectorBtn.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            activeCount = siteBookmarks.Count(b => b.Tags == null || b.Tags.Count == 0);
+        }
+        else
+        {
+            TagFilterSelectorIcon.Text = "\uE893";
+            TagFilterSelectorText.Text = _filterTag;
+            TagFilterSelectorBtn.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            activeCount = siteBookmarks.Count(b =>
+                b.Tags != null && b.Tags.Contains(_filterTag, StringComparer.OrdinalIgnoreCase));
+        }
+
+        TagFilterSelectorCount.Text = activeCount.ToString();
+        TagFilterSelectorBadge.IsVisible = activeCount > 0 || !string.IsNullOrEmpty(_filterTag);
+    }
+
+    private void BuildTagFilterOptions()
+    {
+        TagFilterOptionsList.Clear();
+
+        var siteBookmarks = GetSiteFilteredBookmarks();
+        var allTags = BookmarkService.Instance.GetAllTags();
+
+        // All Bookmarks row
+        TagFilterOptionsList.Add(CreateTagFilterRow(
+            label: "All Tags",
+            iconGlyph: "\uE866",
+            count: siteBookmarks.Count,
+            tagValue: null,
+            isActive: string.IsNullOrEmpty(_filterTag)));
+
+        // Individual tag rows
+        foreach (var tag in allTags)
+        {
+            int count = siteBookmarks.Count(b =>
+                b.Tags != null && b.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+            bool isActive = string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase);
+
+            TagFilterOptionsList.Add(CreateTagFilterRow(
+                label: tag,
+                iconGlyph: "\uE893",
+                count: count,
+                tagValue: tag,
+                isActive: isActive));
+        }
+
+        // Untagged row
+        int untaggedCount = siteBookmarks.Count(b => b.Tags == null || b.Tags.Count == 0);
+        TagFilterOptionsList.Add(CreateTagFilterRow(
+            label: "Untagged",
+            iconGlyph: "\uE892",
+            count: untaggedCount,
+            tagValue: UntaggedFilterKey,
+            isActive: string.Equals(_filterTag, UntaggedFilterKey, StringComparison.Ordinal)));
+    }
+
+    private Border CreateTagFilterRow(
+        string label,
+        string iconGlyph,
+        int count,
+        string? tagValue,
+        bool isActive)
+    {
+        var icon = new Label
+        {
+            Text = iconGlyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        icon.SetDynamicResource(Label.TextColorProperty, isActive ? "AccentLight" : "TextSecondary");
+
+        var title = new Label
+        {
+            Text = label,
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            LineBreakMode = LineBreakMode.TailTruncation,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        title.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        var countLabel = new Label
+        {
+            Text = count.ToString(),
+            FontSize = 10,
+            FontAttributes = FontAttributes.Bold,
+        };
+        countLabel.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
+
+        var badge = new Border
+        {
+            StrokeThickness = 0,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+            Padding = new Thickness(6, 2),
+            VerticalOptions = LayoutOptions.Center,
+            Content = countLabel,
+        };
+        badge.SetDynamicResource(Border.BackgroundColorProperty, "Stroke");
+
+        var check = new Label
+        {
+            Text = "\uE876",
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+            IsVisible = isActive,
+        };
+        check.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        var rowGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Auto),
+            },
+            ColumnSpacing = 10,
+        };
+        rowGrid.Add(icon, 0, 0);
+        rowGrid.Add(title, 1, 0);
+        rowGrid.Add(badge, 2, 0);
+        rowGrid.Add(check, 3, 0);
+
+        var row = new Border
+        {
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            Padding = new Thickness(14, 10),
+            Content = rowGrid,
+        };
+        row.SetDynamicResource(Border.BackgroundColorProperty, isActive ? "AccentContainer" : "BgInput");
+        row.SetDynamicResource(Border.StrokeProperty, isActive ? "AccentLight" : "Stroke");
+
+        row.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                await HideTagFilterPickerAsync();
+                if (!string.Equals(_filterTag, tagValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    _filterTag = tagValue;
+                    BuildBookmarksList();
+                }
+            })
+        });
+
+        return row;
+    }
+
+    private void OnTagFilterSelectorTapped(object sender, TappedEventArgs e)
+        => _ = ShowTagFilterPickerAsync();
+
+    private async Task ShowTagFilterPickerAsync()
+    {
+        if (_isTagFilterPickerOpen)
+            return;
+
+        _isTagFilterPickerOpen = true;
+        BuildTagFilterOptions();
+        UpdateSheetBottomMargins();
+
+        TagFilterPickerOverlay.IsVisible = true;
+        TagFilterPickerOverlay.Opacity = 0;
+        TagFilterPickerSheet.Opacity = 0;
+        TagFilterPickerSheet.TranslationY = 28;
+
+        await Task.WhenAll(
+            TagFilterPickerOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            TagFilterPickerSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            TagFilterPickerSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideTagFilterPickerAsync()
+    {
+        if (!_isTagFilterPickerOpen)
+            return;
+
+        _isTagFilterPickerOpen = false;
+        await Task.WhenAll(
+            TagFilterPickerSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            TagFilterPickerSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            TagFilterPickerOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        TagFilterPickerOverlay.IsVisible = false;
+    }
+
+    private async void OnTagFilterPickerOverlayTapped(object sender, TappedEventArgs e)
+        => await HideTagFilterPickerAsync();
+
+    private void OnTagFilterPickerSheetTapped(object sender, TappedEventArgs e)
+    {
+        // Swallow tap so overlay handler does not close it.
+    }
+
+    private async void OnTagFilterPickerCloseTapped(object sender, TappedEventArgs e)
+        => await HideTagFilterPickerAsync();
 
     // ── Card action sheet ─────────────────────────────────────────────────────
 

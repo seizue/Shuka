@@ -27,6 +27,8 @@ public class BookmarkService
     private long _mutationVersion;
     private long _savedVersion;
 
+    public long MutationVersion => Interlocked.Read(ref _mutationVersion);
+
     public ObservableCollection<BookmarkItem> Bookmarks { get; } = new();
 
     /// <summary>
@@ -209,6 +211,49 @@ public class BookmarkService
     }
 
     /// <summary>
+    /// Returns all persisted tags plus any custom tags already present on bookmarks.
+    /// </summary>
+    public List<string> GetAllTags()
+    {
+        var tags = GetDefaultTags();
+        var seen = new HashSet<string>(tags, StringComparer.OrdinalIgnoreCase);
+
+        var bookmarkTags = RunOnMainThread(() => Bookmarks
+            .Where(b => b.Tags != null)
+            .SelectMany(b => b.Tags)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim())
+            .ToList());
+
+        foreach (var tag in bookmarkTags)
+        {
+            if (seen.Add(tag))
+                tags.Add(tag);
+        }
+
+        return tags;
+    }
+
+    /// <summary>
+    /// Persists a tag in the tag manager catalog if not already present.
+    /// </summary>
+    public void AddTagDefinition(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag))
+            return;
+
+        string trimmed = tag.Trim();
+        lock (_defaultTagsLock)
+        {
+            if (_defaultTags.Any(t => string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)))
+                return;
+
+            _defaultTags.Add(trimmed);
+            SaveDefaultTagsLocked();
+        }
+    }
+
+    /// <summary>
     /// Renames a tag in the persisted default tag list (if present) and across all bookmarks.
     /// </summary>
     public void RenameTag(string oldTag, string newTag)
@@ -233,6 +278,11 @@ public class BookmarkService
                     _defaultTags.RemoveAt(idx);
                 else
                     _defaultTags[idx] = newTrimmed;
+                SaveDefaultTagsLocked();
+            }
+            else if (!_defaultTags.Any(t => string.Equals(t, newTrimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                _defaultTags.Add(newTrimmed);
                 SaveDefaultTagsLocked();
             }
         }
@@ -394,6 +444,47 @@ public class BookmarkService
 
             Bookmarks.Remove(bookmark);
             (snapshot, version) = CaptureSnapshotLockedVersion();
+        });
+
+        if (snapshot == null)
+            return;
+
+        SaveBookmarks(snapshot, version);
+        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Removes multiple bookmarks by URL in a single batched save.
+    /// </summary>
+    public void RemoveBookmarks(IEnumerable<string> urls)
+    {
+        if (urls == null)
+            return;
+
+        var normalizedTargets = new HashSet<string>(
+            urls.Select(NormalizeUrlKey).Where(k => !string.IsNullOrEmpty(k)),
+            StringComparer.OrdinalIgnoreCase);
+
+        if (normalizedTargets.Count == 0)
+            return;
+
+        long version = 0;
+        List<BookmarkItem>? snapshot = null;
+
+        RunOnMainThread(() =>
+        {
+            bool changed = false;
+            for (int i = Bookmarks.Count - 1; i >= 0; i--)
+            {
+                if (normalizedTargets.Contains(NormalizeUrlKey(Bookmarks[i].Url)))
+                {
+                    Bookmarks.RemoveAt(i);
+                    changed = true;
+                }
+            }
+
+            if (changed)
+                (snapshot, version) = CaptureSnapshotLockedVersion();
         });
 
         if (snapshot == null)
@@ -566,7 +657,7 @@ public class BookmarkService
     private (List<BookmarkItem> Snapshot, long Version) CaptureSnapshotLockedVersion()
     {
         // Always called on the main thread alongside collection/item mutations.
-        long version = ++_mutationVersion;
+        long version = Interlocked.Increment(ref _mutationVersion);
         return (CreateSnapshot(), version);
     }
 

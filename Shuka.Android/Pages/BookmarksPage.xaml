@@ -4,7 +4,7 @@
              x:Class="Shuka.Android.Pages.BookmarksPage"
              BackgroundColor="{DynamicResource BgPage}">
 
-    <Grid RowDefinitions="Auto,Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
 
         <!-- ── Top bar ───────────────────────────────────────── -->
         <Grid Grid.Row="0"
@@ -101,24 +101,130 @@
             </Grid>
         </Border>
 
-        <!-- ── Filter chips ───────────────────────────────────────── -->
-        <ScrollView Grid.Row="2"
-                    Orientation="Horizontal"
-                    HorizontalScrollBarVisibility="Never"
-                    Margin="16,12,16,0">
-            <HorizontalStackLayout x:Name="FilterChips"
-                                   Spacing="8" />
-        </ScrollView>
+        <!-- ── Tag Filter Selector Dropdown (matches DownloadsPage) ──────── -->
+        <Border Grid.Row="2"
+                x:Name="TagFilterSelectorBtn"
+                BackgroundColor="{DynamicResource BgInput}"
+                Stroke="{DynamicResource Stroke}"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 14"
+                Margin="16,10,16,0">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" Padding="14,10" ColumnSpacing="10">
+                <Label x:Name="TagFilterSelectorIcon"
+                       Text="&#xE893;"
+                       FontFamily="{DynamicResource IconFont}"
+                       FontSize="18"
+                       TextColor="{DynamicResource AccentLight}"
+                       VerticalOptions="Center" />
+                <Label x:Name="TagFilterSelectorText"
+                       Grid.Column="1"
+                       Text="All Tags"
+                       FontSize="13"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextPrimary}"
+                       LineBreakMode="TailTruncation"
+                       VerticalOptions="Center" />
+                <Border x:Name="TagFilterSelectorBadge"
+                        Grid.Column="2"
+                        BackgroundColor="{DynamicResource AccentContainer}"
+                        StrokeThickness="0"
+                        StrokeShape="RoundRectangle 8"
+                        Padding="8,3"
+                        VerticalOptions="Center"
+                        IsVisible="False">
+                    <Label x:Name="TagFilterSelectorCount"
+                           FontSize="11"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource AccentLight}" />
+                </Border>
+                <Label Grid.Column="3"
+                       Text="&#xE5CF;"
+                       FontFamily="{DynamicResource IconFont}"
+                       FontSize="20"
+                       TextColor="{DynamicResource TextSecondary}"
+                       VerticalOptions="Center" />
+            </Grid>
+            <Border.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnTagFilterSelectorTapped" />
+            </Border.GestureRecognizers>
+        </Border>
 
-        <!-- ── Content ───────────────────────────────────────── -->
-        <ScrollView Grid.Row="3">
-            <VerticalStackLayout x:Name="ContentStack"
-                                 Padding="16,16,16,80"
-                                 Spacing="16" />
-        </ScrollView>
+        <!-- ── Filter chips + View mode toggle ────────────────────────────────── -->
+        <Grid Grid.Row="3"
+              ColumnDefinitions="*,Auto"
+              ColumnSpacing="8"
+              Margin="16,10,16,4">
+            <ScrollView Grid.Column="0"
+                        Orientation="Horizontal"
+                        HorizontalScrollBarVisibility="Never"
+                        VerticalOptions="Center">
+                <HorizontalStackLayout x:Name="FilterChips"
+                                       Spacing="8" />
+            </ScrollView>
+
+            <!-- View Mode Toggle Pill -->
+            <Border Grid.Column="1"
+                    x:Name="ToggleViewPill"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 20"
+                    Padding="12,6"
+                    VerticalOptions="Center"
+                    HorizontalOptions="End">
+                <HorizontalStackLayout Spacing="5">
+                    <Label x:Name="ToggleViewIcon"
+                           Text="&#xE8EF;"
+                           FontFamily="{DynamicResource IconFont}"
+                           FontSize="13"
+                           VerticalOptions="Center" />
+                    <Label x:Name="ToggleViewLabel"
+                           Text="List"
+                           FontSize="12"
+                           FontAttributes="Bold"
+                           VerticalOptions="Center" />
+                </HorizontalStackLayout>
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnToggleViewTapped" />
+                </Border.GestureRecognizers>
+            </Border>
+        </Grid>
+
+        <!-- ── Content: List CollectionView ────────────────────────────────────── -->
+        <CollectionView x:Name="BookmarksListCollectionView"
+                        Grid.Row="4"
+                        SelectionMode="None"
+                        IsVisible="False"
+                        RemainingItemsThreshold="8"
+                        RemainingItemsThresholdReached="OnRemainingItemsThresholdReached"
+                        Margin="16,8,16,0">
+            <CollectionView.ItemsLayout>
+                <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+            </CollectionView.ItemsLayout>
+            <CollectionView.Footer>
+                <BoxView HeightRequest="112" Color="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
+
+        <!-- ── Content: Grid Card CollectionView ───────────────────────────────── -->
+        <CollectionView x:Name="BookmarksGridCollectionView"
+                        Grid.Row="4"
+                        SelectionMode="None"
+                        IsVisible="False"
+                        RemainingItemsThreshold="12"
+                        RemainingItemsThresholdReached="OnRemainingItemsThresholdReached"
+                        Margin="12,10,12,0">
+            <CollectionView.ItemsLayout>
+                <GridItemsLayout Orientation="Vertical"
+                                 Span="4"
+                                 HorizontalItemSpacing="8"
+                                 VerticalItemSpacing="8" />
+            </CollectionView.ItemsLayout>
+            <CollectionView.Footer>
+                <BoxView HeightRequest="112" Color="Transparent" />
+            </CollectionView.Footer>
+        </CollectionView>
 
         <!-- ── Empty state ───────────────────────────────────── -->
-        <VerticalStackLayout Grid.Row="3"
+        <VerticalStackLayout Grid.Row="4"
                              x:Name="EmptyState"
                              Spacing="16"
                              HorizontalOptions="Center"
@@ -145,28 +251,63 @@
         </VerticalStackLayout>
 
         <!-- ── Selection action bar ───────────────────────────────────────── -->
-        <Border Grid.Row="3"
+        <Border Grid.Row="4"
                 x:Name="SelectionActionBar"
                 VerticalOptions="End"
                 Margin="16,0,16,96"
                 Padding="14,12"
+                Stroke="{DynamicResource Stroke}"
                 StrokeThickness="1"
                 StrokeShape="RoundRectangle 16"
+                BackgroundColor="{DynamicResource BgCard}"
                 IsVisible="False">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="{DynamicResource BgCard}" Offset="0.0" />
-                    <GradientStop Color="{DynamicResource BgCard}" Offset="1.0" />
-                </LinearGradientBrush>
-            </Border.Background>
             <Grid RowDefinitions="Auto,Auto" RowSpacing="10">
-                <Label Grid.Row="0"
-                       x:Name="SelectionCountLabel"
-                       Text="0 selected"
-                       FontSize="13"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource TextPrimary}"
-                       VerticalOptions="Center" />
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <Label Grid.Column="0"
+                           x:Name="SelectionCountLabel"
+                           Text="0 selected"
+                           FontSize="13"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource TextPrimary}"
+                           VerticalOptions="Center" />
+
+                    <!-- Select All / Deselect All -->
+                    <Border Grid.Column="1"
+                            x:Name="SelectAllBtn"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,7">
+                        <Label x:Name="SelectAllLabel"
+                               Text="Select All"
+                               FontSize="12"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSelectAllTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                    <!-- Cancel selection mode -->
+                    <Border Grid.Column="2"
+                            x:Name="CancelSelectionBtn"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,7">
+                        <Label Text="Cancel"
+                               FontSize="12"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextSecondary}"
+                               VerticalOptions="Center" />
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnCancelSelectionTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+                </Grid>
 
                 <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="8">
                     <!-- Manage tags for selected -->
@@ -250,7 +391,7 @@
         <Grid x:Name="TagSheetOverlay"
               IsVisible="False"
               BackgroundColor="#88000000"
-              Grid.RowSpan="4">
+              Grid.RowSpan="5">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnTagSheetOverlayTapped" />
             </Grid.GestureRecognizers>
@@ -309,11 +450,10 @@
                             <Label Text="Clear All"
                                    FontSize="11"
                                    FontAttributes="Bold"
-                                   TextColor="{DynamicResource Warning}">
-                                <Label.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnTagSheetClearAllTapped" />
-                                </Label.GestureRecognizers>
-                            </Label>
+                                   TextColor="{DynamicResource Warning}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetClearAllTapped" />
+                            </Border.GestureRecognizers>
                         </Border>
 
                         <Border BackgroundColor="{DynamicResource BgInput}"
@@ -323,11 +463,10 @@
                             <Label Text="+ Custom Tag"
                                    FontSize="11"
                                    FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}">
-                                <Label.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnTagSheetAddCustomTapped" />
-                                </Label.GestureRecognizers>
-                            </Label>
+                                   TextColor="{DynamicResource AccentLight}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetAddCustomTapped" />
+                            </Border.GestureRecognizers>
                         </Border>
 
                         <Border BackgroundColor="{DynamicResource BgInput}"
@@ -337,11 +476,10 @@
                             <Label Text="Done"
                                    FontSize="11"
                                    FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextSecondary}">
-                                <Label.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
-                                </Label.GestureRecognizers>
-                            </Label>
+                                   TextColor="{DynamicResource TextSecondary}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
+                            </Border.GestureRecognizers>
                         </Border>
                     </HorizontalStackLayout>
                 </Grid>
@@ -352,7 +490,7 @@
         <Grid x:Name="RemoveBookmarkSheetOverlay"
               IsVisible="False"
               BackgroundColor="#88000000"
-              Grid.RowSpan="4">
+              Grid.RowSpan="5">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnRemoveBookmarkSheetOverlayTapped" />
             </Grid.GestureRecognizers>
@@ -436,7 +574,7 @@
         <Grid x:Name="CardActionSheetOverlay"
               IsVisible="False"
               BackgroundColor="#88000000"
-              Grid.RowSpan="4">
+              Grid.RowSpan="5">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnCardActionSheetOverlayTapped" />
             </Grid.GestureRecognizers>
@@ -579,7 +717,7 @@
         <Grid x:Name="PageActionSheetOverlay"
               IsVisible="False"
               BackgroundColor="#88000000"
-              Grid.RowSpan="4">
+              Grid.RowSpan="5">
             <Grid.GestureRecognizers>
                 <TapGestureRecognizer Tapped="OnPageActionSheetOverlayTapped" />
             </Grid.GestureRecognizers>
@@ -641,6 +779,28 @@
                             </Border.GestureRecognizers>
                         </Border>
 
+                        <!-- Manage Tags -->
+                        <Border BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE893;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource TextSecondary}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Manage Tags"
+                                       FontSize="13" FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnPageActionManageTagsTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
                         <!-- Clear All Bookmarks -->
                         <Border BackgroundColor="{DynamicResource BgInput}"
                                 Stroke="{DynamicResource Stroke}"
@@ -664,6 +824,56 @@
                         </Border>
 
                     </VerticalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- ── Tag Filter Picker Sheet (matches DownloadsPage CategoryPickerSheet) ── -->
+        <Grid x:Name="TagFilterPickerOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="5">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnTagFilterPickerOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="TagFilterPickerSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,10"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnTagFilterPickerSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="12">
+                    <!-- Title & Close -->
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Filter by Tag"
+                               FontSize="16"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}" />
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagFilterPickerCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <!-- Tag Filter Options -->
+                    <ScrollView MaximumHeightRequest="360">
+                        <VerticalStackLayout x:Name="TagFilterOptionsList"
+                                             Spacing="8" />
+                    </ScrollView>
                 </VerticalStackLayout>
             </Border>
         </Grid>
