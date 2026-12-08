@@ -140,6 +140,17 @@ public static class NovelCardBuilder
                     coverGrid.WidthRequest = width.Value;
                 coverGrid.Add(placeholderLily);
                 coverGrid.Add(img);
+                if (!width.HasValue)
+                {
+                    coverGrid.SizeChanged += (_, _) =>
+                    {
+                        if (coverGrid.Width > 0 && coverGrid.Height > 0)
+                        {
+                            img.WidthRequest = coverGrid.Width;
+                            img.HeightRequest = coverGrid.Height;
+                        }
+                    };
+                }
                 content = coverGrid;
                 CoverImageCacheService.LoadCoverAsync(img, coverUrl, referrerUrl, coverLoadToken);
             }
@@ -399,19 +410,83 @@ public static class NovelCardBuilder
         string? referrerUrl,
         CancellationToken coverLoadToken,
         Func<NovelEntry, Task> onTapAsync,
-        Action<NovelEntry> onLongPress)
+        Action<NovelEntry> onLongPress,
+        double? cardWidth = null)
     {
         const double cardH = 135;
+        const double innerH = cardH - 2; // inside 1dp StrokeThickness card border
+        double? coverW = cardWidth.HasValue ? Math.Max(40, cardWidth.Value - 2) : null;
 
-        View coverContent = CreateCoverView(
-            novel.CoverUrl,
-            width: null,
-            height: cardH,
-            cornerRadius: 10,
-            placeholderSize: 28,
-            useCachedLoader: true,
-            referrerUrl: referrerUrl,
-            coverLoadToken: coverLoadToken);
+        bool hasValidCover = !string.IsNullOrWhiteSpace(novel.CoverUrl) &&
+                             Uri.TryCreate(novel.CoverUrl, UriKind.Absolute, out _);
+
+        View coverContent;
+        if (hasValidCover)
+        {
+            var placeholderLily = new Image
+            {
+                Source = ImageSource.FromFile("lily.png"),
+                Aspect = Aspect.AspectFit,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                Opacity = 0.35,
+            };
+
+            var img = new Image
+            {
+                Aspect = Aspect.AspectFill,
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+            };
+            if (coverW.HasValue)
+            {
+                img.WidthRequest = coverW.Value;
+                img.HeightRequest = innerH;
+            }
+
+            var coverGrid = new Grid
+            {
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+            };
+            coverGrid.SetDynamicResource(Grid.BackgroundColorProperty, "BgInput");
+            coverGrid.Add(placeholderLily);
+            coverGrid.Add(img);
+            coverGrid.SizeChanged += (_, _) =>
+            {
+                if (coverGrid.Width > 0 && coverGrid.Height > 0)
+                {
+                    img.WidthRequest = coverGrid.Width;
+                    img.HeightRequest = coverGrid.Height;
+                }
+            };
+            CoverImageCacheService.LoadCoverAsync(img, novel.CoverUrl, referrerUrl, coverLoadToken);
+            coverContent = coverGrid;
+        }
+        else
+        {
+            var fallbackLily = new Image
+            {
+                Source = ImageSource.FromFile("lily.png"),
+                Aspect = Aspect.AspectFit,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                Opacity = 0.45,
+            };
+
+            var fallbackGrid = new Grid
+            {
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+            };
+            fallbackGrid.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
+            fallbackGrid.Add(fallbackLily);
+            coverContent = fallbackGrid;
+        }
 
         string displayTitle = CleanDisplayTitle(novel.Title, translatedTitle);
 
@@ -432,7 +507,7 @@ public static class NovelCardBuilder
             BackgroundColor = Color.FromRgba(0, 0, 0, 170),
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle
             {
-                CornerRadius = new CornerRadius(0, 0, 10, 10)
+                CornerRadius = new CornerRadius(0, 0, 9, 9)
             },
             VerticalOptions = LayoutOptions.End,
             HorizontalOptions = LayoutOptions.Fill,
@@ -441,7 +516,6 @@ public static class NovelCardBuilder
 
         var cardGrid = new Grid
         {
-            HeightRequest = cardH,
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.Fill,
         };

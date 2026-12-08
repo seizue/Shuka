@@ -14,6 +14,14 @@ public partial class AppShell : Shell
     public AppShell()
     {
         InitializeComponent();
+
+        // Reset static navigation state whenever a new AppShell is created
+        // (e.g. Android Activity recreation while the .NET process stayed alive).
+        LastTabIndex = 0;
+        ActiveTabIndex = 0;
+        TabTransition.Reset();
+        Controls.CustomTabBar.SetActive(0);
+
         Routing.RegisterRoute(nameof(AboutPage), typeof(AboutPage));
         Routing.RegisterRoute(nameof(SourceBrowsePage), typeof(SourceBrowsePage));
 

@@ -273,9 +273,28 @@ public partial class SourceBrowsePage : ContentPage
         });
     }
 
+    private static double GetFallbackDisplayWidth()
+    {
+        try
+        {
+            double density = DeviceDisplay.Current.MainDisplayInfo.Density;
+            if (density <= 0) density = 1.0;
+            double w = DeviceDisplay.Current.MainDisplayInfo.Width / density;
+            return w > 0 ? w : 360;
+        }
+        catch
+        {
+            return 360;
+        }
+    }
+
     private void RenderNovelsIntoGrid(IEnumerable<NovelEntry> novels)
     {
-        int cols = _pageWidth switch
+        double effectiveWidth = _pageWidth > 0
+            ? _pageWidth
+            : (Width > 0 ? Width : (ListScroll.Width > 0 ? ListScroll.Width : GetFallbackDisplayWidth()));
+
+        int cols = effectiveWidth switch
         {
             > 750 => 6,
             > 550 => 5,
@@ -283,12 +302,18 @@ public partial class SourceBrowsePage : ContentPage
             _ => 3,
         };
 
+        const double colSpacing = 6;
+        const double horizontalPadding = 32; // NovelList Padding="16,12,16,40"
+        double? cardWidth = effectiveWidth > horizontalPadding
+            ? Math.Max(60, (effectiveWidth - horizontalPadding - (cols - 1) * colSpacing) / cols)
+            : null;
+
         var list = novels.ToList();
         var token = _browseCts?.Token ?? CancellationToken.None;
         var rows = NovelCardBuilder.BuildAdaptiveGridRows(
             list,
             cols,
-            columnSpacing: 6,
+            columnSpacing: colSpacing,
             novel =>
             {
                 string? translated = _translateTitles && !string.IsNullOrWhiteSpace(novel.Title) &&
@@ -305,7 +330,8 @@ public partial class SourceBrowsePage : ContentPage
                     n => _ = _sheets.ShowImageContextMenuAsync(
                         string.IsNullOrWhiteSpace(n.CoverUrl) ? null : n.CoverUrl.Trim(),
                         n.Title,
-                        n.Url));
+                        n.Url),
+                    cardWidth);
             },
             padLastRowWithFiller: false);
 

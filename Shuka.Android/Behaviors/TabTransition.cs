@@ -22,6 +22,16 @@ public static class TabTransition
     private static bool _shouldAnimate = false;
 
     /// <summary>
+    /// Resets static transition tracking back to tab 0 (Home).
+    /// </summary>
+    public static void Reset()
+    {
+        _targetIndex = 0;
+        _goingRight = true;
+        _shouldAnimate = false;
+    }
+
+    /// <summary>
     /// Updates the target index of the tab transition.
     /// Used to filter out intermediate tabs loaded sequentially by the renderer.
     /// </summary>
@@ -37,6 +47,17 @@ public static class TabTransition
     /// </summary>
     public static void Prepare(View contentView, int myTabIndex)
     {
+        // If Shell's actual visible CurrentPage is already this tab, never leave it hidden
+        // even if static _targetIndex fell out of sync (e.g. process reuse / non-shell nav).
+        var currentPageName = Shell.Current?.CurrentPage?.GetType().Name;
+        int currentRouteIndex = currentPageName != null
+            ? Array.IndexOf(AppShell.TabRoutes, currentPageName)
+            : -1;
+        if (currentRouteIndex >= 0 && currentRouteIndex == myTabIndex && _targetIndex != myTabIndex)
+        {
+            _targetIndex = myTabIndex;
+        }
+
         // If myTabIndex is not the target index, we shouldn't animate it at all.
         // It is an intermediate tab being loaded sequentially by the renderer under the hood.
         if (myTabIndex != _targetIndex)
@@ -75,13 +96,21 @@ public static class TabTransition
     {
         if (!_shouldAnimate) return;
 
-        // Wait one brief frame to allow the renderer to process the initial state
-        await Task.Delay(16);
+        try
+        {
+            // Wait one brief frame to allow the renderer to process the initial state
+            await Task.Delay(16);
 
-        // Native feel: fast fade (140ms) to feel solid, paired with a smooth cubic deceleration slide (220ms)
-        await Task.WhenAll(
-            contentView.TranslateToAsync(0, 0, 220, Easing.CubicOut),
-            contentView.FadeToAsync(1.0, 140, Easing.Linear)
-        );
+            // Native feel: fast fade (140ms) to feel solid, paired with a smooth cubic deceleration slide (220ms)
+            await Task.WhenAll(
+                contentView.TranslateToAsync(0, 0, 220, Easing.CubicOut),
+                contentView.FadeToAsync(1.0, 140, Easing.Linear)
+            );
+        }
+        finally
+        {
+            contentView.Opacity = 1.0;
+            contentView.TranslationX = 0;
+        }
     }
 }

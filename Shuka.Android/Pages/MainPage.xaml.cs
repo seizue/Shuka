@@ -106,24 +106,31 @@ public partial class MainPage : ContentPage
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 0);
 
-        string savedUrl = Preferences.Default.Get("draft_url", "");
-        string savedCover = Preferences.Default.Get("draft_cover", "");
-        string savedChapters = Preferences.Default.Get("draft_chapters", "0");
+        try
+        {
+            string savedUrl = Preferences.Default.Get("draft_url", "");
+            string savedCover = Preferences.Default.Get("draft_cover", "");
+            string savedChapters = Preferences.Default.Get("draft_chapters", "0");
 
-        if (!string.IsNullOrEmpty(savedUrl) && string.IsNullOrEmpty(UrlEntry.Text))
-            UrlEntry.Text = savedUrl;
-        if (!string.IsNullOrEmpty(savedCover) && string.IsNullOrEmpty(CoverEntry.Text))
-            CoverEntry.Text = savedCover;
-        if (ChaptersEntry.Text == "0" || string.IsNullOrEmpty(ChaptersEntry.Text))
-            ChaptersEntry.Text = savedChapters;
+            if (!string.IsNullOrEmpty(savedUrl) && string.IsNullOrEmpty(UrlEntry.Text))
+                UrlEntry.Text = savedUrl;
+            if (!string.IsNullOrEmpty(savedCover) && string.IsNullOrEmpty(CoverEntry.Text))
+                CoverEntry.Text = savedCover;
+            if (ChaptersEntry.Text == "0" || string.IsNullOrEmpty(ChaptersEntry.Text))
+                ChaptersEntry.Text = savedChapters;
 
-        bool translate = Preferences.Default.Get("translate_to_english_enabled", true);
-        TranslateSwitch.IsToggled = translate;
-        UpdateTranslateOptionUi(translate);
+            bool translate = Preferences.Default.Get("translate_to_english_enabled", true);
+            TranslateSwitch.IsToggled = translate;
+            UpdateTranslateOptionUi(translate);
 
-        SetActiveTab(DownloadPanel.IsVisible);
-        UpdateBookmarksBadge();
-        UpdateDiscoverBottomInset();
+            SetActiveTab(DownloadPanel.IsVisible);
+            UpdateBookmarksBadge();
+            UpdateDiscoverBottomInset();
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[MainPage] OnAppearing setup error: {ex.Message}");
+        }
 
         await TabTransition.SlideInAsync(RootGrid);
 

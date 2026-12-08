@@ -148,7 +148,12 @@ public static class CoverImageCacheService
                 var alreadyCached = GetCachedImage(coverUrl);
                 if (alreadyCached != null)
                 {
-                    MainThread.BeginInvokeOnMainThread(() => targetImg.Source = alreadyCached);
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (cancellationToken.IsCancellationRequested) return;
+                        targetImg.Source = alreadyCached;
+                        ((IView)targetImg).InvalidateMeasure();
+                    });
                     return;
                 }
 
@@ -167,7 +172,11 @@ public static class CoverImageCacheService
                         var downsampled = DownsampleBytes(data);
                         CacheBytes(coverUrl, downsampled);
                         MainThread.BeginInvokeOnMainThread(() =>
-                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled)));
+                        {
+                            if (cancellationToken.IsCancellationRequested) return;
+                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+                            ((IView)targetImg).InvalidateMeasure();
+                        });
                     }
                 }
             }
