@@ -549,12 +549,24 @@ public class Translator : ITextTranslator
                 string json = await resp.Content.ReadAsStringAsync(cts.Token);
                 using var jdoc = JsonDocument.Parse(json);
                 var root = jdoc.RootElement;
-                if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                if (root.ValueKind != JsonValueKind.Array)
+                {
+                    string detail = root.ValueKind == JsonValueKind.Object &&
+                        root.TryGetProperty("statusCode", out var sc)
+                        ? $"statusCode {sc}"
+                        : root.ValueKind.ToString();
+                    InvalidateBingSession(session);
+                    throw new Exception($"Bing returned error payload ({detail})");
+                }
+
+                if (root.GetArrayLength() > 0)
                 {
                     var first = root[0];
                     if (first.TryGetProperty("translations", out var transArray) && transArray.GetArrayLength() > 0)
                     {
-                        string? text = transArray[0].GetProperty("text").GetString();
+                        string? text = transArray[0].TryGetProperty("text", out var textProp)
+                            ? textProp.GetString()
+                            : null;
                         if (!string.IsNullOrWhiteSpace(text))
                             return text.Trim();
                     }
@@ -700,24 +712,143 @@ public class Translator : ITextTranslator
     {
         // MyMemory caps at 500 chars — split and reassemble
         if (chunk.Length <= 450)
-            return await CallMyMemoryChunk(chunk, ct);
+            return (await CallMyMemoryChunk(chunk, ct))?.Trim();
 
-        var parts   = new List<string>();
-        var results = new List<string>();
+        var parts = SplitMyMemorySegments(chunk, 400);
+        var sb = new StringBuilder(chunk.Length * 2);
 
-        for (int i = 0; i < chunk.Length; i += 400)
-            parts.Add(chunk.Substring(i, Math.Min(400, chunk.Length - i)));
-
-        foreach (var part in parts)
+        for (int i = 0; i < parts.Count; i++)
         {
-            string? r = await CallMyMemoryChunk(part, ct);
+            string? r = await CallMyMemoryChunk(parts[i].Text, ct);
             if (r == null) return null;
-            results.Add(r);
-            if (parts.Count > 1)
+
+            if (i > 0)
+            {
+                string sep = parts[i - 1].SeparatorAfter;
+                if (sep.Length > 0)
+                {
+                    while (sb.Length > 0 && (sb[sb.Length - 1] == '\n' || sb[sb.Length - 1] == '\r'))
+                        sb.Length--;
+                    sb.Append(sep);
+                    r = r.TrimStart('\r', '\n');
+                }
+                else
+                {
+                    bool prevEndsWithWs = sb.Length > 0 && char.IsWhiteSpace(sb[sb.Length - 1]);
+                    bool nextStartsWithWs = r.Length > 0 && char.IsWhiteSpace(r[0]);
+                    bool nextStartsWithClosingPunct = r.Length > 0 &&
+                        r[0] is '.' or ',' or '!' or '?' or ';' or ':' or ')' or ']';
+                    if (!prevEndsWithWs && !nextStartsWithWs && !nextStartsWithClosingPunct)
+                        sb.Append(' ');
+                }
+            }
+
+            sb.Append(r);
+            if (i < parts.Count - 1)
                 await Task.Delay(100, ct);
         }
 
-        return string.Join("", results);
+        string combined = sb.ToString().Trim();
+        return string.IsNullOrEmpty(combined) ? null : combined;
+    }
+
+    private static List<(string Text, string SeparatorAfter)> SplitMyMemorySegments(string text, int maxLen)
+    {
+        var lines = new List<(string Line, string SepAfter)>();
+        int pos = 0;
+        while (pos < text.Length)
+        {
+            int nl = text.IndexOf('\n', pos);
+            if (nl < 0)
+            {
+                lines.Add((text[pos..], ""));
+                break;
+            }
+
+            int sepEnd = nl + 1;
+            while (sepEnd < text.Length && text[sepEnd] == '\n')
+                sepEnd++;
+            lines.Add((text[pos..nl], text[nl..sepEnd]));
+            pos = sepEnd;
+        }
+
+        var segments = new List<(string Text, string SeparatorAfter)>();
+        var cur = new StringBuilder(maxLen + 50);
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var (line, _) = lines[i];
+            if (line.Length == 0 && cur.Length == 0)
+                continue;
+
+            if (line.Length > maxLen)
+            {
+                if (cur.Length > 0)
+                {
+                    segments.Add((cur.ToString(), lines[i - 1].SepAfter));
+                    cur.Clear();
+                }
+
+                int offset = 0;
+                while (offset < line.Length)
+                {
+                    int remaining = line.Length - offset;
+                    if (remaining <= maxLen)
+                    {
+                        cur.Append(line, offset, remaining);
+                        break;
+                    }
+
+                    int splitLen = FindMyMemorySplitLength(line, offset, maxLen);
+                    segments.Add((line.Substring(offset, splitLen), ""));
+                    offset += splitLen;
+                }
+            }
+            else
+            {
+                string pendingSep = cur.Length > 0 ? lines[i - 1].SepAfter : "";
+                if (cur.Length > 0 && cur.Length + pendingSep.Length + line.Length > maxLen)
+                {
+                    segments.Add((cur.ToString(), pendingSep));
+                    cur.Clear();
+                    pendingSep = "";
+                }
+
+                if (pendingSep.Length > 0)
+                    cur.Append(pendingSep);
+                cur.Append(line);
+            }
+        }
+
+        if (cur.Length > 0)
+            segments.Add((cur.ToString(), ""));
+
+        return segments;
+    }
+
+    private static int FindMyMemorySplitLength(string line, int offset, int maxLen)
+    {
+        int minOffset = offset + maxLen / 2;
+        int maxEnd = offset + maxLen;
+
+        for (int i = maxEnd - 1; i >= minOffset; i--)
+        {
+            char c = line[i];
+            if (c is '。' or '！' or '？' or '；' or '.' or '!' or '?' or ';')
+                return i - offset + 1;
+        }
+
+        for (int i = maxEnd - 1; i >= minOffset; i--)
+        {
+            char c = line[i];
+            if (c is '，' or '、' or ',' or ' ' or '\t')
+                return i - offset + 1;
+        }
+
+        if (char.IsHighSurrogate(line[maxEnd - 1]))
+            return maxLen - 1;
+
+        return maxLen;
     }
 
     private async Task<string?> CallMyMemoryChunk(string chunk, CancellationToken ct)
@@ -751,8 +882,9 @@ public class Translator : ITextTranslator
             .GetProperty("translatedText")
             .GetString();
 
-        return !string.IsNullOrWhiteSpace(result) && result != chunk
-            ? result.Trim()
+        return !string.IsNullOrWhiteSpace(result) &&
+               !string.Equals(result.Trim(), chunk.Trim(), StringComparison.Ordinal)
+            ? result
             : null;
     }
 }
