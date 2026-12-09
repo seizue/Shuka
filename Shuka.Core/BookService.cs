@@ -202,9 +202,10 @@ public class BookService
             // Run title/author translation (only if not already translated) and cover download in parallel
             bool needTitle = string.IsNullOrWhiteSpace(book.TitleEn) || book.TitleEn == book.Title;
             bool needAuthor = string.IsNullOrWhiteSpace(book.AuthorEn) || book.AuthorEn == book.Author;
+            using var coverCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var titleTask = needTitle ? _translator.Translate(book.Title, log, ct) : Task.FromResult(book.TitleEn!);
             var authorTask = needAuthor ? _translator.Translate(book.Author, log, ct) : Task.FromResult(book.AuthorEn!);
-            var coverTask = DownloadCover(book.CoverUrl, log, ct);
+            var coverTask = DownloadCover(book.CoverUrl, log, coverCts.Token);
 
             try
             {
@@ -212,8 +213,12 @@ public class BookService
                 book.TitleEn = titleTask.Result;
                 book.AuthorEn = authorTask.Result;
             }
-            catch (OperationCanceledException) { throw; }
-            catch (TranslationFatalException) { throw; }
+            catch (Exception ex) when (ex is OperationCanceledException or TranslationFatalException)
+            {
+                coverCts.Cancel();
+                try { await coverTask; } catch { }
+                throw;
+            }
             catch (Exception ex)
             {
                 log?.Invoke($"[Title/Author translation failed: {ex.Message} — using original]");
