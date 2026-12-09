@@ -466,7 +466,7 @@ public class Translator : ITextTranslator
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-        var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await _http.SendAsync(req, cts.Token);
         if (!resp.IsSuccessStatusCode)
             throw new Exception($"HTTP {(int)resp.StatusCode}");
 
@@ -491,7 +491,7 @@ public class Translator : ITextTranslator
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-        var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await _http.SendAsync(req, cts.Token);
         if (!resp.IsSuccessStatusCode)
             throw new Exception($"HTTP {(int)resp.StatusCode}");
 
@@ -539,7 +539,7 @@ public class Translator : ITextTranslator
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(12));
 
-                var resp = await _http.SendAsync(postReq, cts.Token);
+                using var resp = await _http.SendAsync(postReq, cts.Token);
                 if (!resp.IsSuccessStatusCode)
                 {
                     InvalidateBingSession(session);
@@ -617,7 +617,7 @@ public class Translator : ITextTranslator
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-            var resp = await _http.SendAsync(req, cts.Token);
+            using var resp = await _http.SendAsync(req, cts.Token);
             string html = await resp.Content.ReadAsStringAsync(cts.Token);
 
             var igMatch = Regex.Match(html, @"IG:""([a-zA-Z0-9]+)""");
@@ -657,7 +657,7 @@ public class Translator : ITextTranslator
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(8));
 
-        var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await _http.SendAsync(req, cts.Token);
         if (!resp.IsSuccessStatusCode)
             throw new Exception($"HTTP {(int)resp.StatusCode}");
 
@@ -732,7 +732,7 @@ public class Translator : ITextTranslator
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(10));
 
-        var resp = await _http.SendAsync(req, cts.Token);
+        using var resp = await _http.SendAsync(req, cts.Token);
         if (!resp.IsSuccessStatusCode)
             throw new Exception($"HTTP {(int)resp.StatusCode}");
 

@@ -76,7 +76,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 // long enough for slow servers. Retries handle transient failures.
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 linked.CancelAfter(TimeSpan.FromSeconds(10));
-                var resp = await _site.SendAsync(req, linked.Token);
+                using var resp = await _site.SendAsync(req, linked.Token);
 
                 // Detect Cloudflare block (403/503 with cf-ray header or cloudflare server)
                 bool isCf = resp.Headers.Contains("cf-ray") || resp.Headers.Server.ToString().Contains("cloudflare");
@@ -85,12 +85,10 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                     if (_cfBypass != null)
                     {
                         log?.Invoke("[cloudflare] Using bypass...");
-                        string bypassed = await _cfBypass.FetchAsync(url, ct);
-                        if (CloudflareHelper.IsChallenge(bypassed))
-                            throw new CloudflareExpiredException(new Uri(url).Host, url, false);
-                        return bypassed;
+                        return await FetchWithBypassAsync(url, ct);
                     }
-                    throw new Exception("Cloudflare blocked the request and no bypass is configured.");
+                    last = new Exception("Cloudflare blocked the request and no bypass is configured.");
+                    break;
                 }
 
                 // Also trigger bypass on any 403/503 for known CF-protected sites,
@@ -101,9 +99,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                     if (isKnownCfSite && _cfBypass != null)
                     {
                         log?.Invoke($"[CF bypass] {(int)resp.StatusCode} (no CF header) on {url}");
-                        string bypassed = await _cfBypass.FetchAsync(url, ct);
-                        if (CloudflareHelper.IsChallenge(bypassed))
-                            throw new CloudflareExpiredException(new Uri(url).Host, url, false);
+                        string bypassed = await FetchWithBypassAsync(url, ct);
                         log?.Invoke($"[CF bypass] got {bypassed.Length}b, cf={bypassed.Contains("cf-chl-opt")}");
                         return bypassed;
                     }
@@ -111,7 +107,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
 
                 if (resp.IsSuccessStatusCode)
                 {
-                    byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                    byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
 
                     // Use Latin-1 (ISO-8859-1) to scan the raw bytes — it maps all 256
                     // byte values 1:1, so ASCII-range content (like charset declarations
@@ -133,71 +129,13 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                             log?.Invoke(isCfChallenge
                                 ? "[cloudflare] JS challenge detected, using bypass..."
                                 : "[cloudflare] Login wall detected, using bypass...");
-                            string bypassed = await _cfBypass.FetchAsync(url, ct);
-                            if (CloudflareHelper.IsChallenge(bypassed))
-                                throw new CloudflareExpiredException(new Uri(url).Host);
-                            return bypassed;
+                            return await FetchWithBypassAsync(url, ct);
                         }
-                        throw new Exception("Cloudflare/login wall detected and no bypass is configured.");
+                        last = new Exception("Cloudflare/login wall detected and no bypass is configured.");
+                        break;
                     }
 
-                    // Detect charset: prioritize HTML meta tag for CJK encodings (CDNs like Cloudflare often inject false UTF-8 headers)
-                    string head = latin1[..Math.Min(latin1.Length, 4096)];
-                    var cm = Regex.Match(head, @"charset\s*=\s*[""']?\s*([\w-]+)", RegexOptions.IgnoreCase);
-
-                    string charset;
-                    if (cm.Success && (cm.Groups[1].Value.Equals("gbk", StringComparison.OrdinalIgnoreCase) ||
-                                       cm.Groups[1].Value.Equals("gb2312", StringComparison.OrdinalIgnoreCase) ||
-                                       cm.Groups[1].Value.Equals("big5", StringComparison.OrdinalIgnoreCase) ||
-                                       cm.Groups[1].Value.Equals("gb18030", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        charset = cm.Groups[1].Value.Trim();
-                    }
-                    else if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase))
-                    {
-                        charset = "gbk";
-                    }
-                    else if (!string.IsNullOrWhiteSpace(resp.Content.Headers.ContentType?.CharSet))
-                    {
-                        charset = resp.Content.Headers.ContentType.CharSet.Trim().Trim('"');
-                    }
-                    else if (cm.Success)
-                    {
-                        charset = cm.Groups[1].Value.Trim();
-                    }
-                    else
-                    {
-                        charset = "utf-8";
-                    }
-
-                    // Normalize common aliases that .NET may not recognise by name
-                    charset = charset.ToLowerInvariant() switch
-                    {
-                        "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
-                        "big5" or "csbig5" or "x-x-big5" => "big5",
-                        _ => charset
-                    };
-
-                    Encoding enc;
-                    try { enc = Encoding.GetEncoding(charset); }
-                    catch { enc = Encoding.UTF8; }
-
-                    string decoded = enc.GetString(rawBytes);
-
-                    // If decoded as UTF-8 but contains replacement character markers, retry with GBK
-                    if (enc == Encoding.UTF8 && decoded.Contains('\uFFFD'))
-                    {
-                        try
-                        {
-                            var gbkEnc = Encoding.GetEncoding("gbk");
-                            string gbkDecoded = gbkEnc.GetString(rawBytes);
-                            if (!gbkDecoded.Contains('\uFFFD'))
-                                decoded = gbkDecoded;
-                        }
-                        catch { }
-                    }
-
-                    return decoded;
+                    return DecodeHtml(rawBytes, latin1, url, resp.Content.Headers.ContentType?.CharSet);
                 }
 
                 resp.EnsureSuccessStatusCode(); // throws for non-success
@@ -220,7 +158,11 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                     log?.Invoke($"[CF bypass] Request/connection failed on {url} ({ex.Message}). Falling back to CF bypass...");
                     try
                     {
-                        return await _cfBypass.FetchAsync(url, ct);
+                        return await FetchWithBypassAsync(url, ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
                     }
                     catch (CloudflareExpiredException)
                     {
@@ -231,8 +173,11 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                         last = new Exception($"Standard fetch failed: {ex.Message}. Bypass also failed: {bypassEx.Message}", ex);
                     }
                 }
-                await Task.Delay(delay, ct);
-                delay = Math.Min(delay * 2, 8000);
+                if (i < retries)
+                {
+                    await Task.Delay(delay, ct);
+                    delay = Math.Min(delay * 2, 8000);
+                }
             }
         }
 
@@ -271,7 +216,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
 
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 linked.CancelAfter(TimeSpan.FromSeconds(15));
-                var resp = await _site.SendAsync(req, linked.Token);
+                using var resp = await _site.SendAsync(req, linked.Token);
 
                 bool isCf = resp.Headers.Contains("cf-ray") || resp.Headers.Server.ToString().Contains("cloudflare");
                 if (((int)resp.StatusCode == 403 || (int)resp.StatusCode == 503) && (isCf || IsCfProtectedSite(url)))
@@ -279,34 +224,13 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
 
                 if (resp.IsSuccessStatusCode)
                 {
-                    byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                    byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
                     string latin1 = Encoding.Latin1.GetString(rawBytes);
 
                     if (CloudflareHelper.IsChallenge(latin1))
                         throw new CloudflareExpiredException(uri.Host, url, false);
 
-                    string charset = "utf-8";
-                    string? ctHeader = resp.Content.Headers.ContentType?.CharSet;
-                    if (!string.IsNullOrWhiteSpace(ctHeader))
-                        charset = ctHeader.Trim().Trim('"');
-                    else
-                    {
-                        string head = latin1[..Math.Min(latin1.Length, 4096)];
-                        var cm = Regex.Match(head, @"charset\s*=\s*[""']?\s*([\w-]+)", RegexOptions.IgnoreCase);
-                        if (cm.Success) charset = cm.Groups[1].Value.Trim();
-                    }
-
-                    charset = charset.ToLowerInvariant() switch
-                    {
-                        "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
-                        "big5" or "csbig5" or "x-x-big5" => "big5",
-                        _ => charset
-                    };
-
-                    Encoding enc;
-                    try { enc = Encoding.GetEncoding(charset); }
-                    catch { enc = Encoding.UTF8; }
-                    string decoded = enc.GetString(rawBytes);
+                    string decoded = DecodeHtml(rawBytes, latin1, url, resp.Content.Headers.ContentType?.CharSet);
 
                     if (CloudflareHelper.IsChallenge(decoded))
                         throw new CloudflareExpiredException(uri.Host, url, false);
@@ -319,10 +243,87 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (CloudflareExpiredException) { throw; }
-            catch (Exception ex) { last = ex; await Task.Delay(delay, ct); delay = Math.Min(delay * 2, 8000); }
+            catch (Exception ex)
+            {
+                last = ex;
+                if (i < retries)
+                {
+                    await Task.Delay(delay, ct);
+                    delay = Math.Min(delay * 2, 8000);
+                }
+            }
         }
 
         throw new Exception($"FetchPost failed: {url} — {last?.Message}");
+    }
+
+    private async Task<string> FetchWithBypassAsync(string url, CancellationToken ct)
+    {
+        string bypassed = await _cfBypass!.FetchAsync(url, ct);
+        if (CloudflareHelper.IsChallenge(bypassed))
+            throw new CloudflareExpiredException(new Uri(url).Host, url, false);
+        return bypassed;
+    }
+
+    private static string DecodeHtml(byte[] rawBytes, string latin1, string url, string? contentTypeCharSet)
+    {
+        // Detect charset: prioritize HTML meta tag for CJK encodings (CDNs like Cloudflare often inject false UTF-8 headers)
+        string head = latin1[..Math.Min(latin1.Length, 4096)];
+        var cm = Regex.Match(head, @"charset\s*=\s*[""']?\s*([\w-]+)", RegexOptions.IgnoreCase);
+
+        string charset;
+        if (cm.Success && (cm.Groups[1].Value.Equals("gbk", StringComparison.OrdinalIgnoreCase) ||
+                           cm.Groups[1].Value.Equals("gb2312", StringComparison.OrdinalIgnoreCase) ||
+                           cm.Groups[1].Value.Equals("big5", StringComparison.OrdinalIgnoreCase) ||
+                           cm.Groups[1].Value.Equals("gb18030", StringComparison.OrdinalIgnoreCase)))
+        {
+            charset = cm.Groups[1].Value.Trim();
+        }
+        else if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase))
+        {
+            charset = "gbk";
+        }
+        else if (!string.IsNullOrWhiteSpace(contentTypeCharSet))
+        {
+            charset = contentTypeCharSet.Trim().Trim('"');
+        }
+        else if (cm.Success)
+        {
+            charset = cm.Groups[1].Value.Trim();
+        }
+        else
+        {
+            charset = "utf-8";
+        }
+
+        // Normalize common aliases that .NET may not recognise by name
+        charset = charset.ToLowerInvariant() switch
+        {
+            "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
+            "big5" or "csbig5" or "x-x-big5" => "big5",
+            _ => charset
+        };
+
+        Encoding enc;
+        try { enc = Encoding.GetEncoding(charset); }
+        catch { enc = Encoding.UTF8; }
+
+        string decoded = enc.GetString(rawBytes);
+
+        // If decoded as UTF-8 but contains replacement character markers, retry with GBK
+        if (enc.CodePage == Encoding.UTF8.CodePage && decoded.Contains('\uFFFD'))
+        {
+            try
+            {
+                var gbkEnc = Encoding.GetEncoding("gbk");
+                string gbkDecoded = gbkEnc.GetString(rawBytes);
+                if (!gbkDecoded.Contains('\uFFFD'))
+                    decoded = gbkDecoded;
+            }
+            catch { }
+        }
+
+        return decoded;
     }
 
     private static bool IsCfProtectedSite(string url) =>
