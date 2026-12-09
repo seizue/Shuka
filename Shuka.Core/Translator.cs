@@ -83,11 +83,22 @@ public class Translator : ITextTranslator
         if (original.Length < 30)
             return AnyChineseRegex.IsMatch(result);
 
-        // Count Chinese characters in the result (including ideographs across standard CJK blocks)
+        return ContainsUntranslatedChinese(result);
+    }
+
+    /// <summary>
+    /// Checks whether a standalone text (e.g., a checkpointed chapter body where the original
+    /// source text is unavailable) contains significant untranslated Chinese characters.
+    /// </summary>
+    public static bool ContainsUntranslatedChinese(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        // Count Chinese characters in the text (including ideographs across standard CJK blocks)
         int chineseCount = 0;
-        for (int i = 0; i < result.Length; i++)
+        for (int i = 0; i < text.Length; i++)
         {
-            char c = result[i];
+            char c = text[i];
             if ((c >= 0x4e00 && c <= 0x9fff) ||
                 (c >= 0x3400 && c <= 0x4dbf) ||
                 (c >= 0xf900 && c <= 0xfaff))
@@ -101,7 +112,7 @@ public class Translator : ITextTranslator
             return true;
 
         // Or if Chinese characters make up more than 5% of the string
-        if (result.Length > 0 && (double)chineseCount / result.Length > 0.05)
+        if (text.Length > 0 && (double)chineseCount / text.Length > 0.05)
             return true;
 
         return false;

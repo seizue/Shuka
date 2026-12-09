@@ -526,7 +526,7 @@ public class BookService
                 string savedText  = saved[i]!.Value.text;
 
                 if (savedText.StartsWith("[Translation unavailable", StringComparison.OrdinalIgnoreCase) ||
-                    (translate && Translator.IsUntranslatedChinese(savedTitle, savedText)))
+                    (translate && Translator.ContainsUntranslatedChinese(savedText)))
                 {
                     LastTranslationFailures.Add(i + 1);
                 }
