@@ -53,12 +53,10 @@ public class SituuAdapter : ISiteAdapter
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // Extract Chapters
-        string listHtml = html;
-        var listM = Regex.Match(html, @"<div[^>]+class=""book-list[^""]*""[^>]*>([\s\S]+?)</div>", RegexOptions.IgnoreCase);
-        if (listM.Success)
-        {
-            listHtml = listM.Groups[1].Value;
-        }
+        string listHtml = AdapterHelpers.ExtractBalancedTag(
+            html,
+            @"<div[^>]+class=[""'][^""']*\bbook-list\b[^""']*[""'][^>]*>",
+            "div") ?? html;
 
         var chapterMatches = Regex.Matches(listHtml,
             @"href=[""']([^""']*/" + Regex.Escape(bookId) + @"/\d+\.html)[""'][^>]*>([^<]*)</a>",
@@ -110,14 +108,9 @@ public class SituuAdapter : ISiteAdapter
         html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
 
         // Body text is inside <div id="nr1"> or fallback to <div id="content">
-        string? fragment = null;
-        var m = Regex.Match(html, @"<div[^>]+id=""nr1""[^>]*>([\s\S]+?)</div>", RegexOptions.IgnoreCase);
-        if (m.Success) fragment = m.Groups[1].Value;
+        string? fragment = AdapterHelpers.ExtractBalancedTag(html, @"<div[^>]+id=[""']nr1[""'][^>]*>", "div");
         if (string.IsNullOrWhiteSpace(fragment))
-        {
-            m = Regex.Match(html, @"<div[^>]+id=""content""[^>]*>([\s\S]+?)</div>", RegexOptions.IgnoreCase);
-            if (m.Success) fragment = m.Groups[1].Value;
-        }
+            fragment = AdapterHelpers.ExtractBalancedTag(html, @"<div[^>]+id=[""']content[""'][^>]*>", "div");
         if (string.IsNullOrWhiteSpace(fragment)) fragment = html;
 
         // Convert breaks/paragraphs to newlines

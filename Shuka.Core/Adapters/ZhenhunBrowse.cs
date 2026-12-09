@@ -52,7 +52,7 @@ public class ZhenhunBrowse : IBrowsableAdapter
 
         // Book URLs are slug-only paths: href="/slug/" or href="/slug" or full https://...
         var linkRe = new Regex(
-            @"href=[""'](?:https?:)?(?://(?:www\.)?zhenhunxiaoshuo\.com)?/([a-z0-9][a-z0-9\-]*[a-z0-9])/?[""']",
+            @"<a\b([^>]*\bhref=[""'](?:https?:)?(?://(?:www\.)?zhenhunxiaoshuo\.com)?/([a-z0-9][a-z0-9\-]*[a-z0-9])/?[""'][^>]*)>([\s\S]*?)</a>",
             RegexOptions.IgnoreCase);
 
         // Blacklist path segments that are site navigation / category filters, not books
@@ -73,7 +73,9 @@ public class ZhenhunBrowse : IBrowsableAdapter
 
         foreach (Match m in linkRe.Matches(html))
         {
-            string slug = m.Groups[1].Value;
+            string attrs = m.Groups[1].Value;
+            string slug = m.Groups[2].Value;
+            string innerHtml = m.Groups[3].Value;
             if (skipSlugs.Contains(slug)) continue;
             if (slug.StartsWith("page", StringComparison.OrdinalIgnoreCase)) continue;
             if (!seen.Add(slug)) continue;
@@ -85,20 +87,18 @@ public class ZhenhunBrowse : IBrowsableAdapter
             int winLen   = Math.Min(html.Length - winStart, 1200);
             string window = html.Substring(winStart, winLen);
 
-            // Title: look for title= attribute on the <a>, or adjacent <h2>/<h3>
+            // Title: look for title= attribute on the <a>, inner text of this <a>, or adjacent <h2>/<h3>
             string title = "";
-            var titleAttr = Regex.Match(m.Value, @"title=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+            var titleAttr = Regex.Match(attrs, @"title=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
             if (titleAttr.Success)
                 title = System.Net.WebUtility.HtmlDecode(titleAttr.Groups[1].Value.Trim());
 
             if (string.IsNullOrWhiteSpace(title))
             {
-                // inner text of the <a> element itself
-                var aFull = Regex.Match(
-                    html.Substring(m.Index, Math.Min(300, html.Length - m.Index)),
-                    @"<a[^>]*>([^<]{2,80})</a>", RegexOptions.IgnoreCase);
-                if (aFull.Success)
-                    title = System.Net.WebUtility.HtmlDecode(aFull.Groups[1].Value.Trim());
+                string anchorText = Regex.Replace(innerHtml, @"<[^>]+>", "").Trim();
+                anchorText = System.Net.WebUtility.HtmlDecode(anchorText);
+                if (anchorText.Length >= 2 && anchorText.Length <= 80)
+                    title = anchorText;
             }
 
             if (string.IsNullOrWhiteSpace(title))

@@ -50,66 +50,92 @@ public class ShubaBrowse : IBrowsableAdapter
         var seen   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // Book links: /book/{id}.htm or /txt/{id}.htm or /book/{id}/
-        // The popular/ranking pages wrap each entry in an <li> or <div> block
-        var blockPattern = new Regex(
-            @"<(?:li|div)[^>]*>([\s\S]*?)</(?:li|div)>",
+        // The popular/ranking pages wrap each entry in an <li> or <div> block with nested <div>s.
+        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+
+        var bookLinkRe = new Regex(
+            @"href=[""'](?:https?://(?:www\.)?69shuba\.[a-z]+)?/(?:book|txt)/?(\d+)(?:\.html?|/)?[""']",
             RegexOptions.IgnoreCase);
 
-        foreach (Match block in blockPattern.Matches(html))
+        void CollectFromBlocks(IEnumerable<string> blocks)
         {
-            string content = block.Groups[1].Value;
-
-            var urlM = Regex.Match(content,
-                @"href=[""'](?:https?://(?:www\.)?69shuba\.[a-z]+)?/(?:book|txt)/?(\d+)(?:\.html?|/)?[""']",
-                RegexOptions.IgnoreCase);
-            if (!urlM.Success) continue;
-
-            string bookId = urlM.Groups[1].Value;
-            if (!seen.Add(bookId)) continue;
-
-            string url = $"https://www.69shuba.com/book/{bookId}.htm";
-
-            // Title: prefer <h3> or <h4> or <a> title attribute, fall back to link text
-            string title = "";
-            var titleM = Regex.Match(content,
-                @"<h[34][^>]*>([^<]+)</h[34]>",
-                RegexOptions.IgnoreCase);
-            if (titleM.Success) title = System.Net.WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
-            if (string.IsNullOrWhiteSpace(title))
+            foreach (string content in blocks)
             {
-                var aM = Regex.Match(content,
-                    @"href=[""'][^""']*/(?:book|txt)/?" + Regex.Escape(bookId) + @"(?:\.html?|/)?[""'][^>]*>\s*([^<]{2,80})\s*</a>",
+                var matches = bookLinkRe.Matches(content);
+                if (matches.Count == 0) continue;
+
+                // Skip outer wrapper blocks (e.g. nav lists or container divs) that hold multiple books
+                string? singleId = null;
+                bool multipleBooks = false;
+                foreach (Match bm in matches)
+                {
+                    string id = bm.Groups[1].Value;
+                    if (singleId == null)
+                        singleId = id;
+                    else if (!string.Equals(singleId, id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        multipleBooks = true;
+                        break;
+                    }
+                }
+                if (multipleBooks || singleId == null) continue;
+
+                string bookId = singleId;
+                if (!seen.Add(bookId)) continue;
+
+                string url = $"https://www.69shuba.com/book/{bookId}.htm";
+
+                // Title: prefer <h3> or <h4> or <a> title attribute, fall back to link text
+                string title = "";
+                var titleM = Regex.Match(content,
+                    @"<h[34][^>]*>([\s\S]*?)</h[34]>",
                     RegexOptions.IgnoreCase);
-                if (aM.Success) title = System.Net.WebUtility.HtmlDecode(aM.Groups[1].Value.Trim());
+                if (titleM.Success)
+                {
+                    string rawTitle = Regex.Replace(titleM.Groups[1].Value, @"<[^>]+>", "").Trim();
+                    title = System.Net.WebUtility.HtmlDecode(rawTitle);
+                }
+                if (string.IsNullOrWhiteSpace(title))
+                {
+                    var aM = Regex.Match(content,
+                        @"href=[""'][^""']*/(?:book|txt)/?" + Regex.Escape(bookId) + @"(?:\.html?|/)?[""'][^>]*>\s*([^<]{2,80})\s*</a>",
+                        RegexOptions.IgnoreCase);
+                    if (aM.Success) title = System.Net.WebUtility.HtmlDecode(aM.Groups[1].Value.Trim());
+                }
+                if (string.IsNullOrWhiteSpace(title)) continue;
+
+                // Cover image
+                string? cover = null;
+                var imgM = Regex.Match(content,
+                    @"<img[^>]+src=[""'](https?://[^""']+)[""']",
+                    RegexOptions.IgnoreCase);
+                if (imgM.Success) cover = imgM.Groups[1].Value;
+                if (cover == null && int.TryParse(bookId, out int bid))
+                    cover = $"https://cdn.cdnshu.com/files/article/image/{bid / 1000}/{bookId}/{bookId}s.jpg";
+
+                // Author
+                string? author = null;
+                var authM = Regex.Match(content, @"作者[：:]\s*([^\s<,，]{1,30})");
+                if (!authM.Success)
+                    authM = Regex.Match(content, @"<p[^>]*>\s*([^\s<]{2,20})\s*(?:连载|全本)");
+                if (authM.Success) author = authM.Groups[1].Value.Trim();
+
+                // Description
+                string? desc = null;
+                var descM = Regex.Match(content,
+                    @"<p[^>]*class=""[^""]*(?:desc|intro|summary)[^""]*""[^>]*>([^<]{10,})</p>",
+                    RegexOptions.IgnoreCase);
+                if (descM.Success) desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
+
+                var chMeta = ExtractChapterMeta(content);
+                novels.Add(new NovelEntry(title, author, url, cover, desc, null, chMeta.count, chMeta.text));
             }
-            if (string.IsNullOrWhiteSpace(title)) continue;
-
-            // Cover image
-            string? cover = null;
-            var imgM = Regex.Match(content,
-                @"<img[^>]+src=[""'](https?://[^""']+)[""']",
-                RegexOptions.IgnoreCase);
-            if (imgM.Success) cover = imgM.Groups[1].Value;
-            if (cover == null && int.TryParse(bookId, out int bid))
-                cover = $"https://cdn.cdnshu.com/files/article/image/{bid / 1000}/{bookId}/{bookId}s.jpg";
-
-            // Author
-            string? author = null;
-            var authM = Regex.Match(content, @"作者[：:]\s*([^\s<,，]{1,30})");
-            if (!authM.Success)
-                authM = Regex.Match(content, @"<p[^>]*>\s*([^\s<]{2,20})\s*(?:连载|全本)");
-            if (authM.Success) author = authM.Groups[1].Value.Trim();
-
-            // Description
-            string? desc = null;
-            var descM = Regex.Match(content,
-                @"<p[^>]*class=""[^""]*(?:desc|intro|summary)[^""]*""[^>]*>([^<]{10,})</p>",
-                RegexOptions.IgnoreCase);
-            if (descM.Success) desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
-
-            var chMeta = ExtractChapterMeta(content);
-            novels.Add(new NovelEntry(title, author, url, cover, desc, null, chMeta.count, chMeta.text));
         }
+
+        CollectFromBlocks(AdapterHelpers.ExtractAllBalancedTags(cleanHtml, @"<li\b[^>]*>", "li", advancePastMatch: false));
+        if (novels.Count == 0)
+            CollectFromBlocks(AdapterHelpers.ExtractAllBalancedTags(cleanHtml, @"<div\b[^>]*>", "div", advancePastMatch: false));
 
         // Fallback: direct /book/{id}.htm or /txt/{id}.htm link scan
         if (novels.Count == 0)

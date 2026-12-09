@@ -174,20 +174,23 @@ public class CzBooksAdapter : ISiteAdapter
         string? content = null;
 
         // czbooks uses <div class="content"> or <div id="content">
-        foreach (var pattern in new[]
+        foreach (var (openPattern, tagName) in new[]
         {
-            @"<div[^>]+(?:id|class)=[""'][^""']*\bcontent\b[^""']*[""'][^>]*>([\s\S]*?)</div>",
-            @"<article[^>]*>([\s\S]*?)</article>",
-            @"<div[^>]+(?:id|class)=[""'][^""']*\bchapter\b[^""']*[""'][^>]*>([\s\S]*?)</div>",
-            @"<div[^>]+(?:id|class)=[""'][^""']*\btext\b[^""']*[""'][^>]*>([\s\S]*?)</div>",
+            (@"<div[^>]+(?:id|class)=[""'][^""']*\bcontent\b[^""']*[""'][^>]*>", "div"),
+            (@"<article[^>]*>", "article"),
+            (@"<div[^>]+(?:id|class)=[""'][^""']*\bchapter\b[^""']*[""'][^>]*>", "div"),
+            (@"<div[^>]+(?:id|class)=[""'][^""']*\btext\b[^""']*[""'][^>]*>", "div"),
         })
         {
-            var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
-            if (m.Success && m.Groups[1].Value.Length > 200)
+            foreach (string candidate in AdapterHelpers.ExtractAllBalancedTags(html, openPattern, tagName, advancePastMatch: false))
             {
-                content = m.Groups[1].Value;
-                break;
+                if (candidate.Length > 200)
+                {
+                    content = candidate;
+                    break;
+                }
             }
+            if (content != null) break;
         }
 
         content ??= html;

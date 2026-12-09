@@ -57,25 +57,34 @@ public class IshukuBrowse : IBrowsableAdapter
 
             foreach (var el in booksEl.EnumerateArray())
             {
-                string id = el.TryGetProperty("id", out var idProp) ? idProp.GetString() ?? "" : "";
+                string id = el.TryGetProperty("id", out var idProp)
+                    ? idProp.ValueKind switch
+                    {
+                        JsonValueKind.String => idProp.GetString() ?? "",
+                        JsonValueKind.Number => idProp.ToString(),
+                        _ => ""
+                    }
+                    : "";
                 if (string.IsNullOrEmpty(id)) continue;
 
-                string title = el.TryGetProperty("title", out var tp) ? tp.GetString() ?? "" : "";
+                string title = GetStringOrNull(el, "title") ?? "";
                 if (string.IsNullOrEmpty(title)) continue;
 
                 string? author = null;
-                if (el.TryGetProperty("author", out var ap) && ap.TryGetProperty("name", out var np))
-                    author = np.GetString();
-
-                string? cover = null;
-                if (el.TryGetProperty("cover_url", out var cp))
+                if (el.TryGetProperty("author", out var ap))
                 {
-                    string raw = cp.GetString() ?? "";
-                    if (!string.IsNullOrEmpty(raw))
-                        cover = raw.StartsWith("/") ? "https://ishuku.net" + raw : raw;
+                    if (ap.ValueKind == JsonValueKind.Object)
+                        author = GetStringOrNull(ap, "name");
+                    else if (ap.ValueKind == JsonValueKind.String)
+                        author = ap.GetString();
                 }
 
-                string? description = el.TryGetProperty("description", out var dp) ? dp.GetString() : null;
+                string? cover = null;
+                string rawCover = GetStringOrNull(el, "cover_url") ?? "";
+                if (!string.IsNullOrEmpty(rawCover))
+                    cover = rawCover.StartsWith("/") ? "https://ishuku.net" + rawCover : rawCover;
+
+                string? description = GetStringOrNull(el, "description");
 
                 string bookUrl = $"https://ishuku.net/books/{id}";
 
@@ -83,9 +92,9 @@ public class IshukuBrowse : IBrowsableAdapter
             }
 
             // Pagination
-            int page     = root.TryGetProperty("page",      out var pageProp)     ? pageProp.GetInt32()     : 1;
-            int pageSize = root.TryGetProperty("page_size", out var sizeProp)     ? sizeProp.GetInt32()     : 20;
-            int total    = root.TryGetProperty("total",     out var totalProp)    ? totalProp.GetInt32()    : 0;
+            int page     = GetIntOrDefault(root, "page",      1);
+            int pageSize = GetIntOrDefault(root, "page_size", 20);
+            int total    = GetIntOrDefault(root, "total",     0);
 
             bool hasNext = (pageSize > 0 && total > 0)
                 ? page * pageSize < total
@@ -98,4 +107,16 @@ public class IshukuBrowse : IBrowsableAdapter
             return new ListingPage(novels, false, 1);
         }
     }
+
+    private static string? GetStringOrNull(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String
+            ? prop.GetString()
+            : null;
+
+    private static int GetIntOrDefault(JsonElement obj, string name, int fallback) =>
+        obj.TryGetProperty(name, out var prop) &&
+        prop.ValueKind == JsonValueKind.Number &&
+        prop.TryGetInt32(out int value)
+            ? value
+            : fallback;
 }

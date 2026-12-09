@@ -143,6 +143,8 @@ public class JpxsAdapter : ISiteAdapter
 
     public List<string> ExtractChapterText(string html)
     {
+        bool isSubsequentPage = IsSubsequentPage(html);
+
         // Remove noise blocks
         html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
         html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
@@ -183,22 +185,34 @@ public class JpxsAdapter : ISiteAdapter
                 result.Add(trimmed);
         }
 
-        // Chapter 1 opens with the book description (title, author, synopsis)
-        // before the actual story. Drop everything before the first chapter
-        // heading (第1节 / 第一章 …) when one is present.
-        int chapterStart = result.FindIndex(l =>
-            Regex.IsMatch(l, @"^第\s*[0-9〇零一二三四五六七八九十百千]+\s*[节節章卷回]"));
-        if (chapterStart > 0)
-            result.RemoveRange(0, chapterStart);
-        else
+        // Section 1 opens with the book description (title, author, synopsis)
+        // before the actual story. Only drop leading text on section 1 so subsequent
+        // sections preserve prose above mid-section chapter headings.
+        if (!isSubsequentPage)
         {
-            // No explicit heading: drop leading metadata lines (author/date/tag lines)
-            while (result.Count > 0 && IsDescriptionHeaderLine(result[0]))
-                result.RemoveAt(0);
+            int chapterStart = result.FindIndex(l =>
+                Regex.IsMatch(l, @"^第\s*[0-9〇零一二三四五六七八九十百千]+\s*[节節章卷回]"));
+            if (chapterStart > 0 &&
+                (Regex.IsMatch(result[chapterStart], @"^第\s*[0〇零]*[1一壹]\s*[节節章卷回]") ||
+                 result.Take(chapterStart).Any(IsDescriptionHeaderLine)))
+            {
+                result.RemoveRange(0, chapterStart);
+            }
+            else
+            {
+                // No explicit chapter-1 heading: drop leading metadata lines (author/date/tag lines)
+                while (result.Count > 0 && IsDescriptionHeaderLine(result[0]))
+                    result.RemoveAt(0);
+            }
         }
 
         return result;
     }
+
+    private static bool IsSubsequentPage(string html) =>
+        Regex.IsMatch(html,
+            @"<a[^>]+href=[""'][^""']*/\d+/\d+\.html[""'][^>]*>\s*上一[节節章页頁]",
+            RegexOptions.IgnoreCase);
 
     /// <summary>
     /// Isolates <c>div.read_chapterDetail</c> inner HTML, falling back to a loose

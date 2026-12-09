@@ -181,6 +181,8 @@ public class FushuwAdapter : ISiteAdapter
 
     public List<string> ExtractChapterText(string html)
     {
+        var (isConfirmedPageOne, isSubsequentPage) = DetectPagePosition(html);
+
         // Remove noise blocks
         html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
         html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
@@ -205,13 +207,46 @@ public class FushuwAdapter : ISiteAdapter
         }
 
         // On page 1 the description block (title, author, synopsis, tags) precedes
-        // the chapter text. Drop everything before the first "第N章" heading.
-        int chapterStart = result.FindIndex(l => Regex.IsMatch(l, @"^第\d+章"));
-        if (chapterStart > 0)
-            result.RemoveRange(0, chapterStart);
+        // the chapter text. Only drop leading lines before a chapter heading on page 1
+        // so subsequent paginated pages preserve prose above mid-page chapter headings.
+        if (!isSubsequentPage)
+        {
+            int chapterStart = result.FindIndex(l => Regex.IsMatch(l, @"^第\d+章"));
+            if (chapterStart > 0 &&
+                (isConfirmedPageOne ||
+                 Regex.IsMatch(result[chapterStart], @"^第0*1章") ||
+                 result.Take(chapterStart).Any(IsDescriptionHeaderLine)))
+            {
+                result.RemoveRange(0, chapterStart);
+            }
+        }
 
         return result;
     }
+
+    private static (bool isConfirmedPageOne, bool isSubsequentPage) DetectPagePosition(string html)
+    {
+        var selectedOpt = Regex.Match(html,
+            @"<option[^>]+value=[""'][^""']*?_(\d+)\.html[""'][^>]*\bselected\b|<option[^>]+selected[^>]*value=[""'][^""']*?_(\d+)\.html[""']",
+            RegexOptions.IgnoreCase);
+        if (selectedOpt.Success)
+        {
+            string pageStr = selectedOpt.Groups[1].Success
+                ? selectedOpt.Groups[1].Value
+                : selectedOpt.Groups[2].Value;
+            if (int.TryParse(pageStr, out int pageIdx))
+                return (pageIdx == 0, pageIdx > 0);
+        }
+
+        bool hasPrevLink = Regex.IsMatch(html,
+            @"<a[^>]+href=[""'][^""']*?_\d+\.html[""'][^>]*>\s*上一[页頁]",
+            RegexOptions.IgnoreCase);
+        return (false, hasPrevLink);
+    }
+
+    private static bool IsDescriptionHeaderLine(string t) =>
+        Regex.IsMatch(t, @"^(作者|时间|時間|分类|分類|状态|狀態|字数|字數|内容简介|內容簡介|简介|簡介|文案|标签|標籤)[：:]") ||
+        (Regex.IsMatch(t, @"^[\(（\[【].*[\)）\]】]$") && t.Length < 60);
 
     /// <summary>
     /// Tries to isolate the chapter prose from known ECMS content containers.

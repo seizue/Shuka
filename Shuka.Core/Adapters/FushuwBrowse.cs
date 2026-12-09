@@ -38,11 +38,7 @@ public class FushuwBrowse : IBrowsableAdapter
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {
         // ECMS search requires a GBK-encoded POST body — same pattern as dmxs.org
-        var gbk = Encoding.GetEncoding("gbk");
-        var bytes = gbk.GetBytes(query);
-        // Percent-encode each byte that is non-ASCII; leave ASCII chars as-is
-        var encodedQuery = string.Concat(bytes.Select(b =>
-            b < 128 ? ((char)b).ToString() : $"%{b:X2}"));
+        string encodedQuery = AdapterHelpers.EncodeGbkFormValue(query);
         string body = $"keyboard={encodedQuery}&show=title&classid=0";
         return (body, "gb2312");
     }

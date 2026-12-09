@@ -153,30 +153,31 @@ public class Sto9Adapter : ISiteAdapter
         var txtNavMatch = Regex.Match(html, @"<div[^>]+class=""[^""]*txtnav[^""]*""[^>]*>([\s\S]+)", RegexOptions.IgnoreCase);
         if (txtNavMatch.Success)
         {
-            string raw = txtNavMatch.Groups[1].Value;
+            string? balanced = AdapterHelpers.ExtractBalancedTag(
+                html,
+                @"<div[^>]+class=[""'][^""']*\btxtnav\b[^""']*[""'][^>]*>",
+                "div");
+            string raw = balanced ?? txtNavMatch.Groups[1].Value;
+
+            // Strip chapter heading/header prefix before scanning for trailing cutoffs
+            int h1End = raw.IndexOf("</h1>", StringComparison.OrdinalIgnoreCase);
+            if (h1End >= 0 && (raw.Length - h1End) > 200)
+                raw = raw[(h1End + 5)..];
 
             // Cut off at the bottom pagination / tools / footer
-            var endMatch = Regex.Match(raw, @"<div[^>]+class=""[^""]*(?:page1|bottom-ad|txtbottom|bottom_tools)[^""]*""", RegexOptions.IgnoreCase);
+            var endMatch = Regex.Match(raw, @"<div[^>]+class=[""'][^""']*(?:page1|bottom-ad|txtbottom|bottom_tools)[^""']*[""']", RegexOptions.IgnoreCase);
             if (endMatch.Success)
             {
                 raw = raw[..endMatch.Index];
             }
-            else
+            else if (balanced == null)
             {
                 var closeMatch = Regex.Match(raw, @"</div>\s*</div>", RegexOptions.IgnoreCase);
                 if (closeMatch.Success && closeMatch.Index > 200)
                     raw = raw[..closeMatch.Index];
             }
 
-            int h1End = raw.IndexOf("</h1>", StringComparison.OrdinalIgnoreCase);
-            if (h1End >= 0 && (raw.Length - h1End) > 200)
-            {
-                content = raw[(h1End + 5)..];
-            }
-            else
-            {
-                content = raw;
-            }
+            content = raw;
         }
 
         // Secondary / fallback containers

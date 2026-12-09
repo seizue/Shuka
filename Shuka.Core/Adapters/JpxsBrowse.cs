@@ -56,10 +56,7 @@ public class JpxsBrowse : IBrowsableAdapter
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {
         // jpxs123.com uses ECMS which requires a GBK-encoded POST to its search endpoint.
-        var gbk = Encoding.GetEncoding("gbk");
-        var bytes = gbk.GetBytes(query);
-        var encodedQuery = string.Concat(bytes.Select(b =>
-            b < 128 ? ((char)b).ToString() : $"%{b:X2}"));
+        string encodedQuery = AdapterHelpers.EncodeGbkFormValue(query);
         string body = $"keyboard={encodedQuery}&show=title&classid=0";
         return (body, "gb2312");
     }

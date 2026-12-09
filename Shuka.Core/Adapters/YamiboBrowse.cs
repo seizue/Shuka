@@ -48,9 +48,9 @@ public class YamiboBrowse : IBrowsableAdapter
         var novels = new List<NovelEntry>();
         var seen   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Find all /novel/{id} links (e.g. href="/novel/12345" or href="https://www.yamibo.com/novel/12345")
+        // Find all /novel/{id} links (e.g. href="/novel/12345" or href="https://www.yamibo.com/novel/12345/")
         var linkPat = new Regex(
-            @"href=[""']?(?:https?:)?(?://(?:www\.)?yamibo\.com)?/novel/(\d+)[?#""'\s>]/?",
+            @"href=[""']?(?:https?:)?(?://(?:www\.)?yamibo\.com)?/novel/(\d+)/?[?#""'\s>]",
             RegexOptions.IgnoreCase);
 
         foreach (Match m in linkPat.Matches(html))
@@ -67,7 +67,7 @@ public class YamiboBrowse : IBrowsableAdapter
             // Extract title: from <a href=".../novel/123">Title</a>
             string title = "";
             var titleMatch = Regex.Match(window,
-                @"href=[""']?[^""'\s>]*?/novel/" + Regex.Escape(novelId) + @"[^""'\s>]*[""']?[^>]*>([\s\S]*?)</a>",
+                @"href=[""']?[^""'\s>]*?/novel/" + Regex.Escape(novelId) + @"(?!\d)[^""'\s>]*[""']?[^>]*>([\s\S]*?)</a>",
                 RegexOptions.IgnoreCase);
             if (titleMatch.Success)
             {

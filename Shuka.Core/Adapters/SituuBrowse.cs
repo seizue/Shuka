@@ -35,11 +35,7 @@ public class SituuBrowse : IBrowsableAdapter
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {
         // situu.cc uses a GBK-encoded POST to its search endpoint.
-        var gbk = Encoding.GetEncoding("gbk");
-        var bytes = gbk.GetBytes(query);
-        // Percent-encode non-ASCII bytes
-        var encodedQuery = string.Concat(bytes.Select(b =>
-            b < 128 ? ((char)b).ToString() : $"%{b:X2}"));
+        string encodedQuery = AdapterHelpers.EncodeGbkFormValue(query);
         string body = $"searchkey={encodedQuery}";
         return (body, "gb2312");
     }
