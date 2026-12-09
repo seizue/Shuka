@@ -34,6 +34,7 @@ internal static class DownloadProgressRunner
     {
         BookInfo? book = null;
         Exception? cfException = null;
+        Exception? gatherError = null;
 
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
@@ -42,7 +43,17 @@ internal static class DownloadProgressRunner
             {
                 try
                 {
-                    book = await downloader.GatherBookInfoAsync(url, chapterLimit, cover, chapterFrom);
+                    book = await downloader.GatherBookInfoAsync(
+                        url,
+                        chapterLimit,
+                        cover,
+                        chapterFrom,
+                        log: msg =>
+                        {
+                            string clean = msg.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                            if (!string.IsNullOrEmpty(clean))
+                                ctx.Status($"[grey]{Markup.Escape(clean)}[/]");
+                        });
                     ctx.Status("[green]✓ Book info gathered.[/]");
                 }
                 catch (Exception ex) when (rethrowCloudflare && (ex is CloudflareExpiredException || ex.InnerException is CloudflareExpiredException))
@@ -51,13 +62,18 @@ internal static class DownloadProgressRunner
                 }
                 catch (Exception ex)
                 {
-                    AnsiConsole.MarkupLine($"[red]  ✗ {errorPrefix}: {Markup.Escape(ex.Message)}[/]");
-                    TuiUi.PrintCloudflareHelp(url);
+                    gatherError = ex;
                 }
             });
 
         if (cfException != null)
             throw cfException;
+
+        if (gatherError != null)
+        {
+            AnsiConsole.MarkupLine($"[red]  ✗ {errorPrefix}: {Markup.Escape(gatherError.Message)}[/]");
+            TuiUi.PrintCloudflareHelp(url);
+        }
 
         return book;
     }

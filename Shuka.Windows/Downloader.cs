@@ -33,13 +33,13 @@ internal sealed class Downloader
 
     public Task<BookInfo> GatherBookInfoAsync(
         string indexUrl, int chapterLimit = 0, string? forceCoverUrl = null,
-        int chapterFrom = 0) =>
+        int chapterFrom = 0, Action<string>? log = null, CancellationToken ct = default) =>
         _bookService.GatherBookInfo(
             indexUrl,
             chapterLimit,
             forceCoverUrl,
-            log: msg => Console.WriteLine($"  {msg}"),
-            ct: default,
+            log: log ?? (msg => Console.WriteLine($"  {msg}")),
+            ct: ct,
             chapterFrom: chapterFrom);
 
     /// <summary>

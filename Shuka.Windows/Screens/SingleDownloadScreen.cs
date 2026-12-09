@@ -283,7 +283,7 @@ internal static class SingleDownloadScreen
                 if (engineChoice.StartsWith("Go to Translation Engine"))
                 {
                     await SettingsScreens.RunTranslationEngineAsync(settings);
-                    downloader.Translator.ReloadEngines();
+                    await downloader.Translator.ReloadEnginesAsync();
                     continue;
                 }
 
@@ -332,9 +332,9 @@ internal static class SingleDownloadScreen
         }
 
         await SettingsScreens.RunTranslationEngineAsync(settings);
-        downloader.Translator.ReloadEngines();
+        await downloader.Translator.ReloadEnginesAsync();
 
-        var localCheck = new LocalLlamaTranslator();
+        using var localCheck = new LocalLlamaTranslator();
         bool canResume = localCheck.IsModelDownloaded() ||
                          settings.Engine == TranslatorEngine.PlaywrightTranslate;
 

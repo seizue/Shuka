@@ -1,6 +1,8 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
+using Shuka.Core;
 
 namespace Shuka;
 
@@ -20,18 +22,15 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
     // Max chars per chunk — translate.google.com accepts up to 5000 chars per request
     private const int ChunkSize = 2000;
 
-    // Regex to detect a significant run of Chinese characters in a translation result.
-    private static readonly Regex ChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{10,}", RegexOptions.Compiled);
-
     // Any Chinese character
     private static readonly Regex AnyChineseRegex =
         new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled);
 
-    // We keep ONE persistent page open for translation — avoids spin-up overhead per chunk
-    private IPlaywright? _playwright;
-    private IBrowser?    _browser;
-    private IPage?       _page;
+    // We keep ONE persistent context/page open for translation — avoids spin-up overhead per chunk
+    private IPlaywright?     _playwright;
+    private IBrowser?        _browser;
+    private IBrowserContext? _context;
+    private IPage?           _page;
 
     private readonly SemaphoreSlim _pageLock = new(1, 1);
     private bool _disposed;
@@ -43,10 +42,12 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
 
     private async Task EnsurePageAsync(CancellationToken ct)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (_page != null) return;
         await _pageLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_page != null) return;
             await CreatePageAsync(ct);
         }
@@ -95,31 +96,46 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             IgnoreHTTPSErrors   = true,
         });
 
-        // Spoof navigator.webdriver to reduce bot detection risk
-        await ctx.AddInitScriptAsync(
-            "Object.defineProperty(navigator,'webdriver',{get:()=>undefined});");
-
-        _page = await ctx.NewPageAsync();
-
-        // Prime the page
-        await _page.GotoAsync("https://translate.google.com/?sl=auto&tl=en&op=translate",
-            new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30000 });
-
+        IPage? page = null;
         try
         {
-            await _page.WaitForSelectorAsync(
-                SourceTextareaSelector,
-                new PageWaitForSelectorOptions { Timeout = 10000 });
-        }
-        catch { }
+            // Spoof navigator.webdriver to reduce bot detection risk
+            await ctx.AddInitScriptAsync(
+                "Object.defineProperty(navigator,'webdriver',{get:()=>undefined});");
 
-        await Task.Delay(800, ct);
+            page = await ctx.NewPageAsync();
+
+            // Prime the page
+            await page.GotoAsync("https://translate.google.com/?sl=auto&tl=en&op=translate",
+                new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 30000 });
+
+            try
+            {
+                await page.WaitForSelectorAsync(
+                    SourceTextareaSelector,
+                    new PageWaitForSelectorOptions { Timeout = 10000 });
+            }
+            catch { }
+
+            await Task.Delay(800, ct);
+
+            _context = ctx;
+            _page = page;
+        }
+        catch
+        {
+            try { if (page != null) await page.CloseAsync(); } catch { }
+            try { await ctx.CloseAsync(); } catch { }
+            throw;
+        }
     }
 
     private async Task ResetPageAsync(CancellationToken ct)
     {
         try { if (_page != null) await _page.CloseAsync(); } catch { }
         _page = null;
+        try { if (_context != null) await _context.CloseAsync(); } catch { }
+        _context = null;
         _domFailStreak = 0;
         await CreatePageAsync(ct);
     }
@@ -135,6 +151,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
 
     public async Task<string> Translate(string text, Action<string>? log = null, CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(text)) return text;
 
         // Skip translation if text has no Chinese characters (already English/numbers)
@@ -180,7 +197,8 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
         return chunks;
     }
 
-    private static bool ContainsChinese(string text) => ChineseRegex.IsMatch(text);
+    private static bool IsUntranslated(string source, [NotNullWhen(false)] string? result) =>
+        string.IsNullOrWhiteSpace(result) || Translator.IsUntranslatedChinese(source, result);
 
     // ── Single-chunk browser translation ─────────────────────────────────────
 
@@ -189,12 +207,18 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
         await _pageLock.WaitAsync(ct);
         try
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             ct.ThrowIfCancellationRequested();
 
             if (_domFailStreak >= 3)
             {
                 log?.Invoke("   [PW] Resetting browser page due to repeated failures...");
                 await ResetPageAsync(ct);
+            }
+
+            if (_page == null)
+            {
+                await CreatePageAsync(ct);
             }
 
             // ── Method 1: Fill source textarea ──────────────────────────────────
@@ -219,6 +243,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                         await Task.Delay(800, ct);
                     }
                 }
+                catch (OperationCanceledException) { throw; }
                 catch { }
 
                 var sourceArea = await _page.QuerySelectorAsync(SourceTextareaSelector);
@@ -257,7 +282,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                     }
 
                     // Poll briefly if output not ready or still contains Chinese
-                    if (string.IsNullOrWhiteSpace(result) || ContainsChinese(result))
+                    if (IsUntranslated(chunk, result))
                     {
                         result = null;
                         for (int attempt = 0; attempt < 8; attempt++)
@@ -265,15 +290,15 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                             ct.ThrowIfCancellationRequested();
                             await Task.Delay(300, ct);
                             result = await TryExtractTranslation(_page, ct);
-                            if (!string.IsNullOrWhiteSpace(result) && !ContainsChinese(result))
+                            if (!IsUntranslated(chunk, result))
                                 break;
                             result = null;
                         }
                     }
 
-                    if (!string.IsNullOrWhiteSpace(result) && !ContainsChinese(result))
+                    if (!IsUntranslated(chunk, result))
                     {
-                        log?.Invoke($"   [PW] UI fill succeeded ({result.Length} chars)");
+                        log?.Invoke($"   [PW] UI fill succeeded ({result!.Length} chars)");
                         _domFailStreak = 0;
                         await Task.Delay(200, ct);
                         return result.Trim();
@@ -283,6 +308,10 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                 }
             }
             catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (ct.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(ex.Message, ex, ct);
+            }
             catch (Exception ex)
             {
                 log?.Invoke($"   [PW] UI fill error: {ex.Message}");
@@ -292,6 +321,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             string? inPageResult = null;
             for (int attempt = 0; attempt < 3; attempt++)
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
                     string? raw = await _page!.EvaluateAsync<string?>(@"
@@ -314,11 +344,18 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                             }
                         }", chunk);
 
-                    if (!string.IsNullOrWhiteSpace(raw) && !ContainsChinese(raw))
+                    ct.ThrowIfCancellationRequested();
+
+                    if (!IsUntranslated(chunk, raw))
                     {
                         inPageResult = raw;
                         break;
                     }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) when (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(ex.Message, ex, ct);
                 }
                 catch (Exception ex)
                 {
@@ -341,6 +378,10 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             return null;
         }
         catch (OperationCanceledException) { throw; }
+        catch (Exception ex) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ex.Message, ex, ct);
+        }
         catch (Exception ex)
         {
             log?.Invoke($"   [PW] Error: {ex.Message}");
@@ -396,9 +437,14 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { if (_page   != null) await _page.CloseAsync();   } catch { }
+        try { if (_page    != null) await _page.CloseAsync();    } catch { }
+        try { if (_context != null) await _context.CloseAsync(); } catch { }
         try { if (_browser != null) await _browser.CloseAsync(); } catch { }
+        _page = null;
+        _context = null;
+        _browser = null;
         _playwright?.Dispose();
+        _playwright = null;
         _pageLock.Dispose();
     }
 }

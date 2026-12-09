@@ -21,8 +21,10 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
 {
     private readonly TranslatorSettings    _settings;
     private readonly Translator            _google;
+    private readonly object                _engineLock = new();
     private          LocalLlamaTranslator? _localLlama;
     private          PlaywrightTranslator? _playwright;
+    private          bool                  _disposed;
 
     // Google scraper rate limit & single-probe tracking
     private bool     _googleRateLimited;
@@ -74,8 +76,29 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         }
     }
 
-    public LocalLlamaTranslator LocalLlama  => _localLlama ??= new LocalLlamaTranslator();
-    public PlaywrightTranslator PwTranslate => _playwright ??= new PlaywrightTranslator();
+    public LocalLlamaTranslator LocalLlama
+    {
+        get
+        {
+            lock (_engineLock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return _localLlama ??= new LocalLlamaTranslator();
+            }
+        }
+    }
+
+    public PlaywrightTranslator PwTranslate
+    {
+        get
+        {
+            lock (_engineLock)
+            {
+                ObjectDisposedException.ThrowIf(_disposed, this);
+                return _playwright ??= new PlaywrightTranslator();
+            }
+        }
+    }
 
     public async Task<string> Translate(string text, Action<string>? log = null,
         CancellationToken ct = default)
@@ -306,24 +329,43 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         Translator.IsUntranslatedChinese(original, result);
 
     /// <summary>Drop cached engine instances so they re-initialise with new settings.</summary>
-    public void ReloadEngines()
+    public async Task ReloadEnginesAsync()
     {
         ClearGoogleRateLimit();
-        _localLlama?.Dispose();
-        _localLlama = null;
 
-        if (_playwright != null)
+        LocalLlamaTranslator? oldLlama;
+        PlaywrightTranslator? oldPw;
+        lock (_engineLock)
         {
-            var old = _playwright;
+            oldLlama = _localLlama;
+            _localLlama = null;
+            oldPw = _playwright;
             _playwright = null;
-            Task.Run(async () => { try { await old.DisposeAsync(); } catch { } });
+        }
+
+        oldLlama?.Dispose();
+        if (oldPw != null)
+        {
+            try { await oldPw.DisposeAsync(); } catch { }
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        _localLlama?.Dispose();
-        if (_playwright != null)
-            await _playwright.DisposeAsync();
+        LocalLlamaTranslator? oldLlama;
+        PlaywrightTranslator? oldPw;
+        lock (_engineLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            oldLlama = _localLlama;
+            _localLlama = null;
+            oldPw = _playwright;
+            _playwright = null;
+        }
+
+        oldLlama?.Dispose();
+        if (oldPw != null)
+            await oldPw.DisposeAsync();
     }
 }

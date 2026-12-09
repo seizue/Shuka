@@ -41,15 +41,48 @@ internal static class SettingsScreens
         if (!TuiUi.PromptContinueOrBack("[grey]Ready to open the browser for Cloudflare bypass.[/]"))
             return;
 
-        string url = AnsiConsole.Ask<string>("[cyan]Site URL[/] [dim](e.g. https://www.69shuba.com)[/]:").Trim();
-        if (string.IsNullOrWhiteSpace(url)) return;
+        string rawUrl = AnsiConsole.Prompt(
+            new TextPrompt<string>("[cyan]Site URL[/] [dim](e.g. https://www.69shuba.com, blank = cancel)[/]:")
+                .AllowEmpty()).Trim();
+        if (string.IsNullOrWhiteSpace(rawUrl)) return;
 
-        if (downloader != null)
-            await downloader.Fetcher.ResetBrowserContextAsync();
+        if (!TryNormalizeHttpUrl(rawUrl, out string url))
+        {
+            AnsiConsole.MarkupLine("\n[red]✗ Invalid URL. Enter a valid http:// or https:// site address (e.g. https://www.69shuba.com).[/]");
+            TuiUi.WaitForKey();
+            return;
+        }
 
-        await PlaywrightFetcher.SolveCfInteractiveAsync(url);
-        AnsiConsole.MarkupLine("\n[green]✓ Cloudflare cookies saved. Downloads should now work.[/]");
+        try
+        {
+            if (downloader != null)
+                await downloader.Fetcher.ResetBrowserContextAsync();
+
+            await PlaywrightFetcher.SolveCfInteractiveAsync(url);
+            AnsiConsole.MarkupLine("\n[green]✓ Cloudflare cookies saved. Downloads should now work.[/]");
+        }
+        catch (Exception ex)
+        {
+            AnsiConsole.MarkupLine($"\n[red]✗ Failed to open or load page: {Markup.Escape(ex.Message)}[/]");
+        }
         TuiUi.WaitForKey();
+    }
+
+    private static bool TryNormalizeHttpUrl(string input, out string normalizedUrl)
+    {
+        normalizedUrl = "";
+        string trimmed = input.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return false;
+
+        if (!trimmed.Contains("://", StringComparison.Ordinal))
+            trimmed = "https://" + trimmed;
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return false;
+        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+        if (string.IsNullOrWhiteSpace(uri.Host) || (!uri.Host.Contains('.') && !uri.IsLoopback)) return false;
+
+        normalizedUrl = uri.AbsoluteUri;
+        return true;
     }
 
     // ── Browser status ────────────────────────────────────────────────────────
@@ -160,6 +193,8 @@ internal static class SettingsScreens
 
     public static async Task RunTranslationEngineAsync(TranslatorSettings settings)
     {
+        using var localLlama = new LocalLlamaTranslator();
+
         while (true)
         {
             TuiUi.RenderScreenHeader("Translation Engine");
@@ -173,7 +208,6 @@ internal static class SettingsScreens
             };
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine  [/]  {activeEngine}");
 
-            var localLlama = new LocalLlamaTranslator();
             string llamaStatus = localLlama.IsModelDownloaded()
                 ? "[green]✓ Downloaded[/]"
                 : "[yellow]✗ Not downloaded (~468MB)[/]";

@@ -29,7 +29,7 @@ var translatorSettings = TranslatorSettings.Load();
 ReleaseUpdateService.StartBackgroundCheck();
 
 // ── Usage ─────────────────────────────────────────────────────────────────────
-if (args.Length == 0)
+if (args.Length == 0 && !sampleOnly)
 {
     // No arguments — launch the interactive TUI
     var siteHandlerTui = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
@@ -46,7 +46,7 @@ if (args.Length == 0)
 
     await using var fetcherTui    = new PlaywrightFetcher(siteClientTui);
     var             googleTui     = new Translator(httpClientTui);
-    var             translatorTui = new WindowsTranslator(translatorSettings, googleTui);
+    await using var translatorTui = new WindowsTranslator(translatorSettings, googleTui);
     var             downloaderTui = new Downloader(fetcherTui, translatorTui, httpClientTui);
 
     await Tui.RunAsync(downloaderTui, translate, translatorSettings);
@@ -92,7 +92,7 @@ if (args.Length >= 2 && args[0] == "--dump-html")
     using var sc = new HttpClient(sh);
     sc.DefaultRequestHeaders.Add("User-Agent",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
-    await using var dbgFetcher = new PlaywrightFetcher(sc);
+    await using var dbgFetcher = new PlaywrightFetcher(sc, Console.WriteLine);
     Console.WriteLine($"Fetching: {args[1]}");
     string dumpHtml = await dbgFetcher.FetchAsync(args[1]);
     string dumpPath = Path.Combine(
@@ -115,9 +115,9 @@ using var httpClient = new HttpClient(httpHandler) { Timeout = TimeSpan.FromSeco
 httpClient.DefaultRequestHeaders.Add("User-Agent",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
 
-await using var fetcher    = new PlaywrightFetcher(siteClient);
+await using var fetcher    = new PlaywrightFetcher(siteClient, Console.WriteLine);
 var             googleCli  = new Translator(httpClient);
-var             translator = new WindowsTranslator(translatorSettings, googleCli);
+await using var translator = new WindowsTranslator(translatorSettings, googleCli);
 var             downloader = new Downloader(fetcher, translator, httpClient);
 
 // ── --sample mode ─────────────────────────────────────────────────────────────

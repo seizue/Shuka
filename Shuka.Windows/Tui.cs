@@ -16,58 +16,65 @@ internal static class Tui
     {
         var settings = translatorSettings ?? TranslatorSettings.Load();
 
-        while (true)
+        try
         {
-            AnsiConsole.Clear();
-            TuiUi.RenderHeader();
-
-            var choice = AnsiConsole.Prompt(
-                TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
-                    .AddChoices(
-                        "Download single novel",
-                        "Batch download (multiple novels)",
-                        "EPUB from checkpoint",
-                        "Fix Cloudflare (--solve-cf)",
-                        "Browser (Cloudflare engine)",
-                        "View supported sites",
-                        "Translation Engine",
-                        "View logs",
-                        "About Shuka",
-                        "Exit"));
-
-            switch (choice)
+            while (true)
             {
-                case "Download single novel":
-                    await SingleDownloadScreen.RunAsync(downloader, settings, defaultTranslate);
-                    break;
-                case "Batch download (multiple novels)":
-                    await BatchDownloadScreen.RunAsync(downloader, defaultTranslate);
-                    break;
-                case "EPUB from checkpoint":
-                    await CheckpointsScreen.RunAsync(downloader, defaultTranslate);
-                    break;
-                case "Fix Cloudflare (--solve-cf)":
-                    await SettingsScreens.RunSolveCfAsync(downloader);
-                    break;
-                case "Browser (Cloudflare engine)":
-                    await SettingsScreens.RunBrowserStatusAsync();
-                    break;
-                case "View supported sites":
-                    SettingsScreens.RunViewSites();
-                    break;
-                case "Translation Engine":
-                    await SettingsScreens.RunTranslationEngineAsync(settings);
-                    break;
-                case "View logs":
-                    await SettingsScreens.RunViewLogsAsync();
-                    break;
-                case "About Shuka":
-                    SettingsScreens.RunAbout();
-                    break;
-                case "Exit":
-                    AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
-                    return;
+                AnsiConsole.Clear();
+                TuiUi.RenderHeader();
+
+                var choice = AnsiConsole.Prompt(
+                    TuiUi.CreateSelectionPrompt<string>("[grey]What would you like to do?[/]")
+                        .AddChoices(
+                            "Download single novel",
+                            "Batch download (multiple novels)",
+                            "EPUB from checkpoint",
+                            "Fix Cloudflare (--solve-cf)",
+                            "Browser (Cloudflare engine)",
+                            "View supported sites",
+                            "Translation Engine",
+                            "View logs",
+                            "About Shuka",
+                            "Exit"));
+
+                switch (choice)
+                {
+                    case "Download single novel":
+                        await SingleDownloadScreen.RunAsync(downloader, settings, defaultTranslate);
+                        break;
+                    case "Batch download (multiple novels)":
+                        await BatchDownloadScreen.RunAsync(downloader, defaultTranslate);
+                        break;
+                    case "EPUB from checkpoint":
+                        await CheckpointsScreen.RunAsync(downloader, defaultTranslate);
+                        break;
+                    case "Fix Cloudflare (--solve-cf)":
+                        await SettingsScreens.RunSolveCfAsync(downloader);
+                        break;
+                    case "Browser (Cloudflare engine)":
+                        await SettingsScreens.RunBrowserStatusAsync();
+                        break;
+                    case "View supported sites":
+                        SettingsScreens.RunViewSites();
+                        break;
+                    case "Translation Engine":
+                        await SettingsScreens.RunTranslationEngineAsync(settings);
+                        break;
+                    case "View logs":
+                        await SettingsScreens.RunViewLogsAsync();
+                        break;
+                    case "About Shuka":
+                        SettingsScreens.RunAbout();
+                        break;
+                    case "Exit":
+                        AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
+                        return;
+                }
             }
+        }
+        catch (AppExitException)
+        {
+            return;
         }
     }
 }

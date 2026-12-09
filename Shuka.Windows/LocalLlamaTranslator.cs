@@ -30,7 +30,9 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     private LLamaWeights? _weights;
     private LLamaContext? _context;
+    private bool _loaded;
     private readonly SemaphoreSlim _loadLock = new(1, 1);
+    private readonly SemaphoreSlim _inferLock = new(1, 1);
     private bool _disposed;
 
     // ── Model presence ────────────────────────────────────────────────────────
@@ -87,22 +89,38 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     private async Task EnsureLoadedAsync(CancellationToken ct)
     {
-        if (_weights != null) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (Volatile.Read(ref _loaded)) return;
+
         await _loadLock.WaitAsync(ct);
         try
         {
-            if (_weights != null) return; // double-check after lock
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (Volatile.Read(ref _loaded)) return; // double-check after lock
             if (!IsModelDownloaded())
                 throw new InvalidOperationException(
                     "Local AI model not downloaded. Use Translation Engine → Local AI (Qwen2.5) to download it.");
 
             var mp = new ModelParams(ModelPath)
             {
-                ContextSize  = 2048,
+                ContextSize   = 2048,
                 GpuLayerCount = 0, // CPU-only — works on every Windows machine
             };
-            _weights = LLamaWeights.LoadFromFile(mp);
-            _context = _weights.CreateContext(mp);
+            var weights = LLamaWeights.LoadFromFile(mp);
+            LLamaContext context;
+            try
+            {
+                context = weights.CreateContext(mp);
+            }
+            catch
+            {
+                weights.Dispose();
+                throw;
+            }
+
+            _weights = weights;
+            _context = context;
+            Volatile.Write(ref _loaded, true);
         }
         finally { _loadLock.Release(); }
     }
@@ -111,6 +129,7 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     public async Task<string> Translate(string text, Action<string>? log = null, CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(text)) return text;
         await EnsureLoadedAsync(ct);
 
@@ -197,18 +216,27 @@ internal sealed class LocalLlamaTranslator : IDisposable
             "<|im_end|>\n" +
             "<|im_start|>assistant\n";
 
-        var executor = new InteractiveExecutor(_context!);
-        var sampling = new DefaultSamplingPipeline { Temperature = 0.2f };
-        var inferParams = new InferenceParams
-        {
-            SamplingPipeline = sampling,
-            MaxTokens        = 512,
-            AntiPrompts      = new[] { "<|im_end|>", "<|im_start|>", "<|endoftext|>" }
-        };
-
         var sb = new StringBuilder();
-        await foreach (string token in executor.InferAsync(prompt, inferParams, ct))
-            sb.Append(token);
+        await _inferLock.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var executor = new InteractiveExecutor(_context!);
+            var sampling = new DefaultSamplingPipeline { Temperature = 0.2f };
+            var inferParams = new InferenceParams
+            {
+                SamplingPipeline = sampling,
+                MaxTokens        = 512,
+                AntiPrompts      = new[] { "<|im_end|>", "<|im_start|>", "<|endoftext|>" }
+            };
+
+            await foreach (string token in executor.InferAsync(prompt, inferParams, ct))
+                sb.Append(token);
+        }
+        finally
+        {
+            _inferLock.Release();
+        }
 
         string result = sb.ToString().Trim();
 
@@ -220,8 +248,10 @@ internal sealed class LocalLlamaTranslator : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Volatile.Write(ref _loaded, false);
         _context?.Dispose();
         _weights?.Dispose();
+        _inferLock.Dispose();
         _loadLock.Dispose();
     }
 }

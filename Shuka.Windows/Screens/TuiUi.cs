@@ -4,6 +4,8 @@ using Shuka.Core;
 
 namespace Shuka.Screens;
 
+internal sealed class AppExitException : Exception;
+
 internal readonly record struct NovelPromptInput(
     string Url,
     string? Cover,
@@ -185,6 +187,6 @@ internal static class TuiUi
     public static void ExitApp()
     {
         AnsiConsole.MarkupLine("\n[grey]Goodbye![/]");
-        Environment.Exit(0);
+        throw new AppExitException();
     }
 }
