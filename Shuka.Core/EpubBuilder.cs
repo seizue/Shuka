@@ -212,7 +212,7 @@ public static class EpubBuilder
             ("#0d2137", "#f7971e", "#ffffff"),
         };
         string mainTitle = translate ? titleEn : titleZh;
-        int pick = Math.Abs(mainTitle.GetHashCode()) % palettes.Length;
+        int pick = (int)((uint)mainTitle.GetHashCode() % (uint)palettes.Length);
         var (bg, accent, fg) = palettes[pick];
 
         List<string> titleLines;
@@ -303,6 +303,42 @@ public static class EpubBuilder
         w.Write(content);
     }
 
-    public static string Escape(string s) =>
-        s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+    public static string Escape(string s)
+    {
+        if (string.IsNullOrEmpty(s))
+            return s ?? "";
+
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    sb.Append(c);
+                    sb.Append(s[++i]);
+                }
+                continue;
+            }
+
+            if (char.IsLowSurrogate(c) || !IsValidXmlChar(c))
+                continue;
+
+            switch (c)
+            {
+                case '&': sb.Append("&amp;"); break;
+                case '<': sb.Append("&lt;"); break;
+                case '>': sb.Append("&gt;"); break;
+                case '"': sb.Append("&quot;"); break;
+                default: sb.Append(c); break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static bool IsValidXmlChar(char c) =>
+        c == '\t' || c == '\n' || c == '\r' ||
+        (c >= 0x20 && c <= 0xD7FF) ||
+        (c >= 0xE000 && c <= 0xFFFD);
 }
