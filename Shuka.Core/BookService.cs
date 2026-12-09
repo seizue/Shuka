@@ -120,12 +120,21 @@ public class BookService
                 log?.Invoke($"Fetching complete chapter list: {info.ChapterListUrl}");
                 string listHtml = await _fetcher.FetchAsync(info.ChapterListUrl, log: log, ct: ct,
                     forceBypass: adapter.RequiresCfBypass);
+                if (CloudflareHelper.IsChallenge(listHtml))
+                {
+                    string host = Uri.TryCreate(info.ChapterListUrl, UriKind.Absolute, out var listUri)
+                        ? listUri.Host
+                        : new Uri(indexUrl).Host;
+                    throw new CloudflareExpiredException(host, info.ChapterListUrl, false);
+                }
                 var fullChapters = adapter.ParseChapterList(listHtml, info.ChapterListUrl);
                 if (fullChapters.Count > 0)
                 {
                     info = info with { ChapterUrls = fullChapters };
                 }
             }
+            catch (OperationCanceledException) { throw; }
+            catch (CloudflareExpiredException) { throw; }
             catch (Exception ex)
             {
                 log?.Invoke($"[Warning] Failed to fetch complete chapter list ({ex.Message}), using initial chapters.");
