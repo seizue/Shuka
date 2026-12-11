@@ -27,7 +27,8 @@ public class DownloadManager
     private readonly SemaphoreSlim _queueLock = new(1, 1);
 
     private readonly SemaphoreSlim _saveLock = new(1, 1);
-    private bool _savePending;
+    // 0/1 debounce flag, only ever touched via Interlocked (see SaveQueueAsync).
+    private int _savePending;
     private Guid? _pendingInteractiveCfItemId;
 
     // Tracks which items currently have a retranslate task in flight. Using a live
@@ -59,16 +60,20 @@ public class DownloadManager
 
     public async Task SaveQueueAsync(bool includeExternalBackup = false)
     {
-        if (_savePending) return;
-        _savePending = true;
+        // Atomic check-and-set: a plain `if (_savePending) return; _savePending = true;` lets
+        // concurrent callers all slip through and schedule redundant writes.
+        if (Interlocked.CompareExchange(ref _savePending, 1, 0) != 0) return;
         // Debounce to avoid rapid-fire writes on frequent property updates
         await Task.Delay(500);
-        _savePending = false;
+        Interlocked.Exchange(ref _savePending, 0);
 
         await _saveLock.WaitAsync();
         try
         {
-            var list = Downloads.ToList();
+            // Downloads is an ObservableCollection owned by the UI thread — enumerate it there.
+            var list = MainThread.IsMainThread
+                ? Downloads.ToList()
+                : await MainThread.InvokeOnMainThreadAsync(() => Downloads.ToList());
             string json = JsonSerializer.Serialize(list);
             string path = Path.Combine(FileSystem.AppDataDirectory, "downloads.json");
             await File.WriteAllTextAsync(path, json);
@@ -617,16 +622,9 @@ public class DownloadManager
     {
         if (item == null) return null;
 
-        // If running, pause first
-        if (item.Status is DownloadStatus.Downloading or DownloadStatus.Pending or DownloadStatus.Resuming)
-        {
-            Pause(item);
-            await Task.Delay(600); // Allow active worker loop to observe cancellation & stop cleanly
-        }
-
-        string cacheDir = GetCacheDirectory();
-
 #if ANDROID
+        // Sample EPUB export is not supported on Android. Report this *before* touching the
+        // item's status, otherwise the pause below would leave a running download stuck in Paused.
         await MainThread.InvokeOnMainThreadAsync(async () =>
         {
             var mainPage = Application.Current?.Windows.FirstOrDefault()?.Page;
@@ -638,6 +636,14 @@ public class DownloadManager
         });
         return null;
 #else
+        // If running, pause first
+        if (item.Status is DownloadStatus.Downloading or DownloadStatus.Pending or DownloadStatus.Resuming)
+        {
+            Pause(item);
+            await Task.Delay(600); // Allow active worker loop to observe cancellation & stop cleanly
+        }
+
+        string cacheDir = GetCacheDirectory();
         string checkpointPath = CheckpointService.GetCheckpointPath(
             cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
         int savedCount = CheckpointService.CountSaved(checkpointPath);
@@ -1170,6 +1176,14 @@ public class DownloadManager
 
     public async Task ProcessQueueAsync()
     {
+        // Status/StatusText belong to UI-bound items and Downloads is an ObservableCollection,
+        // so selection and mutation must run on the main thread. Callers include worker threads.
+        if (!MainThread.IsMainThread)
+        {
+            await MainThread.InvokeOnMainThreadAsync(ProcessQueueAsync);
+            return;
+        }
+
         await _queueLock.WaitAsync();
         try
         {
