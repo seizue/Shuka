@@ -369,8 +369,25 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     }
 
     /// <summary>
+    /// True when <paramref name="host"/> belongs to the same site as
+    /// <paramref name="originHost"/> — identical, or differing only by a leading
+    /// "www." — so the origin's cookies may be replayed. Any other host is treated
+    /// as a third party and must not receive those cookies.
+    /// </summary>
+    private static bool IsSameCookieHost(string host, string originHost)
+    {
+        if (string.Equals(host, originHost, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        static string StripWww(string h) =>
+            h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h[4..] : h;
+
+        return string.Equals(StripWww(host), StripWww(originHost), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Makes an HttpClient GET with the given cookie header.
-    /// Handles redirects up to 4 hops while preserving the Cookie header.
+    /// Handles redirects up to 4 hops, replaying the Cookie header only to same-site hops.
     /// Returns null on any error or if the response is still a CF challenge.
     /// </summary>
     private static async Task<string?> TryHttpWithCookiesAsync(
@@ -379,6 +396,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         try
         {
             string currentUrl = url;
+            string originHost = new Uri(url).Host;
             HttpResponseMessage? resp = null;
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -387,7 +405,11 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                 var uri = new Uri(currentUrl);
-                req.Headers.TryAddWithoutValidation("Cookie", cookies);
+                // Only replay the session/CF cookies while the request stays on the
+                // original site. Sending them to a redirect target on a different host
+                // would leak cf_clearance and session cookies to a third party.
+                if (IsSameCookieHost(uri.Host, originHost))
+                    req.Headers.TryAddWithoutValidation("Cookie", cookies);
                 req.Headers.TryAddWithoutValidation("User-Agent",
                     "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");

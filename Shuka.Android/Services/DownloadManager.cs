@@ -243,6 +243,19 @@ public class DownloadManager
                         item.StatusText = "Queued — waiting for slot...";
                         item.ForceRebuild = false;
                     }
+                    else if (item.Status == DownloadStatus.WaitingForCF)
+                    {
+                        // A Cloudflare wait cannot survive an app restart: its
+                        // CookiesRefreshed subscription and 5-minute timeout live only
+                        // inside the running download task, so the item would otherwise
+                        // sit in WaitingForCF forever until the user taps Resume.
+                        // Re-queue it exactly like a manual Resume so it re-enters the
+                        // CF flow and re-arms the notification and timeout.
+                        item.Status       = DownloadStatus.Pending;
+                        item.StatusText   = "Queued — waiting for slot...";
+                        item.CfRetryCount = 0;
+                        item.ForceRebuild = false;
+                    }
                 }
 
                 foreach (var item in list.Where(i => i.Status == DownloadStatus.Pending))
