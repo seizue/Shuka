@@ -628,22 +628,23 @@ public class BookService
 
             var paras = book.Adapter.ExtractChapterText(html);
 
-            // Track consecutive empty (locked) chapters — only stop after 3 in a row
-            // to guard against transient fetch failures aborting the whole download.
-            bool isLocked = paras.Count == 0;
+            // An empty document means every fetch attempt failed (network/power issue).
+            // That is NOT a locked/paywalled chapter, so it must not feed the paywall
+            // detector — otherwise a run of network failures aborts the download as
+            // "locked" (Noveldex) or is silently dropped (other adapters).
+            bool fetchFailed = string.IsNullOrWhiteSpace(html);
+
+            // A chapter is locked/paywalled when the page fetched successfully but yielded
+            // no readable text. Track consecutive locks — only stop after 3 in a row to
+            // guard against a transient extraction glitch aborting the whole download.
+            bool isLocked = paras.Count == 0 && !fetchFailed;
             if (isLocked)
             {
                 consecutiveLockedCount++;
                 if (consecutiveLockedCount == 1) firstLockedChapterNumber = i + 1;
 
-                if (string.IsNullOrWhiteSpace(html))
-                {
-                    log?.Invoke($"[Warning] Chapter {i + 1} HTML was empty — skipping...");
-                }
-                else if (!book.Adapter.StopOnFirstLockedChapter)
-                {
+                if (!book.Adapter.StopOnFirstLockedChapter)
                     log?.Invoke($"[Notice] Chapter {i + 1} had no readable content ({html.Length}b HTML) — skipping...");
-                }
             }
             else
             {
@@ -668,6 +669,23 @@ public class BookService
             }
 
             if (isLocked) continue;
+
+            if (fetchFailed)
+            {
+                // Never silently drop a chapter: keep it as a visible placeholder so the
+                // EPUB is not missing pages, and tell the reader to re-download. The
+                // chapter is deliberately NOT checkpointed so a retry re-fetches it.
+                log?.Invoke($"[Warning] Chapter {i + 1} could not be downloaded after 5 attempts — inserting placeholder.");
+                results.Add((i + 1, ch.Title,
+                    "[This chapter could not be downloaded due to repeated network errors. Re-download to try again.]"));
+                progress?.Report(new ProgressEventArgs
+                {
+                    Current = i + 1,
+                    Total   = total,
+                    Message = $"Chapter {i + 1} unavailable (network error) — continuing..."
+                });
+                continue;
+            }
 
             string chapterTitle = ch.Title;
             string text = "";
@@ -758,10 +776,10 @@ public class BookService
             }
         }
 
-        if (lockedFromChapter == null && consecutiveLockedCount > 0 && book.Adapter.StopOnFirstLockedChapter)
-        {
-            lockedFromChapter = firstLockedChapterNumber;
-        }
+        // Lock detection requires the same ≥3-consecutive run the in-loop guard enforces.
+        // A short 1–2 chapter tail is not reliable evidence of a paywall — the old check
+        // here fired on any trailing run (>0) and fabricated a bogus "locked" notice page
+        // for downloads that merely ended with a couple of empty/failed chapters.
 
         return (results, lockedFromChapter);
     }
