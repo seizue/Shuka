@@ -30,6 +30,12 @@ public class DownloadManager
     private bool _savePending;
     private Guid? _pendingInteractiveCfItemId;
 
+    // Tracks which items currently have a retranslate task in flight. Using a live
+    // set (instead of only the item Status) lets a retranslate that was cut short
+    // by a frozen/killed process be retried, while still preventing double-starts.
+    private readonly object _retranslateGate = new();
+    private readonly HashSet<Guid> _retranslating = new();
+
     private DownloadManager()
     {
         Downloads.CollectionChanged += (s, e) =>
@@ -831,8 +837,19 @@ public class DownloadManager
     /// <summary>Retranslates only the chapters that failed in a completed download.</summary>
     public void RetranslateFailedChapters(DownloadItem item)
     {
-        if (item.Status is DownloadStatus.Downloading or DownloadStatus.Resuming)
+        // Only finished items (completed/failed/cancelled) can be retranslated — this
+        // guarantees we never overlap with a download that is still queued or running.
+        if (!item.IsFinished)
             return;
+
+        // Prevent two retranslates for the same item running at once, but allow a
+        // retry when a previous run is no longer in flight (e.g. it was frozen or
+        // killed while the item was stuck showing "Resuming").
+        lock (_retranslateGate)
+        {
+            if (!_retranslating.Add(item.Id))
+                return;
+        }
 
         Translator.ClearGoogleRateLimit();
         item.Status = DownloadStatus.Resuming;
@@ -842,17 +859,23 @@ public class DownloadManager
 
     private async Task ProcessRetranslateAsync(DownloadItem item)
     {
-        string cacheDir = GetCacheDirectory();
-        string? checkpointPath = CheckpointService.GetCheckpointPath(
-            cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-        item.Cts = new CancellationTokenSource();
-        var ct = item.Cts.Token;
-
         void Log(string msg) =>
             item.AppendLog(msg);
 
         try
         {
+            string cacheDir = GetCacheDirectory();
+            string? checkpointPath = CheckpointService.GetCheckpointPath(
+                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+            item.Cts = new CancellationTokenSource();
+            var ct = item.Cts.Token;
+
+#if ANDROID
+            // Run under the same foreground service/wake-lock as downloads so the task
+            // keeps running when the app is backgrounded or the screen turns off.
+            DownloadForegroundService.Start();
+#endif
+
             var service = new BookService(new WebViewCloudflareBypass());
             var book = await service.GatherBookInfo(item.Url, item.Chapters, item.CoverUrl, Log, ct, item.ChapterFrom);
 
@@ -905,6 +928,13 @@ public class DownloadManager
                             item.StatusText = p.Message ?? $"Retranslating {p.Current}/{p.Total}...";
                             if (p.Total > 0) item.Progress = (double)p.Current / p.Total;
                         });
+
+#if ANDROID
+                        DownloadForegroundService.UpdateProgress(
+                            !string.IsNullOrWhiteSpace(item.Title) && item.Title != "Loading..." ? item.Title : "Shuka",
+                            p.Current,
+                            p.Total);
+#endif
                     });
 
                     var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
@@ -934,7 +964,11 @@ public class DownloadManager
                             string chStr = item.FailedChapters.Count == 1
                                 ? $"Ch {item.FailedChapters[0]}"
                                 : (item.FailedChapters.Count <= 3 ? $"Ch {string.Join(", ", item.FailedChapters)}" : $"{remaining} ch");
-                            item.StatusText = $"Done ({chStr} untranslated — tap to retry)";
+                            // resolved == 0 means nothing could be translated this run
+                            // (e.g. endpoints rate-limited) — say so instead of implying success.
+                            item.StatusText = resolved == 0
+                                ? $"Retranslate failed ({chStr} still untranslated — tap to retry)"
+                                : $"Done ({chStr} untranslated — tap to retry)";
                         }
                         item.Status = DownloadStatus.Completed;
                     });
@@ -956,10 +990,17 @@ public class DownloadManager
                 }
             }
 
-            // If no checkpoint, enqueue normal processing
-            item.Status = DownloadStatus.Pending;
-            item.StatusText = "Queued";
-            _ = ProcessQueueAsync();
+            // No failed chapters were found to retranslate. Do NOT silently restart the
+            // whole download — report it and leave the item completed/retryable instead.
+            Log("Retranslate skipped: no failed chapters found in the checkpoint.");
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                item.Status = DownloadStatus.Completed;
+                item.StatusText = item.HasFailedChapters
+                    ? "Retranslate unavailable (checkpoint missing — tap to retry)"
+                    : "Nothing to retranslate";
+            });
+            await HistoryService.Instance.AddAsync(item);
         }
         catch (OperationCanceledException)
         {
@@ -977,6 +1018,20 @@ public class DownloadManager
                 item.Status = DownloadStatus.Completed;
                 item.StatusText = $"Retranslate failed: {ex.Message}";
             });
+        }
+        finally
+        {
+            lock (_retranslateGate)
+                _retranslating.Remove(item.Id);
+
+#if ANDROID
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                // Only tear the foreground service down once nothing else is running.
+                if (!Downloads.Any(d => d.IsRunning))
+                    DownloadForegroundService.Stop();
+            });
+#endif
         }
     }
 

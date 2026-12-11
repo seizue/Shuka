@@ -720,7 +720,10 @@ public class Translator : ITextTranslator
         for (int i = 0; i < parts.Count; i++)
         {
             string? r = await CallMyMemoryChunk(parts[i].Text, ct);
-            if (r == null) return null;
+            // A single unmatched/echoed segment must not discard the whole chunk.
+            // Keep the original segment; the caller still validates the combined
+            // result for leftover Chinese before accepting it.
+            r ??= parts[i].Text;
 
             if (i > 0)
             {
@@ -869,22 +872,56 @@ public class Translator : ITextTranslator
 
         string json = await resp.Content.ReadAsStringAsync(cts.Token);
         using var jdoc = JsonDocument.Parse(json);
+        var root = jdoc.RootElement;
 
-        int responseStatus = jdoc.RootElement
-            .GetProperty("responseStatus")
-            .GetInt32();
+        // MyMemory returns responseStatus as a JSON number on success (e.g. 200),
+        // but as a JSON *string* on errors (e.g. "403"/"429"). Parse both shapes.
+        int responseStatus = ReadMyMemoryStatus(root);
 
         if (responseStatus != 200)
-            throw new Exception($"MyMemory status {responseStatus}");
+            throw new Exception($"MyMemory status {responseStatus}{ReadMyMemoryDetail(root)}");
 
-        string? result = jdoc.RootElement
-            .GetProperty("responseData")
+        string? result = root.GetProperty("responseData")
             .GetProperty("translatedText")
             .GetString();
+
+        // Guard against quota/limit notices that sometimes arrive with status 200.
+        if (result != null && result.StartsWith("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase))
+            throw new Exception("MyMemory daily quota exceeded");
 
         return !string.IsNullOrWhiteSpace(result) &&
                !string.Equals(result.Trim(), chunk.Trim(), StringComparison.Ordinal)
             ? result
             : null;
+    }
+
+    /// <summary>
+    /// Reads MyMemory's <c>responseStatus</c>, which is a JSON number on success but a
+    /// JSON string on error responses. Returns -1 when it cannot be parsed.
+    /// </summary>
+    private static int ReadMyMemoryStatus(JsonElement root)
+    {
+        if (!root.TryGetProperty("responseStatus", out var status))
+            return -1;
+
+        return status.ValueKind switch
+        {
+            JsonValueKind.Number => status.TryGetInt32(out int n) ? n : -1,
+            JsonValueKind.String => int.TryParse(status.GetString(), out int s) ? s : -1,
+            _ => -1
+        };
+    }
+
+    /// <summary>Returns MyMemory's human-readable <c>responseDetails</c> (or translatedText) for a failed request.</summary>
+    private static string ReadMyMemoryDetail(JsonElement root)
+    {
+        string? detail = null;
+        if (root.TryGetProperty("responseDetails", out var rd) && rd.ValueKind == JsonValueKind.String)
+            detail = rd.GetString();
+        if (string.IsNullOrWhiteSpace(detail) &&
+            root.TryGetProperty("responseData", out var rdata) &&
+            rdata.TryGetProperty("translatedText", out var tt) && tt.ValueKind == JsonValueKind.String)
+            detail = tt.GetString();
+        return string.IsNullOrWhiteSpace(detail) ? "" : $": {detail}";
     }
 }
