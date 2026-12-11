@@ -25,6 +25,9 @@ args = argsList.ToArray();
 // Load translator engine preference (persisted in %LocalAppData%\Shuka\translator-settings.json)
 var translatorSettings = TranslatorSettings.Load();
 
+// Apply any user-configured translation API keys (BYOK) to the shared core translator.
+translatorSettings.Apply();
+
 // Background release check (non-blocking; notice is stored and rendered safely by TUI/CLI).
 ReleaseUpdateService.StartBackgroundCheck();
 

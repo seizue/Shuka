@@ -1590,7 +1590,7 @@ public class DownloadManager
     private static bool HasLegacyStorageWriteAccess()
     {
 #if ANDROID
-        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.R)
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
             return global::Android.OS.Environment.IsExternalStorageManager;
         return true;
 #else
