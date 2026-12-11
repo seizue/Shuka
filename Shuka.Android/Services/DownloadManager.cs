@@ -1151,7 +1151,12 @@ public class DownloadManager
 #if ANDROID
             if (!item.ForceRebuild)
             {
-                bool adopted = TryAdoptExistingEpub(item);
+                // RunAsync executes on a thread-pool thread (Task.Run), but
+                // TryAdoptExistingEpub mutates bound properties (Title, Status,
+                // Progress...). Marshal to the UI thread so PropertyChanged
+                // fires there, matching the rest of the pipeline.
+                bool adopted = false;
+                await MainThread.InvokeOnMainThreadAsync(() => adopted = TryAdoptExistingEpub(item));
                 if (adopted)
                 {
                     System.Diagnostics.Debug.WriteLine(
@@ -1161,7 +1166,7 @@ public class DownloadManager
             }
 #endif
 
-            item.Status     = DownloadStatus.Downloading;
+            await MainThread.InvokeOnMainThreadAsync(() => item.Status = DownloadStatus.Downloading);
 
             bool interactiveCf = item.ForceInteractiveCf;
             item.ForceInteractiveCf = false;
