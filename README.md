@@ -43,6 +43,23 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 **Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI or Browser Translate as unlimited fallback engines, and writes each chapter to disk as it completes so progress is never lost on interruption. 
 
+## BYOK (Bring Your Own Key)
+
+Shuka supports **BYOK** — supply your own API key and use your own translation engine instead of the free scrapers. Supported providers:
+
+| Provider | Notes |
+|----------|-------|
+| **DeepL** | Free keys (`:fx` suffix) use `api-free.deepl.com` automatically |
+| **Azure Translator** | Region can be configured alongside the key |
+| **OpenAI (ChatGPT)** | Model override supported |
+| **Anthropic Claude** | Model override supported |
+| **Google Gemini** | Model override supported |
+
+Your key is used first; if it is rate-limited or its quota is exhausted, Shuka automatically falls back to the free engines so downloads never stall. Keys are stored locally on your device and never leave it except for the translation calls themselves.
+
+- **Windows:** open `Settings → Translation Engine → Use BYOK API key`, pick a provider, then `Manage API keys` to enter keys and model overrides.
+- **Android:** `Settings → Translation → API keys` to enter keys, then pick the provider under engine selection.
+
 ## Building from source
 
 Requires [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) (Windows CLI) and [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (Android / MAUI).
