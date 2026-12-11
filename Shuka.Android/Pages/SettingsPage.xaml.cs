@@ -1,5 +1,6 @@
 using Shuka.Android.Behaviors;
 using Shuka.Android.Services;
+using Shuka.Core;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -38,6 +39,7 @@ public partial class SettingsPage : ContentPage
                 RefreshRadios(App.CurrentTheme);
                 RefreshDownloadPath();
                 RefreshUpdateSection();
+                RefreshTranslationSection();
             });
         });
         
@@ -49,6 +51,217 @@ public partial class SettingsPage : ContentPage
         RootGrid.Opacity      = 1;
         RootGrid.TranslationY = 0;
         await Task.CompletedTask;
+    }
+
+    // ── Translation (bring-your-own-key) ──────────────────────────────────────
+
+    // Preference order when the engine is Auto: the first provider that has a key wins.
+    private static readonly TranslationEngine[] AutoOrder =
+    [
+        TranslationEngine.DeepL, TranslationEngine.Azure, TranslationEngine.OpenAI,
+        TranslationEngine.Claude, TranslationEngine.Gemini
+    ];
+
+    private TranslationEngine _selectedEngine = TranslationEngine.Auto;
+    private bool _isEngineSheetOpen;
+
+    private void RefreshTranslationSection()
+    {
+        _selectedEngine = TranslationSettings.Engine;
+
+        SelectedEngineLabel.Text = EngineDisplayName(_selectedEngine);
+
+        DeepLKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.DeepL);
+        AzureKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.Azure);
+        AzureRegionEntry.Text = TranslationSettings.AzureRegion;
+        OpenAiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.OpenAI);
+        ClaudeKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Claude);
+        GeminiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Gemini);
+
+        OpenAiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.OpenAI);
+        ClaudeModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Claude);
+        GeminiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Gemini);
+
+        RefreshEngineRadios();
+        UpdateTranslationStatus();
+    }
+
+    private static string EngineDisplayName(TranslationEngine engine) => engine switch
+    {
+        TranslationEngine.DeepL  => "DeepL",
+        TranslationEngine.Azure  => "Azure Translator",
+        TranslationEngine.OpenAI => "OpenAI (ChatGPT)",
+        TranslationEngine.Claude => "Claude",
+        TranslationEngine.Gemini => "Gemini",
+        TranslationEngine.Free   => "Free (Google / Bing / MyMemory)",
+        _                        => "Auto"
+    };
+
+    private static bool HasKey(TranslationEngine provider)
+        => !string.IsNullOrWhiteSpace(TranslationSettings.GetKey(provider));
+
+    private void RefreshEngineRadios()
+    {
+        var on     = (string)Application.Current!.Resources["IconRadioOn"];
+        var off    = (string)Application.Current.Resources["IconRadioOff"];
+        var accent = (Color)Application.Current.Resources["Accent"];
+        var muted  = (Color)Application.Current.Resources["TextMuted"];
+
+        void Set(Label label, TranslationEngine engine)
+        {
+            bool selected = _selectedEngine == engine;
+            label.Text      = selected ? on : off;
+            label.TextColor = selected ? accent : muted;
+        }
+
+        Set(EngineRadioAuto,   TranslationEngine.Auto);
+        Set(EngineRadioDeepL,  TranslationEngine.DeepL);
+        Set(EngineRadioAzure,  TranslationEngine.Azure);
+        Set(EngineRadioOpenAI, TranslationEngine.OpenAI);
+        Set(EngineRadioClaude, TranslationEngine.Claude);
+        Set(EngineRadioGemini, TranslationEngine.Gemini);
+        Set(EngineRadioFree,   TranslationEngine.Free);
+    }
+
+    private void UpdateTranslationStatus()
+    {
+        string active;
+
+        if (_selectedEngine == TranslationEngine.Free)
+        {
+            active = "Free — Google / Bing / MyMemory";
+        }
+        else if (_selectedEngine == TranslationEngine.Auto)
+        {
+            TranslationEngine? first = null;
+            foreach (var provider in AutoOrder)
+            {
+                if (HasKey(provider)) { first = provider; break; }
+            }
+            active = first is { } f
+                ? $"Auto — {EngineDisplayName(f)}"
+                : "Auto — free engines (Google / Bing / MyMemory)";
+        }
+        else
+        {
+            active = HasKey(_selectedEngine)
+                ? EngineDisplayName(_selectedEngine)
+                : $"{EngineDisplayName(_selectedEngine)} — no key set, using free engines";
+        }
+
+        TranslationStatusLabel.Text = $"Active: {active}";
+    }
+
+    // ── Translation engine dropdown sheet ─────────────────────────────────────
+
+    private void OnEngineRowTapped(object sender, TappedEventArgs e) => _ = ShowEngineSheetAsync();
+
+    private async Task ShowEngineSheetAsync()
+    {
+        if (_isEngineSheetOpen) return;
+        _isEngineSheetOpen = true;
+
+        RefreshEngineRadios();
+
+        // Sit the sheet above the persistent tab bar / system nav bar, and cap the
+        // option list to the space actually visible above it so the last row is reachable.
+        double bottomInset = 16;
+#if ANDROID
+        if (MainActivity.Instance is { } activity)
+            bottomInset = Math.Max(bottomInset, activity.GetOverlayBottomInsetDip(14));
+#endif
+        EngineSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+
+        // ~150 dip covers the sheet header + paddings; the remainder is the scrollable area.
+        double maxOptions = Height - bottomInset - 150;
+        EngineSheetScroll.MaximumHeightRequest = Math.Clamp(maxOptions, 160, 560);
+
+        EngineSheetOverlay.IsVisible = true;
+        EngineSheetOverlay.Opacity   = 0;
+        EngineSheet.Opacity          = 0;
+        EngineSheet.TranslationY     = 28;
+
+        await Task.WhenAll(
+            EngineSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            EngineSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            EngineSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideEngineSheetAsync()
+    {
+        if (!_isEngineSheetOpen) return;
+        _isEngineSheetOpen = false;
+
+        await Task.WhenAll(
+            EngineSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            EngineSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            EngineSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        EngineSheetOverlay.IsVisible = false;
+    }
+
+    private void OnEngineSheetOverlayTapped(object sender, TappedEventArgs e) => _ = HideEngineSheetAsync();
+
+    private void OnEngineSheetTapped(object sender, TappedEventArgs e) { /* swallow */ }
+
+    private void OnEngineSheetCloseTapped(object sender, TappedEventArgs e) => _ = HideEngineSheetAsync();
+
+    private void OnEngineOptionTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is Element element &&
+            Enum.TryParse<TranslationEngine>(element.ClassId, out var engine))
+        {
+            _selectedEngine = engine;
+            SelectedEngineLabel.Text = EngineDisplayName(engine);
+            RefreshEngineRadios();
+            UpdateTranslationStatus();
+        }
+        _ = HideEngineSheetAsync();
+    }
+
+    // ── API keys (expandable) ─────────────────────────────────────────────────
+
+    private async void OnToggleKeysTapped(object sender, TappedEventArgs e)
+    {
+        KeysSection.IsVisible = !KeysSection.IsVisible;
+        KeysChevron.Text      = KeysSection.IsVisible ? "\uE316" : "\uE313";
+
+        if (KeysSection.IsVisible)
+        {
+            KeysSection.Opacity = 0;
+            await KeysSection.FadeToAsync(1, 160, Easing.CubicOut);
+        }
+    }
+
+    private async void OnSaveTranslationApiTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is Grid grid)
+        {
+            await grid.ScaleToAsync(0.98, 80, Easing.CubicOut);
+            await grid.ScaleToAsync(1.0, 80, Easing.CubicOut);
+        }
+
+        var keys = new Dictionary<TranslationEngine, string>
+        {
+            [TranslationEngine.DeepL]  = DeepLKeyEntry.Text ?? "",
+            [TranslationEngine.Azure]  = AzureKeyEntry.Text ?? "",
+            [TranslationEngine.OpenAI] = OpenAiKeyEntry.Text ?? "",
+            [TranslationEngine.Claude] = ClaudeKeyEntry.Text ?? "",
+            [TranslationEngine.Gemini] = GeminiKeyEntry.Text ?? ""
+        };
+
+        var models = new Dictionary<TranslationEngine, string>
+        {
+            [TranslationEngine.OpenAI] = OpenAiModelEntry.Text ?? "",
+            [TranslationEngine.Claude] = ClaudeModelEntry.Text ?? "",
+            [TranslationEngine.Gemini] = GeminiModelEntry.Text ?? ""
+        };
+
+        TranslationSettings.Save(_selectedEngine, keys, models, AzureRegionEntry.Text ?? "");
+
+        UpdateTranslationStatus();
+
+        await DisplayAlertAsync("Translation",
+            "Settings saved. They will be used for your next translation.", "OK");
     }
 
     // ── Theme ─────────────────────────────────────────────────────────────────
