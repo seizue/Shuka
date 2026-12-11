@@ -182,12 +182,14 @@ public class BookService
 
     public Task<string> ProcessBook(BookInfo book, string outputPath,
         IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
-        CancellationToken ct = default, string? checkpointPath = null, bool translate = true) =>
-        ProcessBook(book, _ => outputPath, progress, log, ct, checkpointPath, translate);
+        CancellationToken ct = default, string? checkpointPath = null, bool translate = true,
+        bool keepCheckpointOnSuccess = false) =>
+        ProcessBook(book, _ => outputPath, progress, log, ct, checkpointPath, translate, keepCheckpointOnSuccess);
 
     public async Task<string> ProcessBook(BookInfo book, Func<BookInfo, string> resolveOutputPath,
         IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
-        CancellationToken ct = default, string? checkpointPath = null, bool translate = true)
+        CancellationToken ct = default, string? checkpointPath = null, bool translate = true,
+        bool keepCheckpointOnSuccess = false)
     {
         translate = ShouldTranslate(book.IndexUrl, translate);
         ct.ThrowIfCancellationRequested();
@@ -272,8 +274,11 @@ public class BookService
         BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
             chapters, coverBytes, coverMime, translate, lockedFromChapter, log);
 
-        // Delete checkpoint on full success — keep it if chapters failed so user can retranslate
-        if (checkpointPath != null && LastTranslationFailures.Count == 0)
+        // Delete checkpoint on full success — keep it if chapters failed so user can retranslate.
+        // Callers that copy the built EPUB to a separate (possibly permission-restricted) location
+        // pass keepCheckpointOnSuccess:true and delete it themselves once the copy has succeeded,
+        // so a failed save can still be regenerated without re-downloading.
+        if (!keepCheckpointOnSuccess && checkpointPath != null && LastTranslationFailures.Count == 0)
             CheckpointService.Delete(checkpointPath);
 
         return outputPath;
@@ -377,7 +382,8 @@ public class BookService
         string? checkpointPath = null,
         IProgress<ProgressEventArgs>? progress = null,
         Action<string>? log = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool keepCheckpointOnSuccess = false)
     {
         book ??= LastBook;
         chapters ??= LastChapters;
@@ -477,7 +483,7 @@ public class BookService
             BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
                 chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", true, LastLockedFromChapter, log);
 
-            if (LastTranslationFailures.Count == 0 && checkpointPath != null)
+            if (LastTranslationFailures.Count == 0 && checkpointPath != null && !keepCheckpointOnSuccess)
             {
                 CheckpointService.Delete(checkpointPath);
             }

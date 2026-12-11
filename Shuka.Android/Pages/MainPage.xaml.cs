@@ -10,7 +10,18 @@ public partial class MainPage : ContentPage
 {
     public static MainPage? Instance { get; private set; }
 
-    private TaskCompletionSource<bool>? _fileAccessSheetTcs;
+    /// <summary>Outcome of the first-launch file-access prompt.</summary>
+    public enum FileAccessChoice
+    {
+        /// <summary>Open the SAF folder picker (no storage permission required).</summary>
+        ChooseFolder,
+        /// <summary>Send the user to the All Files Access system settings page.</summary>
+        OpenSettings,
+        /// <summary>Dismiss and continue without choosing.</summary>
+        Skip,
+    }
+
+    private TaskCompletionSource<FileAccessChoice>? _fileAccessSheetTcs;
     private readonly DiscoverService _discoverService;
     private readonly DiscoverSourcesController _sourcesController;
     private readonly DiscoverSearchController _searchController;
@@ -515,9 +526,9 @@ public partial class MainPage : ContentPage
 
     // ── File Access Required bottom sheet ────────────────────────────────────
 
-    public async Task<bool> ShowFileAccessRequiredSheetAsync()
+    public async Task<FileAccessChoice> ShowFileAccessRequiredSheetAsync()
     {
-        _fileAccessSheetTcs = new TaskCompletionSource<bool>();
+        _fileAccessSheetTcs = new TaskCompletionSource<FileAccessChoice>();
 
 #if ANDROID
         if (MainActivity.Instance is { } activity)
@@ -551,24 +562,30 @@ public partial class MainPage : ContentPage
     private async void OnFileAccessSheetOverlayTapped(object sender, TappedEventArgs e)
     {
         await HideFileAccessSheetAsync();
-        _fileAccessSheetTcs?.TrySetResult(false);
+        _fileAccessSheetTcs?.TrySetResult(FileAccessChoice.Skip);
     }
 
     private async void OnFileAccessSheetCloseTapped(object sender, TappedEventArgs e)
     {
         await HideFileAccessSheetAsync();
-        _fileAccessSheetTcs?.TrySetResult(false);
+        _fileAccessSheetTcs?.TrySetResult(FileAccessChoice.Skip);
+    }
+
+    private async void OnFileAccessChooseFolderTapped(object sender, TappedEventArgs e)
+    {
+        await HideFileAccessSheetAsync();
+        _fileAccessSheetTcs?.TrySetResult(FileAccessChoice.ChooseFolder);
     }
 
     private async void OnFileAccessOpenSettingsTapped(object sender, TappedEventArgs e)
     {
         await HideFileAccessSheetAsync();
-        _fileAccessSheetTcs?.TrySetResult(true);
+        _fileAccessSheetTcs?.TrySetResult(FileAccessChoice.OpenSettings);
     }
 
     private async void OnFileAccessSkipTapped(object sender, TappedEventArgs e)
     {
         await HideFileAccessSheetAsync();
-        _fileAccessSheetTcs?.TrySetResult(false);
+        _fileAccessSheetTcs?.TrySetResult(FileAccessChoice.Skip);
     }
 }

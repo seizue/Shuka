@@ -682,7 +682,7 @@
                            HorizontalOptions="Center" />
 
                     <!-- Body text -->
-                    <Label Text="Shuka needs All Files Access to save EPUBs to your Downloads folder."
+                    <Label Text="Pick a folder for your EPUBs. Choosing a folder needs no extra permission — Shuka saves there directly. Or grant All Files Access to use Downloads/Shuka."
                            FontSize="13"
                            TextColor="{DynamicResource TextSecondary}"
                            LineBreakMode="WordWrap"
@@ -691,10 +691,27 @@
                     <!-- Buttons -->
                     <VerticalStackLayout Spacing="10">
 
-                        <!-- Open Settings button -->
-                        <Border x:Name="FileAccessOpenSettingsBtn"
+                        <!-- Choose Folder button (SAF — no permission required) -->
+                        <Border x:Name="FileAccessChooseFolderBtn"
                                 BackgroundColor="{DynamicResource AccentContainer}"
                                 Stroke="{DynamicResource AccentLight}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,14">
+                            <Label Text="Choose Folder"
+                                   FontSize="14"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnFileAccessChooseFolderTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Open Settings button -->
+                        <Border x:Name="FileAccessOpenSettingsBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
                                 StrokeThickness="1"
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,14">

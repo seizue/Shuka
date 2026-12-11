@@ -847,6 +847,66 @@ public class DownloadManager
         return failed;
     }
 
+    /// <summary>
+    /// True when a chapter checkpoint still exists for this item, meaning the EPUB can be
+    /// regenerated locally without re-downloading or re-translating anything.
+    /// </summary>
+    public bool HasRegeneratableCheckpoint(DownloadItem item)
+    {
+        if (item == null || string.IsNullOrWhiteSpace(item.Url)) return false;
+        try
+        {
+            string cp = CheckpointService.GetCheckpointPath(
+                GetCacheDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+            return File.Exists(cp);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Rebuilds the EPUB from the already-downloaded/translated checkpoint chapters and saves
+    /// it to the output folder. No chapter is fetched or translated again — chapters already in
+    /// the checkpoint are skipped, so this recovers a download whose EPUB could not be written
+    /// (e.g. a storage-permission failure) without starting over. Only the book's index page and
+    /// cover image are re-fetched.
+    /// </summary>
+    public void RegenerateEpub(DownloadItem item)
+    {
+        if (item == null || !item.IsFinished) return;
+
+        if (!HasRegeneratableCheckpoint(item))
+        {
+            _ = MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                var page = Application.Current?.Windows.FirstOrDefault()?.Page;
+                if (page != null)
+                    await page.DisplayAlertAsync(
+                        "Cannot Regenerate EPUB",
+                        "The saved chapters for this novel are no longer available on this device.\n\n" +
+                        "Please redownload the novel to generate the EPUB again.",
+                        "OK");
+            });
+            return;
+        }
+
+        Translator.ClearGoogleRateLimit();
+
+        // Re-enqueue through the normal pipeline: every chapter is already in the checkpoint so
+        // DownloadChapters skips them all and only the EPUB build + save runs. ForceRebuild makes
+        // sure we actually rebuild instead of adopting an existing file.
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            item.Cts             = new CancellationTokenSource();
+            item.ForceRebuild    = true;
+            item.Progress        = 0;
+            item.UntranslatedCount = 0;
+            item.FailedChapters  = new List<int>();
+            item.StatusText      = "Regenerating EPUB from saved chapters...";
+            item.Status          = DownloadStatus.Pending;
+            _ = ProcessQueueAsync();
+        });
+    }
+
     /// <summary>Retranslates only the chapters that failed in a completed download.</summary>
     public void RetranslateFailedChapters(DownloadItem item)
     {
@@ -951,7 +1011,8 @@ public class DownloadManager
                     });
 
                     var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
-                        book, chapters, tempPath, checkpointPath, progress, Log, ct);
+                        book, chapters, tempPath, checkpointPath, progress, Log, ct,
+                        keepCheckpointOnSuccess: true);
 
                     string finalName = BuildOutputBaseName(book, item);
 
@@ -960,6 +1021,11 @@ public class DownloadManager
                     string finalPath = resolved > 0 && File.Exists(tempPath)
                         ? await CopyToOutputAsync(tempPath, finalName, ct, overwrite: true)
                         : item.EpubPath ?? "";
+
+                    // Delete the checkpoint only once the rebuilt EPUB is safely on disk, so a
+                    // failed save can still be regenerated without re-downloading.
+                    if (resolved > 0 && remaining == 0 && checkpointPath != null)
+                        CheckpointService.Delete(checkpointPath);
                     if (!string.IsNullOrEmpty(finalPath))
                         item.EpubPath = finalPath;
                     item.UntranslatedCount = remaining;
@@ -1255,8 +1321,12 @@ public class DownloadManager
             string epubPath = "";
             try
             {
+                // keepCheckpointOnSuccess:true — the chapter checkpoint is only deleted below,
+                // AFTER the EPUB has been copied to the output folder. If the copy fails (e.g. a
+                // storage-permission error) the checkpoint survives so the EPUB can be regenerated
+                // via "Regenerate EPUB" without re-downloading or re-translating anything.
                 epubPath = await service.ProcessBook(book, tempPath, progress, Log, ct,
-                    checkpointPath, item.Translate);
+                    checkpointPath, item.Translate, keepCheckpointOnSuccess: true);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -1270,6 +1340,11 @@ public class DownloadManager
             // Copy from cache to the user's chosen output folder via SAF.
             // Always overwrite so a re-download of the same range/mode replaces any stale file.
             string finalPath = await CopyToOutputAsync(epubPath, finalName, ct, overwrite: true);
+
+            // The EPUB is now safely on disk — drop the checkpoint (unless some chapters failed
+            // to translate, in which case it is kept so they can be retranslated later).
+            if (checkpointPath != null && service.LastTranslationFailures.Count == 0)
+                CheckpointService.Delete(checkpointPath);
 
             Log($"Saved: {finalPath}");
 
@@ -1494,6 +1569,22 @@ public class DownloadManager
     }
 
     /// <summary>
+    /// True when the app may write to public storage paths directly (legacy write access).
+    /// On Android 11+ this requires All Files Access (MANAGE_EXTERNAL_STORAGE); without it,
+    /// files must be written through SAF (DocumentsContract) instead.
+    /// </summary>
+    private static bool HasLegacyStorageWriteAccess()
+    {
+#if ANDROID
+        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.R)
+            return global::Android.OS.Environment.IsExternalStorageManager;
+        return true;
+#else
+        return true;
+#endif
+    }
+
+    /// <summary>
     /// Copies the EPUB from the app cache to the user's chosen output folder.
     /// On Android uses SAF DocumentsContract when a tree URI is set so scoped
     /// storage restrictions are bypassed. Falls back to a plain File.Move on
@@ -1530,9 +1621,11 @@ public class DownloadManager
                         }
                     }
                 }
-                else
+                else if (HasLegacyStorageWriteAccess())
                 {
                     // Overwrite mode (retranslate): overwrite existing on-disk copy directly.
+                    // Only safe with legacy write access — under scoped storage this raw File.Move
+                    // throws EACCES, so fall through to the SAF document path below instead.
                     foreach (string searchDir in Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
                     {
                         string fsPath = Path.Combine(searchDir, fileName);

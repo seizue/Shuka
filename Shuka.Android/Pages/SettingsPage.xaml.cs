@@ -2,12 +2,6 @@ using Shuka.Android.Behaviors;
 using Shuka.Android.Services;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-#if ANDROID
-using Android.OS;
-using Android.Provider;
-using Android.Content;
-using AndroidUri = Android.Net.Uri;
-#endif
 
 namespace Shuka.Android.Pages;
 
@@ -170,27 +164,8 @@ public partial class SettingsPage : ContentPage
         await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
 
 #if ANDROID
-        if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
-        {
-#pragma warning disable CA1416
-            if (!global::Android.OS.Environment.IsExternalStorageManager)
-            {
-                bool proceed = await DisplayAlertAsync(
-                    "Storage Permission Required",
-                    "Shuka needs 'All Files Access' to save EPUBs to a custom folder. " +
-                    "You'll be taken to the system settings to grant this.",
-                    "Open Settings", "Cancel");
-
-                if (!proceed) return;
-
-                var intent = new Intent(Settings.ActionManageAllFilesAccessPermission);
-                global::Android.App.Application.Context.StartActivity(
-                    intent.AddFlags(ActivityFlags.NewTask));
-#pragma warning restore CA1416
-                return;
-            }
-        }
-
+        // The SAF folder picker writes through DocumentsContract, so it needs no
+        // storage permission at all on Android 11+ — no need to gate it behind All Files Access.
         if (MainActivity.Instance is { } activity)
         {
             var treeUri = await activity.PickFolderAsync();

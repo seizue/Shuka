@@ -318,30 +318,54 @@ public class MainActivity : MauiAppCompatActivity
 
                 await Task.Delay(1200);
 
-                bool openSettings = false;
+                // All Files Access is not granted. The SAF folder picker writes through
+                // DocumentsContract and needs no storage permission on Android 11+, so offer
+                // it as the primary option rather than pushing the user into system settings.
+                Pages.MainPage.FileAccessChoice choice = Pages.MainPage.FileAccessChoice.Skip;
                 await MainThread.InvokeOnMainThreadAsync(async () =>
                 {
                     var page = Microsoft.Maui.Controls.Application.Current?.Windows
                                    .FirstOrDefault()?.Page;
                     if (page is Pages.MainPage mainPage)
-                        openSettings = await mainPage.ShowFileAccessRequiredSheetAsync();
+                        choice = await mainPage.ShowFileAccessRequiredSheetAsync();
                     else if (page != null)
-                        openSettings = await page.DisplayAlertAsync(
-                            "File Access Required",
-                            "Shuka needs All Files Access to save EPUBs to your Downloads folder. Tap Open Settings to grant it.",
-                            "Open Settings", "Skip");
+                        choice = await page.DisplayAlertAsync(
+                            "Choose Download Folder",
+                            "Pick a folder for your EPUBs — no extra permission needed. Or open settings to grant All Files Access.",
+                            "Choose Folder", "Skip")
+                            ? Pages.MainPage.FileAccessChoice.ChooseFolder
+                            : Pages.MainPage.FileAccessChoice.Skip;
                 });
 
-                if (openSettings)
+                if (choice == Pages.MainPage.FileAccessChoice.OpenSettings)
                 {
                     Preferences.Default.Set(PrefKeyFileAccessPromptShown, true);
                     var intent = new Intent(global::Android.Provider.Settings.ActionManageAllFilesAccessPermission);
                     intent.AddFlags(ActivityFlags.NewTask);
                     global::Android.App.Application.Context.StartActivity(intent);
+                    // Keep the prompt pending so it re-evaluates when the user returns.
+                    return;
                 }
-                else
+
+                Preferences.Default.Set(PrefKeyFolderPromptDone, true);
+
+                if (choice == Pages.MainPage.FileAccessChoice.ChooseFolder)
                 {
-                    Preferences.Default.Set(PrefKeyFolderPromptDone, true);
+                    AndroidUri? initialFolderUri = null;
+                    try
+                    {
+                        initialFolderUri = AndroidUri.Parse(
+                            "content://com.android.externalstorage.documents/tree/primary%3ADownload");
+                    }
+                    catch { }
+
+                    try
+                    {
+                        var treeUri = await PickFolderAsync(initialFolderUri);
+                        if (treeUri != null)
+                            Services.DownloadManager.SetOutputDirectoryFromUri(treeUri);
+                    }
+                    catch { }
                 }
 
                 return;
