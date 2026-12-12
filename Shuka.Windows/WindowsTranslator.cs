@@ -44,10 +44,11 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         _google   = googleFallback;
     }
 
-    /// <summary>A user-configured keyed provider has its own quota, so it must not be
-    /// treated as throttled while Google is cooling down.</summary>
+    /// <summary>Only the Google free-scraper engine is subject to the scraper rate limit.
+    /// Browser Translate (Playwright) and Local AI map to the core <c>Free</c> provider but do
+    /// not use the Google scraper, so Google's cooldown must not throttle them.</summary>
     public bool IsRateLimited =>
-        Translator.ActiveEngine == Shuka.Core.TranslationEngine.Free && IsGoogleRateLimited;
+        _settings.Engine == TranslatorEngine.Google && IsGoogleRateLimited;
 
     public bool IsGoogleRateLimited
     {

@@ -169,6 +169,7 @@ public class BookService
                 coverUrl = TryExtractCoverFromHint(hintHtml)
                         ?? TryExtractCover(hintHtml, info.CoverHintUrl);
             }
+            catch (OperationCanceledException) { throw; }
             catch { /* cover is optional — silently ignore */ }
         }
 
