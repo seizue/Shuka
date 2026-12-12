@@ -29,6 +29,15 @@ if (argsList.RemoveAll(arg => arg.Equals("--sample", StringComparison.OrdinalIgn
 }
 args = argsList.ToArray();
 
+// ── --help / -h / /?: print CLI usage and exit ───────────────────────────────
+if (args.Length >= 1 && (args[0].Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                         args[0].Equals("-h", StringComparison.OrdinalIgnoreCase) ||
+                         args[0].Equals("/?", StringComparison.OrdinalIgnoreCase)))
+{
+    PrintUsage();
+    return;
+}
+
 // Load translator engine preference (persisted in %LocalAppData%\Shuka\translator-settings.json)
 var translatorSettings = TranslatorSettings.Load();
 
@@ -279,6 +288,49 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         Console.WriteLine("To download the Local AI offline fallback model (~468MB), run Shuka and select 'Translation Engine' -> 'Use Local AI · Qwen2.5'.");
     }
     PrintPendingUpdateNotice();
+}
+
+static void PrintUsage()
+{
+    Console.WriteLine(
+        """
+        Shuka — novel downloader (Windows CLI)
+
+        USAGE
+          Shuka                                            Launch the interactive TUI
+          Shuka <url> [range] [out.epub] [cover-url]       Download one novel to an EPUB
+          Shuka --batch <file>                             Download every novel listed in a file
+          Shuka --sample <url> [out.epub]                  Build a sample EPUB from saved checkpoints
+
+        OPTIONS
+          --no-translate, --original   Keep the source language (skip machine translation)
+          --sample                     Sample-EPUB mode (see above)
+          --help, -h                   Show this help and exit
+
+        CHAPTER RANGE (2nd positional argument; "0" or omitted = all chapters)
+          N          First N chapters (e.g. 200)
+          FROM-TO    Chapters FROM through TO (e.g. 100-200)
+          FROM-end   Chapter FROM to the end of the novel
+
+        BATCH FILE (--batch)
+          One novel per line: <url> [range] [cover-url]
+          Blank lines and lines starting with '#' are ignored.
+          A .json file (or one starting with { / [) is read as a JSON queue instead,
+          with fields: url, chapterFrom, chapterLimit, cover.
+
+        MAINTENANCE / DEBUG
+          --clear-cache, --clear-checkpoints   Delete all saved download checkpoints
+          --solve-cf <url>                     Open a browser to solve a Cloudflare challenge
+          --solve-noveldex <url>               Open a browser to load a noveldex chapter
+          --dump-html <url>                    Fetch a URL with Playwright and save its HTML
+          playwright install                   Install the Playwright browser (installer use)
+
+        EXAMPLES
+          Shuka https://www.69shuba.com/book/90488.htm
+          Shuka https://czbooks.net/n/clgajm 100-200 "My Novel.epub"
+          Shuka --sample https://czbooks.net/n/clgajm
+          Shuka --batch novels.txt
+        """);
 }
 
 static void PrintPendingUpdateNotice()

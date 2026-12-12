@@ -370,7 +370,7 @@ public partial class SettingsPage : ContentPage
 
     private void RefreshDownloadPath()
     {
-        DownloadPathLabel.Text = DownloadManager.GetOutputDirectory();
+        DownloadPathLabel.Text = OutputDirectoryService.GetOutputDirectory();
     }
 
     private async void OnChangeDownloadFolderTapped(object sender, TappedEventArgs e)
@@ -388,15 +388,15 @@ public partial class SettingsPage : ContentPage
             var treeUri = await activity.PickFolderAsync();
             if (treeUri == null) return;
 
-            DownloadManager.SetOutputDirectoryFromUri(treeUri);
+            OutputDirectoryService.SetOutputDirectoryFromUri(treeUri);
             await AnimatePathUpdate();
             RefreshDownloadPath();
             await DisplayAlertAsync("Saved",
-                $"Downloads will now be saved to:\n{DownloadManager.GetOutputDirectory()}", "OK");
+                $"Downloads will now be saved to:\n{OutputDirectoryService.GetOutputDirectory()}", "OK");
             return;
         }
 #else
-        string current = DownloadManager.GetOutputDirectory();
+        string current = OutputDirectoryService.GetOutputDirectory();
         string? result = await DisplayPromptAsync(
             "Download Location",
             "Enter the full folder path where EPUBs will be saved:",
@@ -415,7 +415,7 @@ public partial class SettingsPage : ContentPage
             await DisplayAlertAsync("Invalid Path", $"Could not create folder:\n{ex.Message}", "OK");
             return;
         }
-        DownloadManager.SetOutputDirectory(result);
+        OutputDirectoryService.SetOutputDirectory(result);
         await AnimatePathUpdate();
         RefreshDownloadPath();
         await DisplayAlertAsync("Saved", $"Downloads will now be saved to:\n{result}", "OK");
@@ -436,11 +436,11 @@ public partial class SettingsPage : ContentPage
         await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
         await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
 
-        DownloadManager.ResetOutputDirectory();
+        OutputDirectoryService.ResetOutputDirectory();
         await AnimatePathUpdate();
         RefreshDownloadPath();
         await DisplayAlertAsync("Reset",
-            $"Download location reset to default:\n{DownloadManager.GetOutputDirectory()}", "OK");
+            $"Download location reset to default:\n{OutputDirectoryService.GetOutputDirectory()}", "OK");
     }
 
     // ── Browser ───────────────────────────────────────────────────────────────

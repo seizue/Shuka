@@ -363,7 +363,7 @@ public class MainActivity : MauiAppCompatActivity
                     {
                         var treeUri = await PickFolderAsync(initialFolderUri);
                         if (treeUri != null)
-                            Services.DownloadManager.SetOutputDirectoryFromUri(treeUri);
+                            Services.OutputDirectoryService.SetOutputDirectoryFromUri(treeUri);
                     }
                     catch { }
                 }
@@ -404,7 +404,7 @@ public class MainActivity : MauiAppCompatActivity
             {
                 var treeUri = await PickFolderAsync(initialUri);
                 if (treeUri != null)
-                    Services.DownloadManager.SetOutputDirectoryFromUri(treeUri);
+                    Services.OutputDirectoryService.SetOutputDirectoryFromUri(treeUri);
             }
             catch { }
         }

@@ -43,6 +43,54 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 **Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI or Browser Translate as unlimited fallback engines, and writes each chapter to disk as it completes so progress is never lost on interruption. 
 
+## CLI Usage (Windows)
+
+Launching `Shuka.exe` with no arguments opens the interactive TUI. It also accepts command-line arguments — run `Shuka.exe --help` (or `-h`) to print the syntax below at any time.
+
+```text
+Shuka                                              Launch the interactive TUI
+Shuka <url> [range] [out.epub] [cover-url]         Download one novel to an EPUB
+Shuka --batch <file>                               Download every novel listed in a batch file
+Shuka --sample <url> [out.epub]                    Build a sample EPUB from saved checkpoints
+```
+
+**Options**
+
+| Flag | Effect |
+|------|--------|
+| `--no-translate`, `--original` | Keep the source language (skip machine translation) |
+| `--sample` | Sample-EPUB mode (build from saved checkpoints) |
+| `--help`, `-h` | Show usage and exit |
+
+**Chapter range** — the 2nd positional argument (`0` or omitted = all chapters):
+
+| Value | Meaning |
+|-------|---------|
+| `N` | First N chapters (e.g. `200`) |
+| `FROM-TO` | Chapters FROM through TO (e.g. `100-200`) |
+| `FROM-end` | Chapter FROM to the end of the novel |
+
+**Batch file** (`--batch`) — one novel per line, `<url> [range] [cover-url]`. Blank lines and lines starting with `#` are ignored. A `.json` file (or one whose contents start with `{` or `[`) is read as a JSON queue instead, with `url`, `chapterFrom`, `chapterLimit`, and `cover` fields.
+
+**Maintenance / debug flags**
+
+| Flag | Effect |
+|------|--------|
+| `--clear-cache`, `--clear-checkpoints` | Delete all saved download checkpoints |
+| `--solve-cf <url>` | Open a browser to solve a Cloudflare challenge |
+| `--solve-noveldex <url>` | Open a browser to load a noveldex chapter |
+| `--dump-html <url>` | Fetch a URL with Playwright and save its HTML |
+| `playwright install` | Install the Playwright browser (used by the installer) |
+
+**Examples**
+
+```bash
+Shuka.exe https://www.69shuba.com/book/90488.htm
+Shuka.exe https://czbooks.net/n/clgajm 100-200 "My Novel.epub"
+Shuka.exe --sample https://czbooks.net/n/clgajm
+Shuka.exe --batch novels.txt
+```
+
 ## BYOK (Bring Your Own Key)
 
 Shuka supports **BYOK** — supply your own API key and use your own translation engine instead of the free scrapers. Supported providers:

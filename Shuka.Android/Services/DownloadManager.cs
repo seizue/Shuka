@@ -1,7 +1,5 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Text.RegularExpressions;
-using System.Text.Json;
 using Shuka.Core;
 using Shuka.Core.Adapters;
 using Shuka.Android.Platform;
@@ -26,9 +24,6 @@ public class DownloadManager
     // Lock for queue processing to ensure serialized checks
     private readonly SemaphoreSlim _queueLock = new(1, 1);
 
-    private readonly SemaphoreSlim _saveLock = new(1, 1);
-    // 0/1 debounce flag, only ever touched via Interlocked (see SaveQueueAsync).
-    private int _savePending;
     private Guid? _pendingInteractiveCfItemId;
 
     // Tracks which items currently have a retranslate task in flight. Using a live
@@ -58,51 +53,14 @@ public class DownloadManager
         _ = LoadQueueAsync();
     }
 
-    public async Task SaveQueueAsync(bool includeExternalBackup = false)
-    {
-        // Atomic check-and-set: a plain `if (_savePending) return; _savePending = true;` lets
-        // concurrent callers all slip through and schedule redundant writes.
-        if (Interlocked.CompareExchange(ref _savePending, 1, 0) != 0) return;
-        // Debounce to avoid rapid-fire writes on frequent property updates
-        await Task.Delay(500);
-        Interlocked.Exchange(ref _savePending, 0);
-
-        await _saveLock.WaitAsync();
-        try
-        {
-            // Downloads is an ObservableCollection owned by the UI thread — enumerate it there.
-            var list = MainThread.IsMainThread
+    public Task SaveQueueAsync(bool includeExternalBackup = false) =>
+        // Downloads is an ObservableCollection owned by the UI thread — hand the store a
+        // snapshot producer that enumerates it there.
+        DownloadQueueStore.SaveAsync(
+            async () => MainThread.IsMainThread
                 ? Downloads.ToList()
-                : await MainThread.InvokeOnMainThreadAsync(() => Downloads.ToList());
-            string json = JsonSerializer.Serialize(list);
-            string path = Path.Combine(FileSystem.AppDataDirectory, "downloads.json");
-            await File.WriteAllTextAsync(path, json);
-
-            // Mirror to external directories ONLY on milestone events (completion, add/remove)
-            // to avoid continuous disk I/O thrashing during active chapter downloads.
-            if (includeExternalBackup)
-            {
-                try
-                {
-                    foreach (string extDir in HistoryService.GetExternalBackupDirs())
-                    {
-                        try
-                        {
-                            string backupPath = Path.Combine(extDir, ".shuka_downloads_backup.json");
-                            if (list.Count > 0)
-                                await File.WriteAllTextAsync(backupPath, json);
-                            else if (File.Exists(backupPath))
-                                File.Delete(backupPath);
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-            }
-        }
-        catch { }
-        finally { _saveLock.Release(); }
-    }
+                : await MainThread.InvokeOnMainThreadAsync(() => Downloads.ToList()),
+            includeExternalBackup);
 
     private void RegisterItemChange(DownloadItem item)
     {
@@ -161,69 +119,7 @@ public class DownloadManager
     {
         try
         {
-            string path = Path.Combine(FileSystem.AppDataDirectory, "downloads.json");
-            string? json = null;
-            if (File.Exists(path))
-            {
-                json = await File.ReadAllTextAsync(path);
-            }
-            else
-            {
-                // Restore from external backup across any known download directory (custom or default)
-                foreach (string extDir in HistoryService.GetExternalBackupDirs())
-                {
-                    try
-                    {
-                        string backupPath = Path.Combine(extDir, ".shuka_downloads_backup.json");
-                        if (File.Exists(backupPath))
-                        {
-                            json = await File.ReadAllTextAsync(backupPath);
-                            if (!string.IsNullOrWhiteSpace(json))
-                            {
-                                await File.WriteAllTextAsync(path, json);
-                                break;
-                            }
-                        }
-                    }
-                    catch { }
-                }
-            }
-
-            List<DownloadItem>? list = null;
-            if (!string.IsNullOrWhiteSpace(json))
-            {
-                try { list = JsonSerializer.Deserialize<List<DownloadItem>>(json); } catch { }
-            }
-
-            // Wait for history before reconciling — otherwise we cannot match URL → EPUB path.
-            await HistoryService.Instance.LoadedTask;
-
-            // If downloads queue is still empty, populate completed items from history so
-            // the downloads list stays populated after clean installs / updates
-            if (list == null || list.Count == 0)
-            {
-                list = new List<DownloadItem>();
-                foreach (var h in HistoryService.Instance.Entries)
-                {
-                    list.Add(new DownloadItem
-                    {
-                        Id = h.Id,
-                        Title = h.Title,
-                        Author = h.Author,
-                        Url = h.Url,
-                        CoverUrl = h.CoverUrl ?? "",
-                        Chapters = h.ChapterLimit,
-                        ChapterFrom = h.ChapterFrom,
-                        TotalChapters = h.ChapterCount,
-                        Translate = BookService.ShouldTranslate(h.Url, h.Translate),
-                        EpubPath = h.EpubPath,
-                        Status = DownloadStatus.Completed,
-                        StatusText = "Done",
-                        Progress = 1.0,
-                        EnqueuedAt = h.CompletedAt
-                    });
-                }
-            }
+            var list = await DownloadQueueStore.LoadItemsAsync();
 
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
@@ -542,7 +438,7 @@ public class DownloadManager
                 try
                 {
                     if (Uri.TryCreate(item.Url, UriKind.Absolute, out var uri))
-                        CancelCloudflareNotification(uri.Host);
+                        DownloadNotifier.CancelCloudflareNotification(uri.Host);
                 }
                 catch { }
             }
@@ -706,9 +602,9 @@ public class DownloadManager
                 item.Translate);
 
             string rawTitle = item.Title;
-            string finalName = SanitizeFileName(rawTitle) + $"_sample_ch1-{savedChapters.Count}";
+            string finalName = OutputDirectoryService.SanitizeFileName(rawTitle) + $"_sample_ch1-{savedChapters.Count}";
 
-            string finalPath = await CopyToOutputAsync(tempSamplePath, finalName, CancellationToken.None);
+            string finalPath = await OutputDirectoryService.CopyToOutputAsync(tempSamplePath, finalName, CancellationToken.None);
 
             System.Diagnostics.Debug.WriteLine($"[DownloadManager] Saved sample EPUB ({savedChapters.Count} chapters): {finalPath}");
 
@@ -1021,12 +917,12 @@ public class DownloadManager
                         book, chapters, tempPath, checkpointPath, progress, Log, ct,
                         keepCheckpointOnSuccess: true);
 
-                    string finalName = BuildOutputBaseName(book, item);
+                    string finalName = OutputDirectoryService.BuildOutputBaseName(book, item);
 
                     // Only copy to output if the EPUB was actually rebuilt (resolved > 0).
                     // When resolved == 0 the temp file was never created by RetranslateFailedChaptersAsync.
                     string finalPath = resolved > 0 && File.Exists(tempPath)
-                        ? await CopyToOutputAsync(tempPath, finalName, ct, overwrite: true)
+                        ? await OutputDirectoryService.CopyToOutputAsync(tempPath, finalName, ct, overwrite: true)
                         : item.EpubPath ?? "";
 
                     // Delete the checkpoint only once the rebuilt EPUB is safely on disk, so a
@@ -1174,9 +1070,6 @@ public class DownloadManager
             _ = ProcessQueueAsync();
         });
     }
-
-    private const string PrefKeyDownloadPath    = "download_output_path";
-    private const string PrefKeyDownloadTreeUri = "download_tree_uri";
 
     public async Task ProcessQueueAsync()
     {
@@ -1351,11 +1244,11 @@ public class DownloadManager
 
             ct.ThrowIfCancellationRequested();
 
-            string finalName = BuildOutputBaseName(book, item);
+            string finalName = OutputDirectoryService.BuildOutputBaseName(book, item);
 
             // Copy from cache to the user's chosen output folder via SAF.
             // Always overwrite so a re-download of the same range/mode replaces any stale file.
-            string finalPath = await CopyToOutputAsync(epubPath, finalName, ct, overwrite: true);
+            string finalPath = await OutputDirectoryService.CopyToOutputAsync(epubPath, finalName, ct, overwrite: true);
 
             // The EPUB is now safely on disk — drop the checkpoint (unless some chapters failed
             // to translate, in which case it is kept so they can be retranslated later).
@@ -1503,7 +1396,7 @@ public class DownloadManager
             }
 
             if (!ex.UserDismissed)
-                NotifyCloudflareCookieExpired(ex.SiteUrl, item.Id, item.Title);
+                DownloadNotifier.NotifyCloudflareCookieExpired(ex.SiteUrl, item.Id, item.Title);
 
             if (item.CfRetryCount >= 3)
             {
@@ -1536,7 +1429,7 @@ public class DownloadManager
                     // Unsubscribe immediately — one-shot
                     Platform.WebViewCloudflareBypass.CookiesRefreshed -= cookieHandler;
                     cookieRefreshCts.Cancel();
-                    CancelCloudflareNotification(ex.SiteUrl);
+                    DownloadNotifier.CancelCloudflareNotification(ex.SiteUrl);
                     System.Diagnostics.Debug.WriteLine($"[DownloadManager] CookiesRefreshed fired — scheduling re-queue for '{item.Title}' in 1.5s");
 
                     // Small delay so the CookieManager flush has fully propagated to WebKit
@@ -1613,210 +1506,6 @@ public class DownloadManager
     }
 
     /// <summary>
-    /// True when the app may write to public storage paths directly (legacy write access).
-    /// On Android 11+ this requires All Files Access (MANAGE_EXTERNAL_STORAGE); without it,
-    /// files must be written through SAF (DocumentsContract) instead.
-    /// </summary>
-    private static bool HasLegacyStorageWriteAccess()
-    {
-#if ANDROID
-        if (OperatingSystem.IsAndroidVersionAtLeast(30))
-            return global::Android.OS.Environment.IsExternalStorageManager;
-        return true;
-#else
-        return true;
-#endif
-    }
-
-    /// <summary>
-    /// Copies the EPUB from the app cache to the user's chosen output folder.
-    /// On Android uses SAF DocumentsContract when a tree URI is set so scoped
-    /// storage restrictions are bypassed. Falls back to a plain File.Move on
-    /// other platforms or when no tree URI is configured.
-    /// Returns the final file path (or content URI string on Android SAF).
-    /// </summary>
-    private static async Task<string> CopyToOutputAsync(
-        string sourcePath, string baseName, CancellationToken ct, bool overwrite = false)
-    {
-#if ANDROID
-        string treeUriStr = Preferences.Default.Get(PrefKeyDownloadTreeUri, "");
-        if (!string.IsNullOrWhiteSpace(treeUriStr))
-        {
-            try
-            {
-                var treeUri = global::Android.Net.Uri.Parse(treeUriStr)!;
-                var ctx     = global::Android.App.Application.Context;
-                var cr      = ctx.ContentResolver!;
-
-                string fileName = baseName + ".epub";
-
-                if (!overwrite)
-                {
-                    // Reuse an existing on-disk copy before creating a new SAF document.
-                    foreach (string searchDir in Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
-                    {
-                        string fsPath = Path.Combine(searchDir, fileName);
-                        if (File.Exists(fsPath))
-                        {
-                            System.Diagnostics.Debug.WriteLine(
-                                $"[DownloadManager] EPUB already on disk \u2014 reusing: {fsPath}");
-                            try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                            return fsPath;
-                        }
-                    }
-                }
-                else if (HasLegacyStorageWriteAccess())
-                {
-                    // Overwrite mode (retranslate): overwrite existing on-disk copy directly.
-                    // Only safe with legacy write access — under scoped storage this raw File.Move
-                    // throws EACCES, so fall through to the SAF document path below instead.
-                    foreach (string searchDir in Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
-                    {
-                        string fsPath = Path.Combine(searchDir, fileName);
-                        if (File.Exists(fsPath))
-                        {
-                            System.Diagnostics.Debug.WriteLine(
-                                $"[DownloadManager] Overwriting existing EPUB on disk: {fsPath}");
-                            File.Move(sourcePath, fsPath, overwrite: true);
-                            return fsPath;
-                        }
-                    }
-                }
-
-                // Try to find existing file first \u2014 pass the original tree URI
-                var docUri = FindFileInSafTree(cr, treeUri, fileName);
-
-                if (docUri == null)
-                {
-                    // Build parent document URI to create the file under
-                    var treeDocId  = global::Android.Provider.DocumentsContract.GetTreeDocumentId(treeUri);
-                    var parentUri  = global::Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(treeUri, treeDocId!);
-
-                    // Create the document via SAF
-                    docUri = global::Android.Provider.DocumentsContract.CreateDocument(
-                        cr, parentUri!, "application/epub+zip", baseName);
-                }
-
-                if (docUri == null)
-                    throw new Exception("Could not create document in selected folder.");
-
-                // Stream the file into the SAF URI (mode "wt" truncates before writing)
-                await using var src  = File.OpenRead(sourcePath);
-                await using var dest = cr.OpenOutputStream(docUri, "wt")
-                    ?? throw new Exception("Could not open output stream for SAF URI.");
-
-                await src.CopyToAsync(dest, ct);
-
-                try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                return docUri.ToString()!;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                System.Diagnostics.Debug.WriteLine($"[SAF] copy failed: {ex.Message}\n{ex}");
-                // Surface the failure to the user so they know the EPUB ended up in app storage.
-                _ = MainThread.InvokeOnMainThreadAsync(() =>
-                {
-                    var page = Microsoft.Maui.Controls.Application.Current?.Windows
-                                   .FirstOrDefault()?.Page;
-                    if (page != null)
-                        _ = page.DisplayAlertAsync(
-                            "Save Location Issue",
-                            $"Could not save to your chosen Downloads folder (SAF write failed: {ex.Message}). The EPUB was saved to app storage instead. Go to Settings → Download Location to pick a folder again.",
-                            "OK");
-                });
-            }
-        }
-#endif
-        string dir       = GetOutputDirectory();
-        string finalPath = Path.Combine(dir, baseName + ".epub");
-
-        if (!overwrite)
-        {
-            // Guard against creating a duplicate if the EPUB already
-            // exists at the destination (e.g. the earlier FindExistingEpub check missed
-            // it because of a transient SAF permission issue).
-            if (File.Exists(finalPath))
-            {
-                System.Diagnostics.Debug.WriteLine(
-                    $"[DownloadManager] EPUB already exists at destination \u2014 discarding temp and reusing: {finalPath}");
-                try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                return finalPath;
-            }
-
-            // Also check default Shuka folder when output dir differs (e.g. custom path changed)
-            string defaultDir = GetDefaultOutputDirectory();
-            if (!string.Equals(dir, defaultDir, StringComparison.OrdinalIgnoreCase))
-            {
-                string defaultPath = Path.Combine(defaultDir, baseName + ".epub");
-                if (File.Exists(defaultPath))
-                {
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[DownloadManager] EPUB found in default folder \u2014 reusing: {defaultPath}");
-                    try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                    return defaultPath;
-                }
-            }
-        }
-        else
-        {
-            // Overwrite mode (retranslate): also check the default Shuka folder.
-            string defaultDir2 = GetDefaultOutputDirectory();
-            if (!string.Equals(dir, defaultDir2, StringComparison.OrdinalIgnoreCase))
-            {
-                string defaultPath2 = Path.Combine(defaultDir2, baseName + ".epub");
-                if (File.Exists(defaultPath2))
-                {
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[DownloadManager] Overwriting EPUB in default folder: {defaultPath2}");
-                    File.Move(sourcePath, defaultPath2, overwrite: true);
-                    return defaultPath2;
-                }
-            }
-        }
-
-        File.Move(sourcePath, finalPath, overwrite: true);
-        return finalPath;
-    }
-    private static global::Android.Net.Uri? FindFileInSafTree(global::Android.Content.ContentResolver cr, global::Android.Net.Uri treeUri, string fileName)
-    {
-        try
-        {
-            // Must use GetTreeDocumentId (not GetDocumentId) for a tree URI
-            var treeDocId   = global::Android.Provider.DocumentsContract.GetTreeDocumentId(treeUri);
-            var childrenUri = global::Android.Provider.DocumentsContract.BuildChildDocumentsUriUsingTree(
-                treeUri, treeDocId!);
-
-            string[] projection =
-            {
-                global::Android.Provider.DocumentsContract.Document.ColumnDocumentId,
-                global::Android.Provider.DocumentsContract.Document.ColumnDisplayName
-            };
-
-            using var cursor = cr.Query(childrenUri!, projection, null, null, null);
-            if (cursor == null) return null;
-
-            int idIdx   = cursor.GetColumnIndex(global::Android.Provider.DocumentsContract.Document.ColumnDocumentId);
-            int nameIdx = cursor.GetColumnIndex(global::Android.Provider.DocumentsContract.Document.ColumnDisplayName);
-
-            while (cursor.MoveToNext())
-            {
-                string? name = cursor.GetString(nameIdx);
-                if (string.Equals(name, fileName, StringComparison.OrdinalIgnoreCase))
-                {
-                    string? docId = cursor.GetString(idIdx);
-                    if (docId == null) continue;
-                    return global::Android.Provider.DocumentsContract.BuildDocumentUriUsingTree(treeUri, docId);
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[DownloadManager] FindFileInSafTree error: {ex.Message}");
-        }
-        return null;
-    }
-
-    /// <summary>
     /// Directory holding per-book checkpoint folders. Lives in app-private data
     /// (FileSystem.AppDataDirectory) rather than the OS cache dir so paused/cancelled
     /// downloads survive "Clear cache" and system cache eviction.
@@ -1859,239 +1548,4 @@ public class DownloadManager
         return dir;
     }
 
-    /// <summary>
-    /// Posts a notification telling the user that Cloudflare human verification is needed.
-    /// Tapping the notification opens the app to DownloadsPage and immediately launches
-    /// the interactive WebView overlay so the user can check the human verification box.
-    /// </summary>
-    private static void NotifyCloudflareCookieExpired(string siteHost, Guid itemId, string? bookTitle = null)
-    {
-#if ANDROID
-        const string ChannelId = "shuka_cf_channel";
-        var ctx = global::Android.App.Application.Context;
-
-        // Ensure notification channel exists
-        if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.O)
-        {
-#pragma warning disable CA1416
-            var nm = (global::Android.App.NotificationManager?)
-                ctx.GetSystemService(global::Android.Content.Context.NotificationService);
-            if (nm?.GetNotificationChannel(ChannelId) == null)
-            {
-                var ch = new global::Android.App.NotificationChannel(
-                    ChannelId, "Cloudflare Alerts",
-                    global::Android.App.NotificationImportance.High)
-                {
-                    Description = "Alerts when Cloudflare human verification is needed"
-                };
-                nm?.CreateNotificationChannel(ch);
-            }
-#pragma warning restore CA1416
-        }
-
-        // Tapping the notification resumes the item with interactiveCf=true so the
-        // verification WebView opens immediately for the user to check the box.
-        var intent = new global::Android.Content.Intent(ctx, typeof(MainActivity));
-        intent.SetAction(global::Android.Content.Intent.ActionMain);
-        intent.AddCategory(global::Android.Content.Intent.CategoryLauncher);
-        intent.AddFlags(global::Android.Content.ActivityFlags.NewTask | global::Android.Content.ActivityFlags.SingleTop);
-        intent.PutExtra("resume_cf_item_id", itemId.ToString());
-
-#pragma warning disable CA1416
-        var pendingFlags = global::Android.OS.Build.VERSION.SdkInt >=
-                           global::Android.OS.BuildVersionCodes.M
-            ? global::Android.App.PendingIntentFlags.UpdateCurrent |
-              global::Android.App.PendingIntentFlags.Immutable
-            : global::Android.App.PendingIntentFlags.UpdateCurrent;
-#pragma warning restore CA1416
-
-        var pi = global::Android.App.PendingIntent.GetActivity(
-            ctx, siteHost.GetHashCode(), intent, pendingFlags);
-
-        if (pi == null) return;
-
-        string targetLabel = !string.IsNullOrWhiteSpace(bookTitle) && bookTitle != "Loading..."
-            ? $"\"{bookTitle}\""
-            : siteHost;
-
-#pragma warning disable CS8602
-        var notification = new AndroidX.Core.App.NotificationCompat.Builder(ctx, ChannelId)
-            .SetContentTitle("Cloudflare verification needed")
-            .SetContentText($"Tap to verify you're human on {siteHost} and resume {targetLabel}.")
-            .SetSmallIcon(global::Android.Resource.Drawable.StatSysWarning)
-            .SetAutoCancel(true)
-            .SetContentIntent(pi)
-            .SetPriority(AndroidX.Core.App.NotificationCompat.PriorityHigh)
-            .Build()!;
-#pragma warning restore CS8602
-
-        var mgr = AndroidX.Core.App.NotificationManagerCompat.From(ctx);
-        mgr?.Notify(GetCfNotificationId(siteHost), notification);
-#endif
-    }
-
-    private static int GetCfNotificationId(string siteHost)
-        => Math.Abs(siteHost.GetHashCode() % 9000) + 3000;
-
-    private static void CancelCloudflareNotification(string siteHost)
-    {
-#if ANDROID
-        try
-        {
-            if (string.IsNullOrWhiteSpace(siteHost)) return;
-            var ctx = global::Android.App.Application.Context;
-            var mgr = AndroidX.Core.App.NotificationManagerCompat.From(ctx);
-            mgr?.Cancel(GetCfNotificationId(siteHost));
-        }
-        catch { }
-#endif
-    }
-
-    public static string GetOutputDirectory()
-    {
-        // Prefer the tree-URI path (set via folder picker)
-#if ANDROID
-        string treeUriStr = Preferences.Default.Get(PrefKeyDownloadTreeUri, "");
-        if (!string.IsNullOrWhiteSpace(treeUriStr))
-        {
-            try
-            {
-                var uri  = global::Android.Net.Uri.Parse(treeUriStr)!;
-                var docId = global::Android.Provider.DocumentsContract.GetTreeDocumentId(uri);
-                // Convert content URI → real file path for the public Downloads tree
-                if (docId != null && docId.StartsWith("primary:"))
-                {
-                    string rel  = docId["primary:".Length..];
-#pragma warning disable CA1422
-                    string root = global::Android.OS.Environment
-                        .ExternalStorageDirectory!.AbsolutePath;
-#pragma warning restore CA1422
-                    string path = Path.Combine(root, rel);
-                    Directory.CreateDirectory(path);
-                    return path;
-                }
-            }
-            catch { /* fall through */ }
-        }
-#endif
-        string saved = Preferences.Default.Get(PrefKeyDownloadPath, "");
-        if (!string.IsNullOrWhiteSpace(saved))
-        {
-            try { Directory.CreateDirectory(saved); return saved; }
-            catch { /* fall through to default */ }
-        }
-        return GetDefaultOutputDirectory();
-    }
-
-    public static void SetOutputDirectory(string path)
-    {
-        Directory.CreateDirectory(path);
-        Preferences.Default.Set(PrefKeyDownloadPath, path);
-    }
-
-#if ANDROID
-    /// <summary>Persist a folder chosen via ACTION_OPEN_DOCUMENT_TREE.</summary>
-    public static void SetOutputDirectoryFromUri(global::Android.Net.Uri treeUri)    {
-        Preferences.Default.Set(PrefKeyDownloadTreeUri, treeUri.ToString());
-        Preferences.Default.Remove(PrefKeyDownloadPath); // clear any old manual path
-    }
-#endif
-
-    public static void ResetOutputDirectory()
-    {
-        Preferences.Default.Remove(PrefKeyDownloadPath);
-        Preferences.Default.Remove(PrefKeyDownloadTreeUri);
-    }
-
-    private static string GetDefaultOutputDirectory()
-    {
-#if ANDROID
-        // Prefer the public Downloads/Shuka folder — accessible from any file manager.
-        // This works when the SAF tree URI has been granted (CopyToOutputAsync uses SAF),
-        // or on devices where direct filesystem access to Downloads is still allowed.
-        // Falls back to app-specific external storage (no-permission-needed) as a safety net.
-        try
-        {
-            var downloads = global::Android.OS.Environment.GetExternalStoragePublicDirectory(
-                global::Android.OS.Environment.DirectoryDownloads)!.AbsolutePath;
-            string dir = Path.Combine(downloads, "Shuka");
-            Directory.CreateDirectory(dir);
-            return dir;
-        }
-        catch
-        {
-            // Android 10+ scoped storage: fall back to app-specific external storage.
-            // User can grant proper Downloads access via the first-launch folder prompt.
-            var externalFilesDir = global::Android.App.Application.Context
-                .GetExternalFilesDir(global::Android.OS.Environment.DirectoryDownloads);
-            string dir = externalFilesDir != null
-                ? Path.Combine(externalFilesDir.AbsolutePath, "Shuka")
-                : Path.Combine(FileSystem.AppDataDirectory, "Shuka");
-            Directory.CreateDirectory(dir);
-            return dir;
-        }
-#else
-        string dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Shuka");
-        Directory.CreateDirectory(dir);
-        return dir;
-#endif
-    }
-
-    private static string BuildOutputBaseName(BookInfo book, DownloadItem item)
-    {
-        string baseName = SanitizeFileName(book.TitleEn ?? book.Title);
-        if (string.IsNullOrWhiteSpace(baseName))
-            baseName = SanitizeFileName(book.Title);
-        if (string.IsNullOrWhiteSpace(baseName))
-            baseName = SanitizeFileName(Regex.Match(book.IndexUrl, @"/n/([^/?#]+)").Groups[1].Value);
-        if (string.IsNullOrWhiteSpace(baseName))
-            baseName = $"novel_{item.Id:N8}";
-
-        int from  = book.ChapterFrom > 0 ? book.ChapterFrom : item.ChapterFrom;
-        int limit = book.ChapterLimit > 0 ? book.ChapterLimit : item.Chapters;
-        int startCh = from > 0 ? from : 1;
-        string rangeSuffix = (from > 1 || limit > 0) && book.Total > 0
-            ? $"_ch{startCh}-{startCh + book.Total - 1}"
-            : "";
-
-        bool isOriginal = !BookService.ShouldTranslate(book.IndexUrl, item.Translate)
-                       && BookService.ShouldTranslate(book.IndexUrl, true);
-        string suffix = rangeSuffix + (isOriginal ? "-original" : "");
-
-        if (suffix.Length > 0)
-        {
-            string stem = baseName[..Math.Min(baseName.Length, 60)].TrimEnd('_');
-            baseName = (string.IsNullOrEmpty(stem) ? $"novel_{item.Id:N8}" : stem) + suffix;
-        }
-        return baseName;
-    }
-
-    private static string SanitizeFileName(string name)
-    {
-        foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-        name = Regex.Replace(name, @"_+", "_").Trim('_');
-        return name.Length > 80 ? name[..80] : name;
-    }
-
-    /// <summary>
-    /// Returns a path that doesn't collide with any existing file.
-    /// e.g. Title.epub → Title (2).epub → Title (3).epub …
-    /// </summary>
-    private static string ResolveUniqueFilePath(string dir, string baseName)
-    {
-        string candidate = Path.Combine(dir, baseName + ".epub");
-        if (!File.Exists(candidate))
-            return candidate;
-
-        int n = 2;
-        do
-        {
-            candidate = Path.Combine(dir, $"{baseName} ({n}).epub");
-            n++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
-    }
 }
