@@ -18,24 +18,110 @@ public class HistoryService
     private static readonly Dictionary<string, ImageSource> _coverImageCache = new();
     private static readonly object _coverImageLock = new();
 
+    // Covers are stored at full resolution (often 100 KB – 1 MB) and MAUI decodes the bitmap on
+    // every cell bind. A 4-column grid realizes far more cells per screen than the list, so those
+    // full-size decodes stall scrolling. We keep small downsampled thumbnails next to the
+    // originals and bind those; the full-size file is only used if no thumbnail exists yet.
+    private const int CoverThumbnailMaxEdge = 320;
+
+    // The directory is keyed by the target size so changing CoverThumbnailMaxEdge transparently
+    // regenerates thumbnails at the new size instead of reusing stale, larger ones.
+    private static string CoversThumbnailDir =>
+        Path.Combine(FileSystem.AppDataDirectory, $"covers_thumbs_{CoverThumbnailMaxEdge}");
+
     /// <summary>
-    /// Returns a cached ImageSource for the local cover path, or the default cover.
+    /// Returns a cached ImageSource for the local cover path, or the default cover. Prefers the
+    /// downsampled thumbnail when one has been generated.
     /// </summary>
     public static ImageSource GetCoverImageSource(string? localPath)
     {
         if (string.IsNullOrWhiteSpace(localPath))
             return ImageSource.FromFile("lily.png");
 
+        string path = ThumbnailPathFor(localPath);
+        if (!File.Exists(path))
+            path = localPath;
+
         lock (_coverImageLock)
         {
-            if (_coverImageCache.TryGetValue(localPath, out var source))
+            if (_coverImageCache.TryGetValue(path, out var source))
                 return source;
 
-            source = ImageSource.FromFile(localPath);
-            _coverImageCache[localPath] = source;
+            source = ImageSource.FromFile(path);
+            _coverImageCache[path] = source;
             return source;
         }
     }
+
+    /// <summary>
+    /// Generates any missing cover thumbnails off the UI thread so grid cells bind small bitmaps.
+    /// Safe to call repeatedly — existing thumbnails are skipped.
+    /// </summary>
+    public static Task WarmCoverThumbnailsAsync(IEnumerable<string?> coverPaths)
+        => Task.Run(() =>
+        {
+            foreach (string? coverPath in coverPaths)
+            {
+                try { EnsureCoverThumbnail(coverPath); }
+                catch { /* best effort — fall back to the original cover */ }
+            }
+        });
+
+    private static void EnsureCoverThumbnail(string? coverPath)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath) || !File.Exists(coverPath))
+            return;
+
+        string thumbnailPath = ThumbnailPathFor(coverPath);
+        if (File.Exists(thumbnailPath))
+            return;
+
+        // First pass reads only the dimensions so we can pick a power-of-two downsample factor.
+        var bounds = new global::Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
+        global::Android.Graphics.BitmapFactory.DecodeFile(coverPath, bounds);
+        int width  = bounds.OutWidth;
+        int height = bounds.OutHeight;
+        if (width <= 0 || height <= 0)
+            return;
+
+        // Coarse power-of-two downsample first — cheap, and it avoids ever decoding the full-size
+        // bitmap for large covers.
+        int sample = 1;
+        int longestEdge = Math.Max(width, height);
+        while (longestEdge / (sample * 2) >= CoverThumbnailMaxEdge)
+            sample *= 2;
+
+        var options = new global::Android.Graphics.BitmapFactory.Options { InSampleSize = sample };
+        using var decoded = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath, options);
+        if (decoded == null)
+            return;
+
+        // Then scale the remainder precisely. InSampleSize can only halve, so it typically leaves
+        // the bitmap well above the target edge (a 400×600 cover decodes at full size, sample 1),
+        // which is what makes 4-column grid cells upload oversized textures.
+        int decodedLongest = Math.Max(decoded.Width, decoded.Height);
+        using global::Android.Graphics.Bitmap? scaled = decodedLongest > CoverThumbnailMaxEdge
+            ? global::Android.Graphics.Bitmap.CreateScaledBitmap(
+                decoded,
+                Math.Max(1, (int)Math.Round(decoded.Width  * (double)CoverThumbnailMaxEdge / decodedLongest)),
+                Math.Max(1, (int)Math.Round(decoded.Height * (double)CoverThumbnailMaxEdge / decodedLongest)),
+                filter: true)
+            : null;
+
+        global::Android.Graphics.Bitmap bitmap = scaled ?? decoded;
+
+        Directory.CreateDirectory(CoversThumbnailDir);
+
+        // Write to a temp file first so GetCoverImageSource never observes a half-written image.
+        string tempPath = $"{thumbnailPath}.{Guid.NewGuid():N}.tmp";
+        using (var stream = File.Create(tempPath))
+            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg, 82, stream);
+
+        File.Move(tempPath, thumbnailPath, overwrite: true);
+    }
+
+    private static string ThumbnailPathFor(string coverPath)
+        => Path.Combine(CoversThumbnailDir, Path.GetFileName(coverPath) + ".jpg");
 
     private static bool IsEpubAccessible(string? path)
     {

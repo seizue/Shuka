@@ -8,9 +8,12 @@ namespace Shuka.Android.Pages;
 public partial class HistoryPage : ContentPage
 {
     private const string PrefKeyViewMode = "history_view_mode";
-    private const int ItemsPerBatch = 20; // Load 20 items per scroll batch for infinite loading
 
-    private readonly Dictionary<Guid, HistoryCard> _cards = new();
+    // Everything the (virtualized) CollectionViews are bound to. Kept in sync with the filtered /
+    // sorted view of HistoryService.Entries; selection and grid-height changes are pushed into the
+    // items themselves so already-realized cells update in place instead of being rebuilt.
+    private readonly ObservableCollectionEx<HistoryDisplayEntry> _displayEntries = new();
+
     private string _searchQuery = "";
 
     private enum SortField { Date, Title, Author }
@@ -23,16 +26,14 @@ public partial class HistoryPage : ContentPage
     private HistoryEntry? _activeOptionsEntry;
     private bool _isRemoveSheetOpen;
     private TaskCompletionSource<RemoveSheetChoice>? _removeSheetTcs;
-    private bool _isCompactView;
+    private bool _isCompactView; // true => grid layout
     private bool _isVisible;
     private double _lastWidth = -1;
+    private double _gridCardHeight = 120;
 
-    // Pagination state
-    private bool _isLoading = false;
-    private bool _reloadPending = false;
-    private readonly SemaphoreSlim _loadLock = new(1, 1);
-    private int _currentLoadedCount = 0;
-    private List<HistoryEntry> _filteredAndSortedEntries = new();
+    // Coalesces rapid rebuild requests (search debounce, collection changes, view toggles).
+    private readonly SemaphoreSlim _reloadLock = new(1, 1);
+    private bool _reloadPending;
     private CancellationTokenSource? _searchDebounceTokenSource;
 
     private bool _selectMode = false;
@@ -47,18 +48,22 @@ public partial class HistoryPage : ContentPage
         InitializeComponent();
         HistoryService.Instance.Entries.CollectionChanged += OnCollectionChanged;
 
+        // Virtualized cells: the CollectionView creates and recycles HistoryCard instances and
+        // assigns each one its HistoryDisplayEntry as BindingContext. The card rebuilds its own
+        // visuals in OnBindingContextChanged, so we never construct cards by hand.
+        HistoryListCollectionView.ItemTemplate = new DataTemplate(() => CreateCard(isCompact: false));
+        HistoryGridCollectionView.ItemTemplate = new DataTemplate(() => CreateCard(isCompact: true));
+        HistoryListCollectionView.ItemsSource  = _displayEntries;
+        HistoryGridCollectionView.ItemsSource  = _displayEntries;
+
         _isCompactView = Preferences.Default.Get(PrefKeyViewMode, false);
         RefreshToggleViewPill();
 
         RefreshSortPills();
-        
-        // Setup scroll view listeners for pagination
-        ListScroll.Scrolled += OnScrolled;
-        GridScroll.Scrolled += OnScrolled;
-        
+
         // Show loading skeleton initially
         ShowLoadingSkeleton();
-        
+
         // Load initial batch
         MainThread.BeginInvokeOnMainThread(async () =>
         {
@@ -183,14 +188,7 @@ public partial class HistoryPage : ContentPage
         }
     }
 
-    private async Task AnimateIn()
-    {
-        RootGrid.Opacity      = 1;
-        RootGrid.TranslationY = 0;
-        await Task.CompletedTask;
-    }
-
-    // ── Loading & Pagination ──────────────────────────────────────────────────
+    // ── Loading ───────────────────────────────────────────────────────────────
 
     private void ShowLoadingSkeleton()
     {
@@ -201,8 +199,8 @@ public partial class HistoryPage : ContentPage
                 LoadingSkeletonView.Opacity = 1;
                 LoadingSkeletonView.IsVisible = true;
             }
-            ListScroll.IsVisible = false;
-            GridScroll.IsVisible = false;
+            HistoryListCollectionView.IsVisible = false;
+            HistoryGridCollectionView.IsVisible = false;
             EmptyState.IsVisible = false;
             NoResultsState.IsVisible = false;
         }
@@ -221,9 +219,14 @@ public partial class HistoryPage : ContentPage
         catch { }
     }
 
+    /// <summary>
+    /// Rebuilds the whole bound list from the current search / sort state. The entire filtered
+    /// result is handed to the CollectionViews in a single reset (no mid-scroll inserts), which is
+    /// what keeps the virtualized grid scrolling smoothly.
+    /// </summary>
     private async Task LoadInitialBatch()
     {
-        if (!await _loadLock.WaitAsync(0))
+        if (!await _reloadLock.WaitAsync(0))
         {
             _reloadPending = true;
             return;
@@ -234,11 +237,7 @@ public partial class HistoryPage : ContentPage
             do
             {
                 _reloadPending = false;
-                _isLoading = true;
-                _currentLoadedCount = 0;
-                _cards.Clear();
 
-                // Get sorted and filtered entries
                 var sorted = GetSortedEntries();
                 var filtered = string.IsNullOrEmpty(_searchQuery)
                     ? sorted
@@ -246,26 +245,31 @@ public partial class HistoryPage : ContentPage
                         (!string.IsNullOrEmpty(e.Title) && e.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrEmpty(e.Author) && e.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)));
 
-                _filteredAndSortedEntries = filtered.ToList();
+                var list = filtered.ToList();
 
-                // Build cards for first batch (infinite loading starts here)
-                int itemsToLoad = Math.Min(ItemsPerBatch, _filteredAndSortedEntries.Count);
-                for (int i = 0; i < itemsToLoad; i++)
+                _gridCardHeight = ComputeGridCardHeight();
+
+                var items = new List<HistoryDisplayEntry>(list.Count);
+                foreach (var entry in list)
                 {
-                    var entry = _filteredAndSortedEntries[i];
-                    if (!_cards.ContainsKey(entry.Id))
-                    {
-                        var card = BuildCard(entry);
-                        _cards[entry.Id] = card;
-                    }
+                    items.Add(new HistoryDisplayEntry(
+                        entry,
+                        isSelectMode: _selectMode,
+                        isSelected: _selectMode && _selectedIds.Contains(entry.Id),
+                        gridCardHeight: _gridCardHeight));
                 }
 
-                _currentLoadedCount = itemsToLoad;
+                if (_displayEntries.Count > 0)
+                    _displayEntries.Clear();
+                _displayEntries.AddRange(items); // one Reset notification
 
-                // Hide skeleton and show results
                 await HideLoadingSkeleton();
                 UpdateCountLabel();
-                RenderCurrentBatch();
+                UpdateLayoutVisibility();
+
+                // Generate any missing cover thumbnails off the UI thread so grid cells bind small
+                // bitmaps (full-size covers stall the 4-column grid's image uploads).
+                _ = HistoryService.WarmCoverThumbnailsAsync(list.Select(e => e.CoverLocalPath));
             } while (_reloadPending);
         }
         catch (Exception ex)
@@ -274,84 +278,8 @@ public partial class HistoryPage : ContentPage
         }
         finally
         {
-            _isLoading = false;
-            _loadLock.Release();
+            _reloadLock.Release();
         }
-    }
-
-    private async Task LoadMoreItems()
-    {
-        if (_isLoading || _currentLoadedCount >= _filteredAndSortedEntries.Count)
-            return;
-
-        _isLoading = true;
-
-        try
-        {
-            // Infinite loading: load next batch as user scrolls
-            int remaining = Math.Max(0, _filteredAndSortedEntries.Count - _currentLoadedCount);
-            int itemsToLoad = Math.Min(ItemsPerBatch, remaining);
-            if (itemsToLoad <= 0) return;
-            int startIndex = _currentLoadedCount;
-
-            // Create cards in smaller chunks to avoid UI thread blocking
-            for (int i = 0; i < itemsToLoad; i++)
-            {
-                int itemIdx = startIndex + i;
-                if (itemIdx >= _filteredAndSortedEntries.Count) break;
-
-                var entry = _filteredAndSortedEntries[itemIdx];
-                if (!_cards.ContainsKey(entry.Id))
-                {
-                    var card = BuildCard(entry);
-                    _cards[entry.Id] = card;
-                }
-                
-                // Yield to UI thread every 5 items to prevent blocking
-                if ((i + 1) % 5 == 0)
-                {
-                    await Task.Delay(1);
-                }
-            }
-
-            _currentLoadedCount += itemsToLoad;
-            
-            // Add new items to the view
-            await MainThread.InvokeOnMainThreadAsync(() =>
-            {
-                AppendCurrentBatch(startIndex, itemsToLoad);
-            });
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[HistoryPage] LoadMoreItems error: {ex.Message}");
-        }
-        finally
-        {
-            _isLoading = false;
-        }
-    }
-
-    private void OnScrolled(object? sender, ScrolledEventArgs e)
-    {
-        try
-        {
-            if (_isLoading || _currentLoadedCount >= _filteredAndSortedEntries.Count)
-                return;
-
-            var scrollView = sender as ScrollView;
-            if (scrollView == null) return;
-
-            // Calculate if we're near the bottom
-            double scrollingSpace = scrollView.ContentSize.Height - scrollView.Height;
-            double threshold = scrollingSpace * 0.8; // Load when 80% scrolled
-
-            if (e.ScrollY >= threshold)
-            {
-                _ = LoadMoreItems();
-            }
-        }
-        catch { }
     }
 
     // ── Collection changes ────────────────────────────────────────────────────
@@ -366,17 +294,9 @@ public partial class HistoryPage : ContentPage
         });
     }
 
-    private void AddCard(HistoryEntry entry)
+    private HistoryCard CreateCard(bool isCompact)
     {
-        if (_cards.ContainsKey(entry.Id)) return;
-        var card = BuildCard(entry);
-        _cards[entry.Id] = card;
-    }
-
-    private HistoryCard BuildCard(HistoryEntry entry)
-    {
-        bool isSelected = _selectMode && _selectedIds.Contains(entry.Id);
-        var card = new HistoryCard(entry, _isCompactView, isSelected);
+        var card = new HistoryCard(isCompact);
         card.OpenRequested      += OnOpenRequested;
         card.OptionsRequested   += OnOptionsRequested;
         card.LongPressRequested += OnLongPressRequested;
@@ -391,7 +311,7 @@ public partial class HistoryPage : ContentPage
         _selectedIds.Clear();
         if (initialEntry != null)
             _selectedIds.Add(initialEntry.Id);
-        RefreshSelectionStates();
+        PushSelectionToEntries();
         UpdateSelectionCount();
     }
 
@@ -400,13 +320,20 @@ public partial class HistoryPage : ContentPage
         _selectMode = false;
         _selectedIds.Clear();
         SelectionActionBar.IsVisible = false;
-        RefreshSelectionStates();
+        PushSelectionToEntries();
     }
 
-    private void RefreshSelectionStates()
+    /// <summary>
+    /// Pushes the current select-mode / selection state into every bound item. Realized cells pick
+    /// the change up through INotifyPropertyChanged, so nothing needs to be rebuilt.
+    /// </summary>
+    private void PushSelectionToEntries()
     {
-        foreach (var card in _cards.Values)
-            card.SetSelected(_selectMode && _selectedIds.Contains(card.Entry.Id));
+        foreach (var display in _displayEntries)
+        {
+            display.IsSelectMode = _selectMode;
+            display.IsSelected   = _selectMode && _selectedIds.Contains(display.Entry.Id);
+        }
     }
 
     private void ToggleSelection(HistoryEntry entry)
@@ -420,9 +347,7 @@ public partial class HistoryPage : ContentPage
             return;
         }
 
-        if (_cards.TryGetValue(entry.Id, out var card))
-            card.SetSelected(_selectMode && _selectedIds.Contains(entry.Id));
-
+        PushSelectionToEntries();
         UpdateSelectionCount();
     }
 
@@ -495,7 +420,6 @@ public partial class HistoryPage : ContentPage
     }
 
     // ── Sort ──────────────────────────────────────────────────────────────────
-
 
     private async void OnSortDateTapped(object sender, TappedEventArgs e)
     {
@@ -576,17 +500,17 @@ public partial class HistoryPage : ContentPage
     {
         _searchQuery = e.NewTextValue?.Trim() ?? "";
         ClearSearchBtn.IsVisible = !string.IsNullOrEmpty(_searchQuery);
-        
+
         // Cancel any pending search
         _searchDebounceTokenSource?.Cancel();
         _searchDebounceTokenSource = new CancellationTokenSource();
         var token = _searchDebounceTokenSource.Token;
-        
+
         try
         {
             // Debounce search for 300ms
             await Task.Delay(300, token);
-            
+
             if (!token.IsCancellationRequested)
             {
                 ShowLoadingSkeleton();
@@ -604,133 +528,43 @@ public partial class HistoryPage : ContentPage
         _searchQuery = "";
         SearchEntry.Text = "";
         ClearSearchBtn.IsVisible = false;
-        
+
         // Cancel any pending search
         _searchDebounceTokenSource?.Cancel();
-        
+
         ShowLoadingSkeleton();
         await LoadInitialBatch();
     }
 
-    // ── Filter + Sort ─────────────────────────────────────────────────────────
+    // ── Layout visibility / grid sizing ───────────────────────────────────────
 
-    private void RenderCurrentBatch()
+    private void UpdateLayoutVisibility()
     {
-        bool hasEntries  = HistoryService.Instance.Entries.Count > 0;
-        bool isSearching = !string.IsNullOrEmpty(_searchQuery);
+        bool hasEntries = HistoryService.Instance.Entries.Count > 0;
+        bool hasResults = _displayEntries.Count > 0;
 
-        if (!hasEntries)
-        {
-            EmptyState.IsVisible     = true;
-            NoResultsState.IsVisible = false;
-            ListScroll.IsVisible     = false;
-            GridScroll.IsVisible     = false;
-            LoadingSkeletonView.IsVisible = false;
-            return;
-        }
-
-        double width = _lastWidth;
-        if (width <= 0)
-        {
-            try
-            {
-                double density = DeviceDisplay.Current.MainDisplayInfo.Density;
-                if (density <= 0) density = 1.0;
-                width = DeviceDisplay.Current.MainDisplayInfo.Width / density;
-            }
-            catch
-            {
-                width = 360;
-            }
-        }
-        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0)
-        {
-            width = 360;
-        }
-
-        double cardWidth = 80;
-        double cardHeight = 120;
-        if (width > 48)
-        {
-            cardWidth = (width - 48) / 4.0;
-            cardHeight = cardWidth * 1.5;
-        }
-
-        try
-        {
-            // Clear and rebuild - but only for items we've loaded so far
-            CardList.Clear();
-            CardGrid.Children.Clear();
-            CardGrid.RowDefinitions.Clear();
-
-            int index = 0;
-            int itemsToRender = Math.Min(_currentLoadedCount, _filteredAndSortedEntries.Count);
-            
-            // Batch add items for better performance
-            for (int i = 0; i < itemsToRender; i++)
-            {
-                var entry = _filteredAndSortedEntries[i];
-                if (_cards.TryGetValue(entry.Id, out var card))
-                {
-                    if (card.Parent is Layout oldParent)
-                    {
-                        oldParent.Remove(card);
-                    }
-
-                    if (_isCompactView)
-                    {
-                        card.WidthRequest = cardWidth;
-                        card.HeightRequest = cardHeight;
-
-                        int row = index / 4;
-                        int col = index % 4;
-
-                        if (col == 0)
-                        {
-                            CardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        }
-
-                        Grid.SetColumn(card, col);
-                        Grid.SetRow(card, row);
-                        CardGrid.Children.Add(card);
-                    }
-                    else
-                    {
-                        card.WidthRequest = -1;
-                        card.HeightRequest = -1;
-                        CardList.Add(card);
-                    }
-                    index++;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[HistoryPage] RenderCurrentBatch error: {ex.Message}");
-        }
-
-        int visibleCount = _filteredAndSortedEntries.Count;
-
-        EmptyState.IsVisible     = false;
+        EmptyState.IsVisible     = !hasEntries;
+        NoResultsState.IsVisible = hasEntries && !hasResults;
         LoadingSkeletonView.IsVisible = false;
-        ListScroll.IsVisible     = visibleCount > 0 && !_isCompactView;
-        GridScroll.IsVisible     = visibleCount > 0 && _isCompactView;
-        NoResultsState.IsVisible = visibleCount == 0;
 
-        if (visibleCount == 0 && isSearching)
+        HistoryListCollectionView.IsVisible = hasResults && !_isCompactView;
+        HistoryGridCollectionView.IsVisible = hasResults && _isCompactView;
+
+        if (hasEntries && !hasResults && !string.IsNullOrEmpty(_searchQuery))
             NoResultsLabel.Text = $"No results for \"{_searchQuery}\"";
     }
 
-    private void AppendCurrentBatch(int startIndex, int count)
+    /// <summary>Height (DIP) of one grid cell so all cards in the 4-column grid stay uniform.</summary>
+    private double ComputeGridCardHeight()
     {
         double width = _lastWidth;
         if (width <= 0)
         {
             try
             {
-                double density = DeviceDisplay.Current.MainDisplayInfo.Density;
-                if (density <= 0) density = 1.0;
-                width = DeviceDisplay.Current.MainDisplayInfo.Width / density;
+                var display = DeviceDisplay.Current.MainDisplayInfo;
+                double density = display.Density <= 0 ? 1.0 : display.Density;
+                width = display.Width / density;
             }
             catch
             {
@@ -738,64 +572,23 @@ public partial class HistoryPage : ContentPage
             }
         }
         if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0)
-        {
             width = 360;
-        }
 
-        double cardWidth = 80;
-        double cardHeight = 120;
-        if (width > 48)
-        {
-            cardWidth = (width - 48) / 4.0;
-            cardHeight = cardWidth * 1.5;
-        }
+        // Page padding (12 + 12) plus three 8 DIP gaps = 48 DIP between/around the 4 columns.
+        if (width <= 48) return 120;
+        double cardWidth = (width - 48) / 4.0;
+        return cardWidth * 1.5; // covers are 2:3
+    }
 
-        try
-        {
-            for (int i = 0; i < count; i++)
-            {
-                int index = startIndex + i;
-                if (index >= _filteredAndSortedEntries.Count) break;
+    private void UpdateGridCardHeight()
+    {
+        double height = ComputeGridCardHeight();
+        if (Math.Abs(height - _gridCardHeight) < 0.5)
+            return;
 
-                var entry = _filteredAndSortedEntries[index];
-                if (_cards.TryGetValue(entry.Id, out var card))
-                {
-                    if (card.Parent is Layout oldParent)
-                    {
-                        oldParent.Remove(card);
-                    }
-
-                    if (_isCompactView)
-                    {
-                        card.WidthRequest = cardWidth;
-                        card.HeightRequest = cardHeight;
-
-                        int row = index / 4;
-                        int col = index % 4;
-
-                        // Add new row definition if we started a new row
-                        while (CardGrid.RowDefinitions.Count <= row)
-                        {
-                            CardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                        }
-
-                        Grid.SetColumn(card, col);
-                        Grid.SetRow(card, row);
-                        CardGrid.Children.Add(card);
-                    }
-                    else
-                    {
-                        card.WidthRequest = -1;
-                        card.HeightRequest = -1;
-                        CardList.Add(card);
-                    }
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[HistoryPage] AppendCurrentBatch error: {ex.Message}");
-        }
+        _gridCardHeight = height;
+        foreach (var display in _displayEntries)
+            display.GridCardHeight = height;
     }
 
     private IEnumerable<HistoryEntry> GetSortedEntries()
@@ -848,10 +641,8 @@ public partial class HistoryPage : ContentPage
         {
             SearchEntry.Text = "";
             int failedDeletes = await HistoryService.Instance.ClearAllAsync(deleteEpub, resolvedPaths);
-            _cards.Clear();
-            _currentLoadedCount = 0;
-            _filteredAndSortedEntries.Clear();
-            RenderCurrentBatch();
+            _displayEntries.Clear();
+            UpdateLayoutVisibility();
             UpdateCountLabel();
             await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
         }
@@ -1434,17 +1225,14 @@ public partial class HistoryPage : ContentPage
         if (width > 0 && Math.Abs(_lastWidth - width) > 0.1)
         {
             _lastWidth = width;
-            RenderCurrentBatch();
+            UpdateGridCardHeight();
         }
     }
 
+    /// <summary>Re-reads history and re-binds the CollectionViews (no skeleton flash).</summary>
     private void RebuildCards()
     {
-        MainThread.BeginInvokeOnMainThread(async () =>
-        {
-            ShowLoadingSkeleton();
-            await LoadInitialBatch();
-        });
+        MainThread.BeginInvokeOnMainThread(() => _ = LoadInitialBatch());
     }
 
     private void RefreshToggleViewPill()
@@ -1479,6 +1267,6 @@ public partial class HistoryPage : ContentPage
         Preferences.Default.Set(PrefKeyViewMode, _isCompactView);
 
         RefreshToggleViewPill();
-        RebuildCards();
+        UpdateLayoutVisibility();
     }
 }

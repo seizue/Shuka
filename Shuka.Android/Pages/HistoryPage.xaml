@@ -283,21 +283,35 @@
                        HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Scrollable list of novel cards -->
-            <ScrollView x:Name="ListScroll" IsVisible="False">
-                <VerticalStackLayout x:Name="CardList"
-                                     Padding="12,12,12,92"
-                                     Spacing="8" />
-            </ScrollView>
+            <!-- Virtualized list of novel cards -->
+            <CollectionView x:Name="HistoryListCollectionView"
+                            IsVisible="False"
+                            SelectionMode="None"
+                            Margin="12,12,12,0">
+                <CollectionView.ItemsLayout>
+                    <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                </CollectionView.ItemsLayout>
+                <CollectionView.Footer>
+                    <BoxView HeightRequest="112" Color="Transparent" />
+                </CollectionView.Footer>
+            </CollectionView>
 
-            <!-- Scrollable grid of novel cards -->
-            <ScrollView x:Name="GridScroll" IsVisible="False">
-                <Grid x:Name="CardGrid"
-                      ColumnDefinitions="*,*,*,*"
-                      RowSpacing="8"
-                      ColumnSpacing="8"
-                      Padding="12,14,12,92" />
-            </ScrollView>
+            <!-- Virtualized grid of novel cards -->
+            <CollectionView x:Name="HistoryGridCollectionView"
+                            IsVisible="False"
+                            SelectionMode="None"
+                            ItemSizingStrategy="MeasureFirstItem"
+                            Margin="12,14,12,0">
+                <CollectionView.ItemsLayout>
+                    <GridItemsLayout Orientation="Vertical"
+                                     Span="4"
+                                     HorizontalItemSpacing="8"
+                                     VerticalItemSpacing="8" />
+                </CollectionView.ItemsLayout>
+                <CollectionView.Footer>
+                    <BoxView HeightRequest="112" Color="Transparent" />
+                </CollectionView.Footer>
+            </CollectionView>
 
         </Grid>
 
