@@ -102,8 +102,9 @@ public class IshukuBrowse : IBrowsableAdapter
 
             return new ListingPage(novels, hasNext, page);
         }
-        catch
+        catch (Exception ex)
         {
+            ShukaDiagnostics.Swallowed("Ishuku.ParseListing", ex);
             return new ListingPage(novels, false, 1);
         }
     }

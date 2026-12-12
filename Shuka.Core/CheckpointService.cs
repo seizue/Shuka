@@ -167,7 +167,7 @@ public static class CheckpointService
             if (Directory.Exists(checkpointPath))
                 Directory.Delete(checkpointPath, recursive: true);
         }
-        catch { }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.Delete", ex); }
     }
 
     /// <summary>
@@ -186,7 +186,7 @@ public static class CheckpointService
                 Directory.Delete(dir, recursive: true);
                 deleted++;
             }
-            catch { }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.ClearAll(dir)", ex); }
         }
 
         // Legacy single-file checkpoints (pre per-chapter layout).
@@ -197,7 +197,7 @@ public static class CheckpointService
                 File.Delete(file);
                 deleted++;
             }
-            catch { }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.ClearAll(file)", ex); }
         }
 
         return deleted;
@@ -239,7 +239,7 @@ public static class CheckpointService
                 results.Add(new CheckpointSummary(
                     dir, meta.Url, count, meta.Translate, meta.ChapterFrom, meta.ChapterLimit));
             }
-            catch { /* skip unreadable checkpoints */ }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.List(unreadable)", ex); }
         }
 
         // Legacy single-file checkpoints (pre per-chapter layout).
@@ -252,7 +252,7 @@ public static class CheckpointService
                     results.Add(new CheckpointSummary(
                         file, data.Url, data.Chapters.Count, data.Translate, data.ChapterFrom, data.ChapterLimit));
             }
-            catch { /* skip corrupt files */ }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.List(legacy)", ex); }
         }
 
         // Most-recently-modified first
@@ -279,7 +279,7 @@ public static class CheckpointService
     public static void MigrateLegacyDirectory(string newCacheDir, params string[] legacyDirs)
     {
         try { Directory.CreateDirectory(newCacheDir); }
-        catch { return; }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.MigrateLegacyDirectory", ex); return; }
 
         foreach (string legacyDir in legacyDirs)
         {
@@ -287,7 +287,7 @@ public static class CheckpointService
 
             string[] files;
             try { files = Directory.GetFiles(legacyDir, CheckpointDirPrefix + "*.json"); }
-            catch { continue; }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.MigrateLegacy(ReadFiles)", ex); continue; }
 
             foreach (string file in files)
             {
@@ -315,7 +315,7 @@ public static class CheckpointService
 
                     File.Delete(file);
                 }
-                catch { /* leave the legacy file untouched on failure */ }
+                catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.MigrateLegacy(Write)", ex); /* leave the legacy file untouched on failure */ }
             }
         }
     }
@@ -355,7 +355,7 @@ public static class CheckpointService
                 var record = JsonSerializer.Deserialize<ChapterRecord>(File.ReadAllText(file), _json);
                 if (record is not null) chapters.Add(record);
             }
-            catch { /* skip a single corrupt chapter file */ }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.ReadChapters", ex); /* skip a single corrupt chapter file */ }
         }
 
         return chapters;
@@ -369,13 +369,13 @@ public static class CheckpointService
             if (!File.Exists(path)) return null;
             return JsonSerializer.Deserialize<CheckpointMeta>(File.ReadAllText(path), _json);
         }
-        catch { return null; }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.ReadMeta", ex); return null; }
     }
 
     private static int CountChapterFiles(string checkpointDir)
     {
         try { return Directory.GetFiles(checkpointDir, ChapterFilePrefix + "*.json").Length; }
-        catch { return 0; }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed("Checkpoint.CountChapterFiles", ex); return 0; }
     }
 
     private static DateTime LastWriteUtc(string path) =>

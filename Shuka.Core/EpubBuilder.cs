@@ -157,20 +157,37 @@ public static class EpubBuilder
         string mainAuthor = translate ? authorEn : authorZh;
         string lang = translate ? "en" : "zh";
 
+        // EPUB3 navigation document. Emitted alongside the NCX so EPUB3 readers get a proper
+        // nav TOC while EPUB2 readers still fall back to toc.ncx (the package is a hybrid).
+        WriteEntry(zip, "OEBPS/nav.xhtml",
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+            "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">" +
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">" +
+            "<head><title>Contents</title>" +
+            "<link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\"/></head>" +
+            "<body><nav epub:type=\"toc\" id=\"toc\"><h1>Contents</h1><ol>" +
+            string.Join("", items.Select(c => $"<li><a href=\"{c.Fname}\">{Escape(c.Label)}</a></li>")) +
+            "</ol></nav></body></html>");
+
+        // EPUB3 requires a dcterms:modified timestamp; without it EPUB3 validators reject the file.
+        string modified = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+
         string coverItem = $"<item id=\"{coverItemId}\" href=\"{coverImgFname}\" media-type=\"{coverMimeAttr}\" properties=\"cover-image\"/>";
         string cssItem = "<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>";
-        string mf = coverItem + cssItem + string.Join("", items.Select(c => $"<item id=\"{c.Id}\" href=\"{c.Fname}\" media-type=\"application/xhtml+xml\"/>"));
+        string navItem = "<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>";
+        string mf = coverItem + cssItem + navItem + string.Join("", items.Select(c => $"<item id=\"{c.Id}\" href=\"{c.Fname}\" media-type=\"application/xhtml+xml\"/>"));
         string sp = string.Join("", items.Select(c => $"<itemref idref=\"{c.Id}\"/>"));
         string np = string.Join("", items.Select((c, i) =>
             $"<navPoint id=\"n{i+1}\" playOrder=\"{i+1}\"><navLabel><text>{Escape(c.Label)}</text></navLabel><content src=\"{c.Fname}\"/></navPoint>"));
 
         WriteEntry(zip, "OEBPS/content.opf",
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
-            "<package xmlns=\"http://www.idpf.org/2007/opf\" unique-identifier=\"uid\" version=\"2.0\">" +
+            "<package xmlns=\"http://www.idpf.org/2007/opf\" unique-identifier=\"uid\" version=\"3.0\">" +
             "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
             $"<dc:title>{Escape(mainTitle)}</dc:title><dc:creator>{Escape(mainAuthor)}</dc:creator>" +
             $"<dc:language>{lang}</dc:language><dc:identifier id=\"uid\">{uid}</dc:identifier>" +
             "<meta name=\"cover\" content=\"cover-image\"/>" +
+            $"<meta property=\"dcterms:modified\">{modified}</meta>" +
             $"</metadata><manifest><item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/>{mf}</manifest>" +
             $"<spine toc=\"ncx\">{sp}</spine></package>");
 

@@ -154,6 +154,28 @@ public class EpubBuilderBuildTests : IDisposable
     }
 
     [Fact]
+    public void Build_EmitsEpub3NavDocumentAlongsideNcx()
+    {
+        string path = Path.Combine(_dir, "nav.epub");
+        EpubBuilder.Build(path, "书名", "My Book", "作者", "The Author", Chapters, null, "", true);
+
+        AssertValid(path);
+
+        // Package declares EPUB3 and carries the nav document as the toc.
+        string opf = ReadEntry(path, "OEBPS/content.opf");
+        Assert.Contains("version=\"3.0\"", opf);
+        Assert.Contains("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>", opf);
+
+        string nav = ReadEntry(path, "OEBPS/nav.xhtml");
+        Assert.Contains("epub:type=\"toc\"", nav);
+        Assert.Contains("href=\"ch1.xhtml\"", nav);
+        Assert.Contains("href=\"ch2.xhtml\"", nav);
+
+        // NCX is still emitted so EPUB2 readers keep working.
+        Assert.Contains("<navPoint", ReadEntry(path, "OEBPS/toc.ncx"));
+    }
+
+    [Fact]
     public void Build_EveryChapterReachesManifestSpineAndToc()
     {
         string path = Path.Combine(_dir, "structure.epub");

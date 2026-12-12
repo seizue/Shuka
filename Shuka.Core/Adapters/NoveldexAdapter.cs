@@ -619,10 +619,11 @@ public class NoveldexAdapter : ISiteAdapter
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
             // If XOR decryption encounters any unexpected structure, safely return empty
             // to allow DOM/fallback strategies to proceed.
+            ShukaDiagnostics.Swallowed("Noveldex.Decrypt", ex);
         }
 
         return result;

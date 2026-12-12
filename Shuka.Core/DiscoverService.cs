@@ -246,10 +246,10 @@ public class DiscoverService : IDisposable
                     var full = adapter.ParseChapterList(listHtml, info.ChapterListUrl);
                     if (full.Count > 0) return full.Count;
                 }
-                catch { }
+                catch (Exception ex) { ShukaDiagnostics.Swallowed("Discover.ChapterList", ex); }
             }
             return info.ChapterUrls.Count;
         }
-        catch { return 0; }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed("Discover.GetChapterCount", ex); return 0; }
     }
 }

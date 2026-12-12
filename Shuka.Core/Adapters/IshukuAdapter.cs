@@ -77,8 +77,9 @@ public class IshukuAdapter : ISiteAdapter
             }
             return chapters;
         }
-        catch
+        catch (Exception ex)
         {
+            ShukaDiagnostics.Swallowed("Ishuku.ParseChapterList", ex);
             return new List<ChapterRef>();
         }
     }
@@ -96,8 +97,9 @@ public class IshukuAdapter : ISiteAdapter
                 return new List<string>();
             contentHtml = htmlProp.GetString() ?? "";
         }
-        catch
+        catch (Exception ex)
         {
+            ShukaDiagnostics.Swallowed("Ishuku.ExtractChapterText", ex);
             return new List<string>();
         }
 
