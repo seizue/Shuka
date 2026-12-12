@@ -5,8 +5,9 @@ using Shuka.Core;
 namespace Shuka.Test;
 
 /// <summary>
-/// Round-trip and robustness tests for <see cref="CheckpointService"/>: chapter persistence,
-/// resume-after-failure, range/mode scoped filenames and corrupt-file recovery.
+/// Round-trip and robustness tests for <see cref="CheckpointService"/>: per-chapter persistence,
+/// resume-after-failure, range/mode scoped paths, migration of the legacy single-file layout,
+/// and corrupt-data recovery.
 /// </summary>
 public class CheckpointServiceTests : IDisposable
 {
@@ -27,6 +28,9 @@ public class CheckpointServiceTests : IDisposable
 
     private static SemaphoreSlim NewLock() => new(1, 1);
 
+    private static string Md5Hex(string value) =>
+        Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(value)));
+
     // ── Round trips ──────────────────────────────────────────────────────────
 
     [Fact]
@@ -46,7 +50,7 @@ public class CheckpointServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Load_MissingFile_ReturnsAllNulls()
+    public async Task Load_MissingCheckpoint_ReturnsAllNulls()
     {
         var loaded = await CheckpointService.LoadAsync(PathFor(), 4);
 
@@ -90,6 +94,29 @@ public class CheckpointServiceTests : IDisposable
 
         var loaded = await CheckpointService.LoadAsync(path, 3);
         Assert.Equal(text, loaded[2]!.Value.text);
+    }
+
+    [Fact]
+    public async Task SaveChapter_DoesNotRewriteOtherChapterFiles()
+    {
+        // The bug this guards against: each save rewrote the whole checkpoint (O(n²)).
+        // Saving a new chapter must leave every existing chapter file untouched.
+        string path = PathFor();
+        var gate = NewLock();
+
+        for (int i = 0; i < 5; i++)
+            await CheckpointService.SaveChapterAsync(path, Url, i, $"Ch{i}", $"text{i}", gate);
+
+        string ch0 = Path.Combine(path, "ch0.json");
+        var sentinel = new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(ch0, sentinel);
+        string before = await File.ReadAllTextAsync(ch0);
+
+        await CheckpointService.SaveChapterAsync(path, Url, 99, "New", "new", gate);
+
+        Assert.Equal(sentinel, File.GetLastWriteTimeUtc(ch0));
+        Assert.Equal(before, await File.ReadAllTextAsync(ch0));
+        Assert.Equal(6, CheckpointService.CountSaved(path));
     }
 
     [Fact]
@@ -139,7 +166,7 @@ public class CheckpointServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task BookMeta_AndChapters_CoexistInOneFile()
+    public async Task BookMeta_AndChapters_CoexistInOneCheckpoint()
     {
         string path = PathFor();
         var meta = new CheckpointService.BookMeta("书名", "My Book", "作者", "The Author", null);
@@ -152,13 +179,25 @@ public class CheckpointServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task LoadBookMeta_MissingFile_ReturnsNull()
+    public async Task SaveChapter_PreservesExistingBookMeta()
+    {
+        // A per-chapter save must not clobber the book metadata written before the loop.
+        string path = PathFor();
+        await CheckpointService.SaveBookMetaAsync(path, Url, new CheckpointService.BookMeta("书名", "My Book", "作者", "The Author", null));
+
+        await CheckpointService.SaveChapterAsync(path, Url, 0, "One", "one", NewLock());
+
+        Assert.Equal("My Book", (await CheckpointService.LoadBookMetaAsync(path))!.TitleEn);
+    }
+
+    [Fact]
+    public async Task LoadBookMeta_MissingCheckpoint_ReturnsNull()
     {
         Assert.Null(await CheckpointService.LoadBookMetaAsync(PathFor()));
     }
 
     [Fact]
-    public async Task LoadBookMeta_FileWithoutMeta_ReturnsNull()
+    public async Task LoadBookMeta_CheckpointWithoutMeta_ReturnsNull()
     {
         string path = PathFor();
         await CheckpointService.SaveChapterAsync(path, Url, 0, "One", "one", NewLock());
@@ -196,8 +235,7 @@ public class CheckpointServiceTests : IDisposable
     [Fact]
     public void GetCheckpointPath_FullTranslatedDownload_UsesLegacyMd5Key()
     {
-        string expected = "_checkpoint_" +
-            Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(Url))) + ".json";
+        string expected = "_checkpoint_" + Md5Hex(Url);
 
         Assert.Equal(expected, Path.GetFileName(PathFor()));
     }
@@ -208,8 +246,7 @@ public class CheckpointServiceTests : IDisposable
         // noveldex.io content is already English, so translation is skipped and the
         // checkpoint must be scoped by mode rather than by the legacy md5(url) name.
         const string noveldex = "https://noveldex.io/book/1";
-        string legacy = "_checkpoint_" +
-            Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(noveldex))) + ".json";
+        string legacy = "_checkpoint_" + Md5Hex(noveldex);
 
         Assert.NotEqual(legacy, Path.GetFileName(PathFor(noveldex)));
     }
@@ -220,43 +257,111 @@ public class CheckpointServiceTests : IDisposable
         Assert.Equal(PathFor(limit: 0), PathFor(limit: -5));
     }
 
-    // ── Corrupt files & maintenance ──────────────────────────────────────────
+    // ── Legacy migration ──────────────────────────────────────────────────────
 
     [Fact]
-    public async Task CorruptFile_IsTreatedAsEmptyCheckpoint()
+    public async Task MigrateLegacyDirectory_ConvertsSingleFileIntoPerChapterLayout()
     {
-        string path = PathFor();
-        await File.WriteAllTextAsync(path, "{{{ this is not json");
+        const string url = "https://example.com/legacy-book";
+        string legacyDir = Path.Combine(_dir, "legacy-temp");
+        Directory.CreateDirectory(legacyDir);
 
-        var loaded = await CheckpointService.LoadAsync(path, 2);
-        Assert.All(loaded, entry => Assert.Null(entry));
-        Assert.Equal(0, CheckpointService.CountSaved(path));
-        Assert.Empty(await CheckpointService.LoadAllSavedChaptersAsync(path));
+        string chapters = "[" + string.Join(",", Enumerable.Range(0, 3).Select(i =>
+            $"{{\"Index\":{i},\"Title\":\"C{i}\",\"Text\":\"t{i}\"}}")) + "]";
+        string legacyJson =
+            $"{{\"Url\":\"{url}\",\"Chapters\":{chapters},\"Translate\":true,\"ChapterFrom\":0,\"ChapterLimit\":0}}";
+        string legacyFile = Path.Combine(legacyDir, "_checkpoint_" + Md5Hex(url) + ".json");
+        await File.WriteAllTextAsync(legacyFile, legacyJson);
+
+        string newDir = Path.Combine(_dir, "new-location");
+        CheckpointService.MigrateLegacyDirectory(newDir, legacyDir);
+
+        Assert.False(File.Exists(legacyFile)); // legacy file consumed
+
+        string cpDir = CheckpointService.GetCheckpointPath(newDir, url);
+        Assert.Equal(3, CheckpointService.CountSaved(cpDir));
+
+        var loaded = await CheckpointService.LoadAsync(cpDir, 3);
+        Assert.Equal("t0", loaded[0]!.Value.text);
+        Assert.Equal("C2", loaded[2]!.Value.title);
+
+        var summary = Assert.Single(CheckpointService.ListAllCheckpointSummaries(newDir));
+        Assert.Equal(url, summary.Url);
+        Assert.Equal(3, summary.Count);
     }
 
     [Fact]
-    public async Task CorruptFile_IsSkippedBySummaryScan()
+    public async Task MigrateLegacyDirectory_KeepsLegacyFileWhenTargetAlreadyExists()
+    {
+        // If a checkpoint for the same URL already exists in the new location, the stale
+        // legacy file must not overwrite it.
+        string cpDir = PathFor();
+        await CheckpointService.SaveChapterAsync(cpDir, Url, 0, "Current", "current", NewLock());
+
+        string legacyDir = Path.Combine(_dir, "legacy-temp2");
+        Directory.CreateDirectory(legacyDir);
+        string legacyFile = Path.Combine(legacyDir, Path.GetFileName(cpDir) + ".json");
+        await File.WriteAllTextAsync(legacyFile,
+            $"{{\"Url\":\"{Url}\",\"Chapters\":[{{\"Index\":0,\"Title\":\"Stale\",\"Text\":\"stale\"}}]}}");
+
+        CheckpointService.MigrateLegacyDirectory(_dir, legacyDir);
+
+        Assert.False(File.Exists(legacyFile));
+        var loaded = await CheckpointService.LoadAsync(cpDir, 1);
+        Assert.Equal("current", loaded[0]!.Value.text);
+    }
+
+    // ── Corrupt data & maintenance ────────────────────────────────────────────
+
+    [Fact]
+    public async Task CorruptChapterFile_IsTreatedAsMissing()
     {
         string path = PathFor();
-        await File.WriteAllTextAsync(path, "not json at all");
+        Directory.CreateDirectory(path);
+        await File.WriteAllTextAsync(Path.Combine(path, "ch0.json"), "{{{ this is not json");
+        await CheckpointService.SaveChapterAsync(path, Url, 1, "Two", "two", NewLock());
+
+        var loaded = await CheckpointService.LoadAsync(path, 2);
+        Assert.Null(loaded[0]);
+        Assert.Equal("two", loaded[1]!.Value.text);
+        Assert.Equal(1, CheckpointService.CountSaved(path));
+    }
+
+    [Fact]
+    public async Task CheckpointWithCorruptMeta_IsSkippedBySummaryScan()
+    {
+        string path = PathFor();
+        Directory.CreateDirectory(path);
+        await File.WriteAllTextAsync(Path.Combine(path, "meta.json"), "not json at all");
+        await File.WriteAllTextAsync(Path.Combine(path, "ch0.json"),
+            "{\"Index\":0,\"Title\":\"x\",\"Text\":\"y\"}");
 
         Assert.Empty(CheckpointService.ListAllCheckpointSummaries(_dir));
     }
 
     [Fact]
-    public async Task Delete_RemovesCheckpointFile()
+    public async Task CorruptLegacyFile_IsSkippedBySummaryScan()
+    {
+        string legacyFile = Path.Combine(_dir, "_checkpoint_" + Md5Hex("corrupt") + ".json");
+        await File.WriteAllTextAsync(legacyFile, "not json at all");
+
+        Assert.Empty(CheckpointService.ListAllCheckpointSummaries(_dir));
+    }
+
+    [Fact]
+    public async Task Delete_RemovesCheckpointDirectory()
     {
         string path = PathFor();
         await CheckpointService.SaveChapterAsync(path, Url, 0, "One", "one", NewLock());
 
         CheckpointService.Delete(path);
 
-        Assert.False(File.Exists(path));
+        Assert.False(Directory.Exists(path));
         Assert.Equal(0, CheckpointService.CountSaved(path));
     }
 
     [Fact]
-    public async Task ClearAll_DeletesOnlyCheckpointFiles()
+    public async Task ClearAll_DeletesOnlyCheckpoints()
     {
         await CheckpointService.SaveChapterAsync(PathFor(), Url, 0, "One", "one", NewLock());
         await CheckpointService.SaveChapterAsync(PathFor(from: 10), Url, 9, "Ten", "ten", NewLock());
@@ -268,6 +373,18 @@ public class CheckpointServiceTests : IDisposable
         Assert.Equal(2, deleted);
         Assert.True(File.Exists(stray));
         Assert.Empty(CheckpointService.ListAllCheckpointSummaries(_dir));
+    }
+
+    [Fact]
+    public async Task ClearAll_RemovesLegacySingleFileCheckpoints()
+    {
+        string legacyFile = Path.Combine(_dir, "_checkpoint_" + Md5Hex("legacy") + ".json");
+        await File.WriteAllTextAsync(legacyFile, "{}");
+
+        int deleted = CheckpointService.ClearAll(_dir);
+
+        Assert.Equal(1, deleted);
+        Assert.False(File.Exists(legacyFile));
     }
 
     [Fact]
@@ -296,10 +413,10 @@ public class CheckpointServiceTests : IDisposable
     {
         await CheckpointService.SaveChapterAsync(PathFor(), Url, 0, "One", "one", NewLock());
 
-        var file = Assert.Single(CheckpointService.ListAllCheckpoints(_dir));
-        Assert.Equal(Url, file.Url);
-        Assert.Equal(1, file.Count);
-        Assert.True(File.Exists(file.FilePath));
+        var entry = Assert.Single(CheckpointService.ListAllCheckpoints(_dir));
+        Assert.Equal(Url, entry.Url);
+        Assert.Equal(1, entry.Count);
+        Assert.True(Directory.Exists(entry.FilePath));
     }
 
     [Fact]

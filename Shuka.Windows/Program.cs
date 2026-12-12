@@ -5,6 +5,13 @@ using Shuka.Core;
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 Console.OutputEncoding = Encoding.UTF8;
 
+// One-time upgrade: relocate checkpoints out of the OS temp dir into %LocalAppData%\Shuka
+// (temp can be wiped by Storage Sense / Disk Cleanup mid-download) and convert any legacy
+// single-file checkpoints to the current per-chapter layout so in-progress downloads resume.
+CheckpointService.MigrateLegacyDirectory(
+    ShukaPaths.CheckpointDir,
+    Path.Combine(Path.GetTempPath(), "ShukaCache"));
+
 
 
 // Parse translation flags & sample flag
@@ -60,8 +67,9 @@ if (args.Length == 0 && !sampleOnly)
 if (args.Length >= 1 && (args[0].Equals("--clear-cache", StringComparison.OrdinalIgnoreCase) ||
                          args[0].Equals("--clear-checkpoints", StringComparison.OrdinalIgnoreCase)))
 {
-    string cacheDir = Path.Combine(Path.GetTempPath(), "ShukaCache");
-    int count = CheckpointService.ClearAll(cacheDir);
+    int count = CheckpointService.ClearAll(ShukaPaths.CheckpointDir);
+    // Also sweep the legacy temp location so stale checkpoints there are removed too.
+    count += CheckpointService.ClearAll(Path.Combine(Path.GetTempPath(), "ShukaCache"));
     Console.WriteLine($"[Shuka] Cleared {count} checkpoint cache file(s).");
     return;
 }

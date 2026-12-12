@@ -216,7 +216,7 @@ internal sealed class Downloader
         int chapterFrom = 0,
         int chapterLimit = 0)
     {
-        string cacheDir = Path.Combine(Path.GetTempPath(), "ShukaCache");
+        string cacheDir = ShukaPaths.CheckpointDir;
         Directory.CreateDirectory(cacheDir);
         return CheckpointService.GetCheckpointPath(cacheDir, indexUrl, translate, chapterFrom, chapterLimit);
     }

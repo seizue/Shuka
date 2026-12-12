@@ -6,8 +6,12 @@ namespace Shuka.Core;
 /// Saves and loads per-chapter translation checkpoints so downloads can
 /// resume from where they left off after a failure or cancellation.
 ///
-/// Checkpoint files are stored alongside the temp EPUB in the cache directory.
-/// They are deleted automatically when the download completes successfully.
+/// Each checkpoint is a directory (\c _checkpoint_{hash}/) holding one small
+/// \c ch{index}.json per completed chapter plus a \c meta.json. Saving a chapter
+/// only writes that chapter's file, so the cost stays O(1) per chapter instead of
+/// rewriting the whole checkpoint on every save.
+///
+/// Checkpoint directories are deleted automatically when the download completes.
 /// </summary>
 public static class CheckpointService
 {
@@ -19,7 +23,7 @@ public static class CheckpointService
         string Author, string AuthorEn,
         string? CoverUrl);
 
-    /// <summary>Summary metadata for a saved checkpoint file.</summary>
+    /// <summary>Summary metadata for a saved checkpoint.</summary>
     public record CheckpointSummary(
         string FilePath,
         string Url,
@@ -28,7 +32,16 @@ public static class CheckpointService
         int ChapterFrom = 0,
         int ChapterLimit = 0);
 
-    private record CheckpointData(
+    /// <summary>On-disk metadata for a checkpoint directory: URL + book meta + range/mode.</summary>
+    private record CheckpointMeta(
+        string Url,
+        BookMeta? Meta = null,
+        bool? Translate = null,
+        int ChapterFrom = 0,
+        int ChapterLimit = 0);
+
+    /// <summary>Legacy single-file checkpoint layout (pre per-chapter split). Read-only, for migration.</summary>
+    private record LegacyCheckpointData(
         string Url,
         List<ChapterRecord> Chapters,
         BookMeta? Meta = null,
@@ -36,12 +49,20 @@ public static class CheckpointService
         int ChapterFrom = 0,
         int ChapterLimit = 0);
 
+    private const string MetaFileName = "meta.json";
+    private const string ChapterFilePrefix = "ch";
+    private const string CheckpointDirPrefix = "_checkpoint_";
+
+    private static readonly JsonSerializerOptions _json = new() { WriteIndented = false };
+
     private static int NormalizeChapterFrom(int chapterFrom) =>
         chapterFrom <= 1 ? 0 : chapterFrom;
 
+    // ── Paths ─────────────────────────────────────────────────────────────────
+
     /// <summary>
-    /// Returns the checkpoint file path for a given download URL, translation mode, and chapter range.
-    /// The path is deterministic so retries with the same parameters always find the same file,
+    /// Returns the checkpoint directory for a given download URL, translation mode, and chapter range.
+    /// The path is deterministic so retries with the same parameters always find the same directory,
     /// while different ranges or translation modes never collide.
     /// </summary>
     public static string GetCheckpointPath(
@@ -59,42 +80,40 @@ public static class CheckpointService
         string key = effectiveTranslate && normFrom == 0 && normLimit == 0
             ? url
             : $"{url}|t={(effectiveTranslate ? 1 : 0)}|from={normFrom}|limit={normLimit}";
-        // Use a stable MD5 hash as the filename (GetHashCode is randomized per-run in .NET Core)
+        // Use a stable MD5 hash as the directory name (GetHashCode is randomized per-run in .NET Core)
         byte[] hashBytes = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(key));
         string hex = Convert.ToHexString(hashBytes);
-        return Path.Combine(cacheDir, $"_checkpoint_{hex}.json");
+        return Path.Combine(cacheDir, $"{CheckpointDirPrefix}{hex}");
     }
 
+    private static string MetaPath(string checkpointDir) =>
+        Path.Combine(checkpointDir, MetaFileName);
+
+    private static string ChapterPath(string checkpointDir, int index) =>
+        Path.Combine(checkpointDir, $"{ChapterFilePrefix}{index}.json");
+
+    // ── Chapter data ──────────────────────────────────────────────────────────
+
     /// <summary>
-    /// Loads previously completed chapters from a checkpoint file.
-    /// Returns an empty array if the file doesn't exist or is corrupt.
+    /// Loads previously completed chapters from a checkpoint directory.
+    /// Returns an empty array if the directory doesn't exist or is empty.
     /// </summary>
-    public static async Task<(string title, string text)?[]> LoadAsync(
+    public static Task<(string title, string text)?[]> LoadAsync(
         string checkpointPath, int totalChapters)
     {
         var results = new (string title, string text)?[totalChapters];
-        if (!File.Exists(checkpointPath)) return results;
-
-        try
+        foreach (var ch in ReadChapters(checkpointPath))
         {
-            string json = await File.ReadAllTextAsync(checkpointPath);
-            var data = JsonSerializer.Deserialize<CheckpointData>(json);
-            if (data?.Chapters == null) return results;
-
-            foreach (var ch in data.Chapters)
-            {
-                if (ch.Index >= 0 && ch.Index < totalChapters)
-                    results[ch.Index] = (ch.Title, ch.Text);
-            }
+            if (ch.Index >= 0 && ch.Index < totalChapters)
+                results[ch.Index] = (ch.Title, ch.Text);
         }
-        catch { /* corrupt checkpoint — start fresh */ }
-
-        return results;
+        return Task.FromResult(results);
     }
 
     /// <summary>
-    /// Appends a completed chapter to the checkpoint file.
-    /// Called after each chapter finishes so progress is never lost.
+    /// Writes a completed chapter to the checkpoint as its own file.
+    /// Called after each chapter finishes so progress is never lost; the cost is O(1)
+    /// regardless of how many chapters are already saved.
     /// </summary>
     public static async Task SaveChapterAsync(
         string checkpointPath, string url,
@@ -107,41 +126,18 @@ public static class CheckpointService
         await writeLock.WaitAsync();
         try
         {
-            // Load existing data
-            CheckpointData data;
-            if (File.Exists(checkpointPath))
-            {
-                try
-                {
-                    string existing = await File.ReadAllTextAsync(checkpointPath);
-                    data = JsonSerializer.Deserialize<CheckpointData>(existing)
-                           ?? new CheckpointData(url, new List<ChapterRecord>());
-                }
-                catch { data = new CheckpointData(url, new List<ChapterRecord>()); }
-            }
-            else
-            {
-                data = new CheckpointData(url, new List<ChapterRecord>());
-            }
-
-            // Add this chapter (avoid duplicates)
-            data.Chapters.RemoveAll(c => c.Index == index);
-            data.Chapters.Add(new ChapterRecord(index, title, text));
-            data = data with
-            {
-                Translate = translate ?? data.Translate,
-                ChapterFrom = chapterFrom > 0 ? NormalizeChapterFrom(chapterFrom) : data.ChapterFrom,
-                ChapterLimit = chapterLimit > 0 ? chapterLimit : data.ChapterLimit,
-            };
-
-            await File.WriteAllTextAsync(checkpointPath,
-                JsonSerializer.Serialize(data));
+            Directory.CreateDirectory(checkpointPath);
+            // meta.json is tiny and only rewritten when it actually changes.
+            await WriteMetaAsync(checkpointPath, url, meta: null, translate, chapterFrom, chapterLimit);
+            await File.WriteAllTextAsync(
+                ChapterPath(checkpointPath, index),
+                JsonSerializer.Serialize(new ChapterRecord(index, title, text), _json));
         }
         finally { writeLock.Release(); }
     }
 
     /// <summary>
-    /// Saves book-level metadata (title, author, cover URL) into the checkpoint file.
+    /// Saves book-level metadata (title, author, cover URL) into the checkpoint directory.
     /// Called once after title/author translation so export can skip re-fetching.
     /// </summary>
     public static async Task SaveBookMetaAsync(
@@ -152,66 +148,49 @@ public static class CheckpointService
         int chapterFrom = 0,
         int chapterLimit = 0)
     {
-        // Use a dedicated lock per path — reuse the chapter write pattern (no external lock needed
-        // here since this is called once before the chapter loop starts).
-        CheckpointData data;
-        if (File.Exists(checkpointPath))
-        {
-            try
-            {
-                string existing = await File.ReadAllTextAsync(checkpointPath);
-                data = JsonSerializer.Deserialize<CheckpointData>(existing)
-                       ?? new CheckpointData(url, new List<ChapterRecord>());
-            }
-            catch { data = new CheckpointData(url, new List<ChapterRecord>()); }
-        }
-        else
-        {
-            data = new CheckpointData(url, new List<ChapterRecord>());
-        }
-
-        data = data with
-        {
-            Meta = meta,
-            Translate = translate ?? data.Translate,
-            ChapterFrom = chapterFrom > 0 ? NormalizeChapterFrom(chapterFrom) : data.ChapterFrom,
-            ChapterLimit = chapterLimit > 0 ? chapterLimit : data.ChapterLimit,
-        };
-        await File.WriteAllTextAsync(checkpointPath, JsonSerializer.Serialize(data));
+        Directory.CreateDirectory(checkpointPath);
+        await WriteMetaAsync(checkpointPath, url, meta, translate, chapterFrom, chapterLimit);
     }
 
     /// <summary>
-    /// Reads the cached book metadata from a checkpoint file.
-    /// Returns null if the file doesn't exist, is corrupt, or has no metadata.
+    /// Reads the cached book metadata from a checkpoint directory.
+    /// Returns null if the directory doesn't exist, is corrupt, or has no metadata.
     /// </summary>
-    public static async Task<BookMeta?> LoadBookMetaAsync(string checkpointPath)
-    {
-        if (!File.Exists(checkpointPath)) return null;
-        try
-        {
-            string json = await File.ReadAllTextAsync(checkpointPath);
-            var data = JsonSerializer.Deserialize<CheckpointData>(json);
-            return data?.Meta;
-        }
-        catch { return null; }
-    }
+    public static Task<BookMeta?> LoadBookMetaAsync(string checkpointPath) =>
+        Task.FromResult(ReadMeta(checkpointPath)?.Meta);
 
-    /// <summary>Deletes the checkpoint file after a successful download.</summary>
+    /// <summary>Deletes the checkpoint directory after a successful download.</summary>
     public static void Delete(string checkpointPath)
     {
-        try { if (File.Exists(checkpointPath)) File.Delete(checkpointPath); }
+        try
+        {
+            if (Directory.Exists(checkpointPath))
+                Directory.Delete(checkpointPath, recursive: true);
+        }
         catch { }
     }
 
     /// <summary>
-    /// Deletes all checkpoint files in the specified cache directory.
-    /// Returns the number of checkpoint files deleted.
+    /// Deletes all checkpoints in the specified cache directory.
+    /// Returns the number of checkpoints deleted.
     /// </summary>
     public static int ClearAll(string cacheDir)
     {
         if (!Directory.Exists(cacheDir)) return 0;
         int deleted = 0;
-        foreach (string file in Directory.GetFiles(cacheDir, "_checkpoint_*.json"))
+
+        foreach (string dir in Directory.GetDirectories(cacheDir, CheckpointDirPrefix + "*"))
+        {
+            try
+            {
+                Directory.Delete(dir, recursive: true);
+                deleted++;
+            }
+            catch { }
+        }
+
+        // Legacy single-file checkpoints (pre per-chapter layout).
+        foreach (string file in Directory.GetFiles(cacheDir, CheckpointDirPrefix + "*.json"))
         {
             try
             {
@@ -220,91 +199,185 @@ public static class CheckpointService
             }
             catch { }
         }
+
         return deleted;
     }
 
     /// <summary>Returns how many chapters are already saved in the checkpoint.</summary>
-    public static int CountSaved(string checkpointPath)
-    {
-        if (!File.Exists(checkpointPath)) return 0;
-        try
-        {
-            string json = File.ReadAllText(checkpointPath);
-            var data = JsonSerializer.Deserialize<CheckpointData>(json);
-            return data?.Chapters?.Count ?? 0;
-        }
-        catch { return 0; }
-    }
+    public static int CountSaved(string checkpointPath) => ReadChapters(checkpointPath).Count;
 
     /// <summary>
-    /// Loads all saved chapters from a checkpoint file, ordered by chapter index.
+    /// Loads all saved chapters from a checkpoint, ordered by chapter index.
     /// </summary>
-    public static async Task<List<(int Idx, string Title, string Text)>> LoadAllSavedChaptersAsync(string checkpointPath)
+    public static Task<List<(int Idx, string Title, string Text)>> LoadAllSavedChaptersAsync(string checkpointPath)
     {
-        var list = new List<(int Idx, string Title, string Text)>();
-        if (!File.Exists(checkpointPath)) return list;
-
-        try
-        {
-            string json = await File.ReadAllTextAsync(checkpointPath);
-            var data = JsonSerializer.Deserialize<CheckpointData>(json);
-            if (data?.Chapters != null)
-            {
-                foreach (var ch in data.Chapters.OrderBy(c => c.Index))
-                {
-                    list.Add((ch.Index + 1, ch.Title, ch.Text));
-                }
-            }
-        }
-        catch { /* corrupt checkpoint */ }
-
-        return list;
+        var list = ReadChapters(checkpointPath)
+            .OrderBy(c => c.Index)
+            .Select(c => (c.Index + 1, c.Title, c.Text))
+            .ToList();
+        return Task.FromResult(list);
     }
 
     /// <summary>
-    /// Scans <paramref name="cacheDir"/> for all checkpoint files and returns
+    /// Scans <paramref name="cacheDir"/> for all checkpoints and returns
     /// detailed summaries (including range and translation mode).
-    /// Files that cannot be read or have no chapters are skipped.
+    /// Checkpoints that cannot be read or have no chapters are skipped.
     /// </summary>
     public static List<CheckpointSummary> ListAllCheckpointSummaries(string cacheDir)
     {
         var results = new List<CheckpointSummary>();
         if (!Directory.Exists(cacheDir)) return results;
 
-        foreach (string file in Directory.GetFiles(cacheDir, "_checkpoint_*.json"))
+        foreach (string dir in Directory.GetDirectories(cacheDir, CheckpointDirPrefix + "*"))
         {
             try
             {
-                string json = File.ReadAllText(file);
-                var data = JsonSerializer.Deserialize<CheckpointData>(json);
-                if (data?.Url != null && data.Chapters?.Count > 0)
-                {
+                var meta = ReadMeta(dir);
+                if (meta?.Url is null) continue;
+                int count = CountChapterFiles(dir);
+                if (count == 0) continue;
+                results.Add(new CheckpointSummary(
+                    dir, meta.Url, count, meta.Translate, meta.ChapterFrom, meta.ChapterLimit));
+            }
+            catch { /* skip unreadable checkpoints */ }
+        }
+
+        // Legacy single-file checkpoints (pre per-chapter layout).
+        foreach (string file in Directory.GetFiles(cacheDir, CheckpointDirPrefix + "*.json"))
+        {
+            try
+            {
+                var data = JsonSerializer.Deserialize<LegacyCheckpointData>(File.ReadAllText(file), _json);
+                if (data?.Url is not null && data.Chapters?.Count > 0)
                     results.Add(new CheckpointSummary(
-                        file,
-                        data.Url,
-                        data.Chapters.Count,
-                        data.Translate,
-                        data.ChapterFrom,
-                        data.ChapterLimit));
-                }
+                        file, data.Url, data.Chapters.Count, data.Translate, data.ChapterFrom, data.ChapterLimit));
             }
             catch { /* skip corrupt files */ }
         }
 
         // Most-recently-modified first
-        results.Sort((a, b) =>
-            File.GetLastWriteTimeUtc(b.FilePath).CompareTo(File.GetLastWriteTimeUtc(a.FilePath)));
-
+        results.Sort((a, b) => LastWriteUtc(b.FilePath).CompareTo(LastWriteUtc(a.FilePath)));
         return results;
     }
 
     /// <summary>
-    /// Scans <paramref name="cacheDir"/> for all checkpoint files and returns
+    /// Scans <paramref name="cacheDir"/> for all checkpoints and returns
     /// a summary of each one: (FilePath, Url, ChapterCount).
-    /// Files that cannot be read or have no chapters are skipped.
     /// </summary>
     public static List<(string FilePath, string Url, int Count)> ListAllCheckpoints(string cacheDir) =>
         ListAllCheckpointSummaries(cacheDir)
             .Select(s => (s.FilePath, s.Url, s.Count))
             .ToList();
+
+    /// <summary>
+    /// One-time upgrade helper: converts legacy single-file checkpoints found in
+    /// <paramref name="legacyDirs"/> into the current per-chapter layout under
+    /// <paramref name="newCacheDir"/>. This lets an in-progress download resume after the
+    /// checkpoint storage location/format changes (e.g. moving out of the OS temp dir).
+    /// Safe to call on every launch: it is a no-op when there is nothing to migrate.
+    /// </summary>
+    public static void MigrateLegacyDirectory(string newCacheDir, params string[] legacyDirs)
+    {
+        try { Directory.CreateDirectory(newCacheDir); }
+        catch { return; }
+
+        foreach (string legacyDir in legacyDirs)
+        {
+            if (string.IsNullOrEmpty(legacyDir) || !Directory.Exists(legacyDir)) continue;
+
+            string[] files;
+            try { files = Directory.GetFiles(legacyDir, CheckpointDirPrefix + "*.json"); }
+            catch { continue; }
+
+            foreach (string file in files)
+            {
+                try
+                {
+                    string targetDir = Path.Combine(newCacheDir, Path.GetFileNameWithoutExtension(file));
+                    if (Directory.Exists(targetDir))
+                    {
+                        // Already migrated (or a newer checkpoint exists) — drop the stale legacy file.
+                        File.Delete(file);
+                        continue;
+                    }
+
+                    var data = JsonSerializer.Deserialize<LegacyCheckpointData>(File.ReadAllText(file), _json);
+                    if (data?.Url is null) continue;
+
+                    Directory.CreateDirectory(targetDir);
+                    File.WriteAllText(
+                        MetaPath(targetDir),
+                        JsonSerializer.Serialize(
+                            new CheckpointMeta(data.Url, data.Meta, data.Translate, data.ChapterFrom, data.ChapterLimit),
+                            _json));
+                    foreach (var ch in data.Chapters ?? new())
+                        File.WriteAllText(ChapterPath(targetDir, ch.Index), JsonSerializer.Serialize(ch, _json));
+
+                    File.Delete(file);
+                }
+                catch { /* leave the legacy file untouched on failure */ }
+            }
+        }
+    }
+
+    // ── Internals ─────────────────────────────────────────────────────────────
+
+    private static async Task WriteMetaAsync(
+        string checkpointDir,
+        string url,
+        BookMeta? meta,
+        bool? translate,
+        int chapterFrom,
+        int chapterLimit)
+    {
+        var existing = ReadMeta(checkpointDir);
+        var updated = new CheckpointMeta(
+            url,
+            meta ?? existing?.Meta,
+            translate ?? existing?.Translate,
+            chapterFrom > 0 ? NormalizeChapterFrom(chapterFrom) : existing?.ChapterFrom ?? 0,
+            chapterLimit > 0 ? chapterLimit : existing?.ChapterLimit ?? 0);
+
+        if (existing is not null && existing == updated) return; // nothing changed — skip the write
+
+        await File.WriteAllTextAsync(MetaPath(checkpointDir), JsonSerializer.Serialize(updated, _json));
+    }
+
+    private static List<ChapterRecord> ReadChapters(string checkpointDir)
+    {
+        var chapters = new List<ChapterRecord>();
+        if (!Directory.Exists(checkpointDir)) return chapters;
+
+        foreach (string file in Directory.GetFiles(checkpointDir, ChapterFilePrefix + "*.json"))
+        {
+            try
+            {
+                var record = JsonSerializer.Deserialize<ChapterRecord>(File.ReadAllText(file), _json);
+                if (record is not null) chapters.Add(record);
+            }
+            catch { /* skip a single corrupt chapter file */ }
+        }
+
+        return chapters;
+    }
+
+    private static CheckpointMeta? ReadMeta(string checkpointDir)
+    {
+        try
+        {
+            string path = MetaPath(checkpointDir);
+            if (!File.Exists(path)) return null;
+            return JsonSerializer.Deserialize<CheckpointMeta>(File.ReadAllText(path), _json);
+        }
+        catch { return null; }
+    }
+
+    private static int CountChapterFiles(string checkpointDir)
+    {
+        try { return Directory.GetFiles(checkpointDir, ChapterFilePrefix + "*.json").Length; }
+        catch { return 0; }
+    }
+
+    private static DateTime LastWriteUtc(string path) =>
+        Directory.Exists(path) ? Directory.GetLastWriteTimeUtc(path) : File.GetLastWriteTimeUtc(path);
 }

@@ -17,7 +17,7 @@ internal readonly record struct NovelPromptInput(
 /// </summary>
 internal static class TuiUi
 {
-    public static string CacheDir => Path.Combine(Path.GetTempPath(), "ShukaCache");
+    public static string CheckpointDir => ShukaPaths.CheckpointDir;
 
     public static string GetCheckpointPath(BookInfo book, bool translate = true) =>
         GetCheckpointPath(book.IndexUrl, translate, book.ChapterFrom, book.ChapterLimit);
@@ -27,7 +27,7 @@ internal static class TuiUi
         bool translate = true,
         int chapterFrom = 0,
         int chapterLimit = 0) =>
-        CheckpointService.GetCheckpointPath(CacheDir, indexUrl, translate, chapterFrom, chapterLimit);
+        CheckpointService.GetCheckpointPath(CheckpointDir, indexUrl, translate, chapterFrom, chapterLimit);
 
     public static int GetCheckpointSavedCount(BookInfo book, bool translate = true) =>
         CheckpointService.CountSaved(GetCheckpointPath(book, translate));

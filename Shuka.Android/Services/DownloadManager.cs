@@ -645,7 +645,7 @@ public class DownloadManager
 
         string cacheDir = GetCacheDirectory();
         string checkpointPath = CheckpointService.GetCheckpointPath(
-            cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+            GetCheckpointDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
         int savedCount = CheckpointService.CountSaved(checkpointPath);
 
         if (savedCount == 0)
@@ -863,8 +863,8 @@ public class DownloadManager
         try
         {
             string cp = CheckpointService.GetCheckpointPath(
-                GetCacheDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-            return File.Exists(cp);
+                GetCheckpointDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+            return Directory.Exists(cp);
         }
         catch { return false; }
     }
@@ -945,7 +945,7 @@ public class DownloadManager
         {
             string cacheDir = GetCacheDirectory();
             string? checkpointPath = CheckpointService.GetCheckpointPath(
-                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+                GetCheckpointDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
             item.Cts = new CancellationTokenSource();
             var ct = item.Cts.Token;
 
@@ -1142,13 +1142,13 @@ public class DownloadManager
         // which this redownload resets to) so we restart fresh from chapter 1.
         try
         {
-            string cacheDir = GetCacheDirectory();
+            string checkpointDir = GetCheckpointDirectory();
             string cpOriginal = CheckpointService.GetCheckpointPath(
-                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
+                checkpointDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
             CheckpointService.Delete(cpOriginal);
 
             string cpFromZero = CheckpointService.GetCheckpointPath(
-                cacheDir, item.Url, item.Translate, 0, item.Chapters);
+                checkpointDir, item.Url, item.Translate, 0, item.Chapters);
             if (!string.Equals(cpFromZero, cpOriginal, StringComparison.Ordinal))
                 CheckpointService.Delete(cpFromZero);
         }
@@ -1326,16 +1326,10 @@ public class DownloadManager
             string cacheDir = GetCacheDirectory();
             tempPath        = Path.Combine(cacheDir, $"_shuka_{item.Id:N}.epub");
 
-#if ANDROID
-            // Use checkpoints on Android so paused/cancelled downloads resume from where they left off
-            // rather than restarting from chapter 1. The per-chapter JSON write is small (~1KB each)
-            // and the I/O cost is negligible compared to the network fetch + translation work.
+            // Checkpoints live in app-private data (not the OS cache dir) so a paused/cancelled
+            // download can resume even after Android reclaims cache space.
             string? checkpointPath = CheckpointService.GetCheckpointPath(
-                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-#else
-            string? checkpointPath = CheckpointService.GetCheckpointPath(
-                cacheDir, item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-#endif
+                GetCheckpointDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
             int savedCount = CheckpointService.CountSaved(checkpointPath);
             if (savedCount > 0)
                 Log($"Resuming: {savedCount} chapters already done, continuing from ch{savedCount + 1}...");
@@ -1820,6 +1814,37 @@ public class DownloadManager
             System.Diagnostics.Debug.WriteLine($"[DownloadManager] FindFileInSafTree error: {ex.Message}");
         }
         return null;
+    }
+
+    /// <summary>
+    /// Directory holding per-book checkpoint folders. Lives in app-private data
+    /// (FileSystem.AppDataDirectory) rather than the OS cache dir so paused/cancelled
+    /// downloads survive "Clear cache" and system cache eviction.
+    /// </summary>
+    private static string GetCheckpointDirectory()
+    {
+        string dir = Path.Combine(FileSystem.AppDataDirectory, "checkpoints");
+        MigrateLegacyCheckpointsOnce(dir);
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    private static int _checkpointMigrationDone;
+
+    /// <summary>One-time move of checkpoints written by older versions out of the cache dir.</summary>
+    private static void MigrateLegacyCheckpointsOnce(string newDir)
+    {
+        if (Interlocked.Exchange(ref _checkpointMigrationDone, 1) != 0) return;
+        try
+        {
+#if ANDROID
+            CheckpointService.MigrateLegacyDirectory(
+                newDir, global::Android.App.Application.Context.CacheDir!.AbsolutePath);
+#else
+            CheckpointService.MigrateLegacyDirectory(newDir, Path.GetTempPath());
+#endif
+        }
+        catch { /* migration is best-effort */ }
     }
 
     /// <summary>App-private cache directory — always writable, no permissions needed.</summary>

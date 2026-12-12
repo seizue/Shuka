@@ -13,7 +13,7 @@ internal static class CheckpointsScreen
     {
         TuiUi.RenderScreenHeader("EPUB from Checkpoint");
 
-        var checkpoints = CheckpointService.ListAllCheckpointSummaries(TuiUi.CacheDir);
+        var checkpoints = CheckpointService.ListAllCheckpointSummaries(TuiUi.CheckpointDir);
         if (checkpoints.Count == 0)
         {
             AnsiConsole.MarkupLine("[grey]No saved checkpoints found.[/]\n");
@@ -46,7 +46,7 @@ internal static class CheckpointsScreen
             bool confirm = AnsiConsole.Confirm("[yellow]Are you sure you want to delete all checkpoint cache files?[/]", false);
             if (confirm)
             {
-                int clearedCount = CheckpointService.ClearAll(TuiUi.CacheDir);
+                int clearedCount = CheckpointService.ClearAll(TuiUi.CheckpointDir);
                 AnsiConsole.MarkupLine($"\n[green]✓ Cleared {clearedCount} checkpoint cache file(s).[/]");
             }
             else

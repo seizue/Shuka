@@ -10,7 +10,7 @@ namespace Shuka;
 /// batch can be resumed: completed novels are skipped, pending/failed ones
 /// are retried (their chapter-level checkpoints are handled separately by
 /// CheckpointService). Also handles importing/exporting batch queue files.
-/// State file: %TEMP%\ShukaCache\batch_state.json
+/// State file: %LocalAppData%\Shuka\batch_state.json
 /// </summary>
 internal static class BatchStateService
 {
@@ -42,12 +42,14 @@ internal static class BatchStateService
         [JsonPropertyName("queue")]     public List<BatchNovel> Queue { get; set; } = new();
     }
 
-    private static string AppDataDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shuka");
+    private static string AppDataDir => ShukaPaths.AppDataDir;
 
     public static string DefaultJsonQueuePath => Path.Combine(AppDataDir, "batch-queue.json");
 
-    private static string StatePath =>
+    private static string StatePath => Path.Combine(AppDataDir, "batch_state.json");
+
+    /// <summary>Legacy (pre-%LocalAppData%) batch state location in the OS temp dir.</summary>
+    private static string LegacyStatePath =>
         Path.Combine(Path.GetTempPath(), "ShukaCache", "batch_state.json");
 
     private static readonly JsonSerializerOptions _json = new()
@@ -67,6 +69,7 @@ internal static class BatchStateService
     {
         try
         {
+            MigrateLegacyStateFile();
             if (!File.Exists(StatePath)) return new();
             var state = JsonSerializer.Deserialize<BatchStateFile>(File.ReadAllText(StatePath));
             return state?.Queue ?? new();
@@ -75,6 +78,18 @@ internal static class BatchStateService
         {
             return new();
         }
+    }
+
+    /// <summary>Moves a batch state file written by older versions out of the OS temp dir.</summary>
+    private static void MigrateLegacyStateFile()
+    {
+        try
+        {
+            if (File.Exists(StatePath) || !File.Exists(LegacyStatePath)) return;
+            Directory.CreateDirectory(AppDataDir);
+            File.Move(LegacyStatePath, StatePath);
+        }
+        catch { /* migration is best-effort */ }
     }
 
     public static void Save(IEnumerable<BatchNovel> queue)
