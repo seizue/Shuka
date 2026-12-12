@@ -42,10 +42,7 @@ public class ShukuAdapter : ISiteAdapter
             .Select((u, i) => new ChapterRef(u, $"Page {i + 1}"))
             .ToList();
 
-        string? cover = null;
-        var og = Regex.Match(html, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
-        if (!og.Success) og = Regex.Match(html, @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']", RegexOptions.IgnoreCase);
-        if (og.Success) cover = og.Groups[1].Value.Trim();
+        string? cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
 
         return new IndexInfo(title, author, chapterUrls, cover);
     }

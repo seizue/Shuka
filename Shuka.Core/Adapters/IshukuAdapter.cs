@@ -37,12 +37,7 @@ public class IshukuAdapter : ISiteAdapter
         // Title: try <h1> first
         string title = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
-        {
-            var ogT = Regex.Match(html, @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
-            if (!ogT.Success)
-                ogT = Regex.Match(html, @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:title[""']", RegexOptions.IgnoreCase);
-            if (ogT.Success) title = ogT.Groups[1].Value.Trim();
-        }
+            title = AdapterHelpers.ExtractMetaContent(html, "og:title") ?? title;
         if (string.IsNullOrWhiteSpace(title))
             title = bookId;
 

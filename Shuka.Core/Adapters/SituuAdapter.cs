@@ -81,11 +81,7 @@ public class SituuAdapter : ISiteAdapter
         var imgM = Regex.Match(html, @"<div class=""book-img"">[\s\S]*?<img[^>]+src=""([^""]+)""", RegexOptions.IgnoreCase);
         if (imgM.Success) cover = imgM.Groups[1].Value.Trim();
         if (cover == null)
-        {
-            var og = Regex.Match(html, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
-            if (!og.Success) og = Regex.Match(html, @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']", RegexOptions.IgnoreCase);
-            if (og.Success) cover = og.Groups[1].Value.Trim();
-        }
+            cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
         if (cover != null && !cover.StartsWith("http"))
         {
             cover = new Uri(new Uri(indexUrl), cover).ToString();

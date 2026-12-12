@@ -42,6 +42,26 @@ internal static class AdapterHelpers
     }
 
     /// <summary>
+    /// Returns the trimmed <c>content</c> of the meta tag identified by
+    /// <paramref name="property"/> (for example <c>"og:image"</c> or <c>"og:title"</c>),
+    /// trying both attribute orders (<c>property</c> before or after <c>content</c>).
+    /// Returns <see langword="null"/> when the tag is absent. Callers keep applying any
+    /// further normalisation (entity decoding, URL resolution, site-default filtering).
+    /// </summary>
+    public static string? ExtractMetaContent(string html, string property)
+    {
+        string p = Regex.Escape(property);
+        var m = Regex.Match(html,
+            $@"<meta[^>]+property=[""']{p}[""'][^>]+content=[""']([^""']+)[""']",
+            RegexOptions.IgnoreCase);
+        if (!m.Success)
+            m = Regex.Match(html,
+                $@"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']{p}[""']",
+                RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.Trim() : null;
+    }
+
+    /// <summary>
     /// Extracts the balanced inner HTML of the first element whose opening tag matches
     /// <paramref name="openTagPattern"/> (for example, a &lt;div&gt; or &lt;li&gt;),
     /// properly tracking nested elements of the same <paramref name="tagName"/>.

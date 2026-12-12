@@ -98,14 +98,8 @@ public class NoveldexAdapter : ISiteAdapter
         if (string.IsNullOrWhiteSpace(title))
         {
             // og:title fallback
-            var ogT = Regex.Match(html,
-                @"<meta[^>]+property=[""']og:title[""'][^>]+content=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
-            if (!ogT.Success)
-                ogT = Regex.Match(html,
-                    @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:title[""']",
-                    RegexOptions.IgnoreCase);
-            if (ogT.Success) title = WebUtility.HtmlDecode(ogT.Groups[1].Value.Trim());
+            var ogTitle = AdapterHelpers.ExtractMetaContent(html, "og:title");
+            if (ogTitle != null) title = WebUtility.HtmlDecode(ogTitle);
         }
 
         if (string.IsNullOrWhiteSpace(title))
@@ -301,19 +295,9 @@ public class NoveldexAdapter : ISiteAdapter
         // Priority 5: og:image meta tag (skip the site-wide default logo)
         if (cover == null)
         {
-            var ogImg = Regex.Match(html,
-                @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
-            if (!ogImg.Success)
-                ogImg = Regex.Match(html,
-                    @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                    RegexOptions.IgnoreCase);
-            if (ogImg.Success)
-            {
-                string og = ogImg.Groups[1].Value.Trim();
-                if (!IsSiteDefaultOgImage(og))
-                    cover = NormalizeCoverUrl(og);
-            }
+            string? og = AdapterHelpers.ExtractMetaContent(html, "og:image");
+            if (og != null && !IsSiteDefaultOgImage(og))
+                cover = NormalizeCoverUrl(og);
         }
 
         // Priority 6: Any CDN series image that explicitly contains "cover"

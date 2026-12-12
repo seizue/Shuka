@@ -49,16 +49,7 @@ public class CzBooksAdapter : ISiteAdapter
         if (imgM.Success) cover = imgM.Groups[1].Value;
 
         if (cover == null)
-        {
-            var ogM = Regex.Match(html,
-                @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
-            if (!ogM.Success)
-                ogM = Regex.Match(html,
-                    @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                    RegexOptions.IgnoreCase);
-            if (ogM.Success) cover = ogM.Groups[1].Value.Trim();
-        }
+            cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
 
         return new IndexInfo(title, author, chapters, cover);
     }
