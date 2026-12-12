@@ -1255,11 +1255,13 @@ public class DownloadManager
                 string verifyUrl = !string.IsNullOrWhiteSpace(item.LastCfChallengeUrl)
                     ? item.LastCfChallengeUrl
                     : item.Url;
-                item.StatusText = "Waiting for Cloudflare verification...";
+                MainThread.BeginInvokeOnMainThread(() =>
+                    item.StatusText = "Waiting for Cloudflare verification...");
                 await WebViewCloudflareBypass.VerifyInteractivelyAsync(verifyUrl, ct);
             }
 
-            item.StatusText = "Gathering book info...";
+            MainThread.BeginInvokeOnMainThread(() =>
+                item.StatusText = "Gathering book info...");
             var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: false));
 
             ct.ThrowIfCancellationRequested();
@@ -1287,7 +1289,8 @@ public class DownloadManager
             Log($"Chapters: {book.Total}");
             Log($"Translate: {(item.Translate ? "Yes" : "No")}");
 
-            item.StatusText = item.Translate ? $"Downloading & translating {book.Total} chapters..." : $"Downloading {book.Total} chapters...";
+            MainThread.BeginInvokeOnMainThread(() =>
+                item.StatusText = item.Translate ? $"Downloading & translating {book.Total} chapters..." : $"Downloading {book.Total} chapters...");
 
             long lastProgressUiMs = 0;
             var progress = new Progress<ProgressEventArgs>(p =>
