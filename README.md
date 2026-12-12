@@ -62,7 +62,7 @@ Your key is used first; if it is rate-limited or its quota is exhausted, Shuka a
 
 ## Building from source
 
-Requires [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0) (Windows CLI) and [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (Android / MAUI).
+Requires [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
 
 ```bash
 dotnet build -c Release
