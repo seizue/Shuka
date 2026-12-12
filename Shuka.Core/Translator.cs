@@ -409,20 +409,7 @@ public class Translator : ITextTranslator, IDisposable
         if (!AnyChineseRegex.IsMatch(text)) return text;
 
         // ── Build chunks ──────────────────────────────────────────────────────
-        var chunks = new List<string>();
-        var cur    = new StringBuilder(ChunkSize + 200);
-
-        foreach (var line in text.Split('\n'))
-        {
-            if (cur.Length + line.Length + 1 > ChunkSize && cur.Length > 0)
-            {
-                chunks.Add(cur.ToString());
-                cur.Clear();
-            }
-            if (cur.Length > 0) cur.Append('\n');
-            cur.Append(line);
-        }
-        if (cur.Length > 0) chunks.Add(cur.ToString());
+        var chunks = BuildChunks(text);
 
         // ── Translate chunks with adaptive throttling ─────────────────────────
         // A keyed provider (DeepL / Azure) has its own quota, so Google's cooldown
@@ -458,6 +445,47 @@ public class Translator : ITextTranslator, IDisposable
 
         var results = await Task.WhenAll(tasks);
         return string.Join("\n", results.OrderBy(r => r.i).Select(r => r.text));
+    }
+
+    /// <summary>
+    /// Splits <paramref name="text"/> into chunks of at most <paramref name="chunkSize"/>
+    /// characters, packing whole lines where possible. A single line longer than the limit
+    /// (a chapter that arrived with no paragraph breaks) is hard-split, so no chunk is ever
+    /// sent to a provider above its payload limit.
+    /// </summary>
+    internal static List<string> BuildChunks(string text, int chunkSize = ChunkSize)
+    {
+        var chunks = new List<string>();
+        var cur    = new StringBuilder(chunkSize + 200);
+
+        foreach (var line in text.Split('\n'))
+        {
+            // Line-boundary packing cannot break a line bigger than the limit on its own,
+            // so flush what is pending and hard-split the over-long line by character count.
+            if (line.Length > chunkSize)
+            {
+                if (cur.Length > 0)
+                {
+                    chunks.Add(cur.ToString());
+                    cur.Clear();
+                }
+
+                for (int pos = 0; pos < line.Length; pos += chunkSize)
+                    chunks.Add(line.Substring(pos, Math.Min(chunkSize, line.Length - pos)));
+
+                continue;
+            }
+
+            if (cur.Length + line.Length + 1 > chunkSize && cur.Length > 0)
+            {
+                chunks.Add(cur.ToString());
+                cur.Clear();
+            }
+            if (cur.Length > 0) cur.Append('\n');
+            cur.Append(line);
+        }
+        if (cur.Length > 0) chunks.Add(cur.ToString());
+        return chunks;
     }
 
     /// <summary>
