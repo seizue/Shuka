@@ -15,7 +15,7 @@ namespace Shuka.Android.Platform;
 ///   1. Cookie-first HTTP path: if Android CookieManager already has CF clearance
 ///      cookies from a prior user session, make a direct HttpClient fetch with those
 ///      cookies — fast, no WebView spin-up needed.
-///   2. Silent WebView auto-verify: spin up a hidden WebView and wait up to ~9 s for
+///   2. Silent WebView auto-verify: spin up a hidden WebView and wait up to ~20 s for
 ///      the CF JS challenge to auto-resolve invisibly without interrupting the UI.
 ///   3. Fail-fast or Interactive: in background/silent mode, throw
 ///      CloudflareExpiredException as soon as the silent window expires so callers
@@ -29,7 +29,10 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     // Max time to wait in interactive mode while the user solves the CF challenge.
     private const int MaxWaitMs            = 120000;
     // Silent off-screen grace window before giving up on automatic JS resolution.
-    private const int SilentAutoVerifyMs   = 9000;
+    // CF's managed challenge routinely needs >9 s on a WebView; a too-short window
+    // made the app declare "verification needed" while the challenge was still about
+    // to resolve, producing spurious, repeated verify prompts on 69shuba downloads.
+    private const int SilentAutoVerifyMs   = 20000;
     private const int PollMs               = 1000;
 
     private readonly bool _interactiveOnChallenge;

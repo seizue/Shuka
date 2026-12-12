@@ -1482,6 +1482,32 @@ public class DownloadManager
             if (!string.IsNullOrWhiteSpace(ex.FailedUrl))
                 item.LastCfChallengeUrl = ex.FailedUrl;
             Log($"Cloudflare verification required for {ex.SiteUrl}.");
+
+            // Retry once before bothering the user or parking the item:
+            //  - ex.UserDismissed: the user closed the verify overlay, but the persistent
+            //    WebView has almost always already stored cf_clearance by then — retrying
+            //    immediately usually just works (that's why "Later" appeared to fix it),
+            //    instead of idling in WaitingForCF for up to 5 minutes.
+            //  - first miss: CF's JS challenge often resolves just past the silent window,
+            //    so give it one more silent pass before popping a notification.
+            bool quickRetry = ex.UserDismissed ? item.CfRetryCount < 3 : item.CfRetryCount == 0;
+            if (quickRetry)
+            {
+                item.CfRetryCount++;
+                Log(ex.UserDismissed
+                    ? "Cloudflare overlay dismissed — retrying with the fresh cookie..."
+                    : "Cloudflare check still settling — retrying silently before prompting...");
+                await Task.Delay(1500); // let CookieManager.Flush() propagate to WebKit
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    item.Cts        = new CancellationTokenSource();
+                    item.StatusText = "Retrying after Cloudflare check...";
+                    item.Status     = DownloadStatus.Pending;
+                    _ = ProcessQueueAsync();
+                });
+                return;
+            }
+
             if (!ex.UserDismissed)
                 NotifyCloudflareCookieExpired(ex.SiteUrl, item.Id, item.Title);
 
