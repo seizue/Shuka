@@ -26,7 +26,6 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         
         var saved = Preferences.Default.Get("app_theme", nameof(AppTheme.Slate));
-        if (saved == "Parchment") saved = nameof(AppTheme.Frost);
         var theme = Enum.TryParse<AppTheme>(saved, out var t) ? t : AppTheme.Slate;
         ApplyTheme(theme);
 
