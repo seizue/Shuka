@@ -569,6 +569,12 @@ public class BookService : IDisposable
         int consecutiveLockedCount = 0;
         int firstLockedChapterNumber = 0;
 
+        // Prefetch pipeline: the next chapter's HTML is fetched while the current chapter is
+        // being translated, so the network round-trip overlaps the (slower) translation.
+        // Fetches stay single-flight and translation remains strictly serialized, so the
+        // request rate to the site and to the translator is unchanged.
+        Task<string>? prefetch = null;
+
         for (int i = 0; i < total; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -627,43 +633,21 @@ public class BookService : IDisposable
 
             var ch = chapterList[i];
 
-            // Fetch with per-chapter retry
-            string html = "";
-            for (int fetchAttempt = 1; fetchAttempt <= 5; fetchAttempt++)
+            // Consume the HTML prefetched during the previous chapter's translation, or
+            // fetch now when nothing was prefetched (e.g. the first chapter).
+            string html = prefetch != null
+                ? await prefetch
+                : await FetchChapterHtmlAsync(ch, i, book.Adapter.RequiresCfBypass, log, ct);
+            prefetch = null;
+
+            // Start fetching the next not-yet-saved chapter now so its network round-trip
+            // overlaps this chapter's translation below.
+            int nextToFetch = i + 1;
+            while (nextToFetch < total && saved[nextToFetch] != null) nextToFetch++;
+            if (nextToFetch < total)
             {
-                try
-                {
-                    html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
-                    break;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (CloudflareExpiredException)
-                {
-                    // CF challenge cannot be auto-solved — propagate immediately so the
-                    // download is paused (not retried 5× for 100s and then mis-counted
-                    // as locked/paywalled chapters).
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    if (fetchAttempt == 5)
-                    {
-                        if (Translator.IsConnectionAbortedByOs(ex))
-                            log?.Invoke($"[fetch failed ch{i + 1} after 5 attempts: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
-                        else
-                            log?.Invoke($"[fetch failed ch{i + 1} after 5 attempts] {ex.Message}");
-                        html = "";
-                    }
-                    else
-                    {
-                        int delaySec = Math.Min(fetchAttempt * 2, 10);
-                        if (Translator.IsConnectionAbortedByOs(ex))
-                            log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{i + 1}] Connection severed by OS background power saving — waiting {delaySec}s");
-                        else
-                            log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{i + 1}] {ex.Message} — waiting {delaySec}s");
-                        await Task.Delay(delaySec * 1000, ct);
-                    }
-                }
+                prefetch = FetchChapterHtmlAsync(chapterList[nextToFetch], nextToFetch, book.Adapter.RequiresCfBypass, log, ct);
+                Observe(prefetch);
             }
 
             var paras = book.Adapter.ExtractChapterText(html);
@@ -823,6 +807,62 @@ public class BookService : IDisposable
 
         return (results, lockedFromChapter);
     }
+
+    /// <summary>
+    /// Fetches one chapter's HTML with the existing per-chapter retry policy. Extracted so the
+    /// same fetch can be run ahead of translation by the prefetch pipeline in
+    /// <see cref="DownloadChapters"/>.
+    /// </summary>
+    private async Task<string> FetchChapterHtmlAsync(
+        ChapterRef ch, int index, bool forceBypass, Action<string>? log, CancellationToken ct)
+    {
+        string html = "";
+        for (int fetchAttempt = 1; fetchAttempt <= 5; fetchAttempt++)
+        {
+            try
+            {
+                html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: forceBypass);
+                break;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (CloudflareExpiredException)
+            {
+                // CF challenge cannot be auto-solved — propagate immediately so the
+                // download is paused (not retried 5× for 100s and then mis-counted
+                // as locked/paywalled chapters).
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (fetchAttempt == 5)
+                {
+                    if (Translator.IsConnectionAbortedByOs(ex))
+                        log?.Invoke($"[fetch failed ch{index + 1} after 5 attempts: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
+                    else
+                        log?.Invoke($"[fetch failed ch{index + 1} after 5 attempts] {ex.Message}");
+                    html = "";
+                }
+                else
+                {
+                    int delaySec = Math.Min(fetchAttempt * 2, 10);
+                    if (Translator.IsConnectionAbortedByOs(ex))
+                        log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{index + 1}] Connection severed by OS background power saving — waiting {delaySec}s");
+                    else
+                        log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{index + 1}] {ex.Message} — waiting {delaySec}s");
+                    await Task.Delay(delaySec * 1000, ct);
+                }
+            }
+        }
+        return html;
+    }
+
+    /// <summary>
+    /// Marks a fire-and-forget prefetch task as observed so an early loop exit (a detected lock,
+    /// or cancellation) never surfaces an unobserved task exception.
+    /// </summary>
+    private static void Observe(Task task) =>
+        _ = task.ContinueWith(static t => { _ = t.Exception; },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     private static readonly Regex TitleDelimiterRegex =
         new(@"===\s*TITLE\s*===", RegexOptions.IgnoreCase | RegexOptions.Compiled);
