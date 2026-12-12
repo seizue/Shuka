@@ -1010,6 +1010,7 @@ public class DownloadManager
 
 #if ANDROID
                         DownloadForegroundService.UpdateProgress(
+                            item.Id,
                             !string.IsNullOrWhiteSpace(item.Title) && item.Title != "Loading..." ? item.Title : "Shuka",
                             p.Current,
                             p.Total);
@@ -1112,8 +1113,11 @@ public class DownloadManager
 #if ANDROID
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                // Only tear the foreground service down once nothing else is running.
-                if (!Downloads.Any(d => d.IsRunning))
+                // Drop this item from the shared notification; only tear the foreground
+                // service down once nothing else is running.
+                if (Downloads.Any(d => d.IsRunning))
+                    DownloadForegroundService.CompleteProgress(item.Id);
+                else
                     DownloadForegroundService.Stop();
             });
 #endif
@@ -1308,6 +1312,7 @@ public class DownloadManager
 
 #if ANDROID
                     DownloadForegroundService.UpdateProgress(
+                        item.Id,
                         !string.IsNullOrWhiteSpace(item.Title) && item.Title != "Loading..." ? item.Title : "Shuka",
                         p.Current,
                         p.Total);
@@ -1578,7 +1583,9 @@ public class DownloadManager
                 _ = ProcessQueueAsync();
 
 #if ANDROID
-                if (!Downloads.Any(d => d.IsRunning))
+                if (Downloads.Any(d => d.IsRunning))
+                    DownloadForegroundService.CompleteProgress(item.Id);
+                else
                     DownloadForegroundService.Stop();
 #endif
             });
