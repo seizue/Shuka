@@ -79,7 +79,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
 
                 bool usePlaywright = false;
                 byte[] bytes = Array.Empty<byte>();
-                string charset = "utf-8";
+                string? contentTypeCharSet = null;
 
                 using (var resp = await _site.SendAsync(req, linked.Token))
                 {
@@ -93,21 +93,17 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                     {
                         resp.EnsureSuccessStatusCode();
                         bytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
+                        contentTypeCharSet = resp.Content.Headers.ContentType?.CharSet;
                         string latin1Pre = Encoding.Latin1.GetString(bytes);
                         if (latin1Pre.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase))
                             usePlaywright = true;
-                        else
-                            charset = DetectCharset(resp, latin1Pre);
                     }
                 }
 
                 if (usePlaywright)
                     return await FetchWithPlaywrightVerified(url, ct: ct, log: log);
 
-                Encoding enc;
-                try   { enc = Encoding.GetEncoding(charset); }
-                catch { enc = Encoding.UTF8; }
-                string result = enc.GetString(bytes);
+                string result = HtmlCharset.Decode(bytes, url, contentTypeCharSet);
 
                 if (result.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase) ||
                     (result.Contains("请稍候", StringComparison.OrdinalIgnoreCase) &&
@@ -1036,29 +1032,6 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         catch { }
 
         return $"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36";
-    }
-
-    private static string DetectCharset(HttpResponseMessage resp, string latin1)
-    {
-        string charset = "utf-8";
-        string? ct = resp.Content.Headers.ContentType?.CharSet;
-        if (!string.IsNullOrWhiteSpace(ct))
-        {
-            charset = ct.Trim().Trim('"');
-        }
-        else
-        {
-            string head = latin1[..Math.Min(latin1.Length, 4096)];
-            var m = Regex.Match(head, @"charset\s*=\s*[""']?\s*([\w-]+)", RegexOptions.IgnoreCase);
-            if (m.Success) charset = m.Groups[1].Value.Trim();
-        }
-
-        return charset.ToLowerInvariant() switch
-        {
-            "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
-            "big5"   or "csbig5"  or "x-x-big5"                         => "big5",
-            _                                                             => charset
-        };
     }
 
     /// <summary>

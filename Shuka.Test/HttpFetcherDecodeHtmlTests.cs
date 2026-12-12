@@ -4,22 +4,22 @@ using Shuka.Core;
 namespace Shuka.Test;
 
 /// <summary>
-/// Covers <see cref="HttpFetcher.DecodeHtml"/> — the charset auto-detection used for every
-/// fetched page. Encoding regressions here silently corrupt chapter text, so each branch
-/// (CJK meta tag, alias normalization, forced GBK host, Content-Type fallback, UTF-8→GBK
-/// rescue) is pinned down with a round-trip fixture.
+/// Covers <see cref="HtmlCharset.Decode"/> — the shared charset auto-detection used for every
+/// fetched page on both platforms. Encoding regressions here silently corrupt chapter text, so
+/// each branch (CJK meta tag, alias normalization, forced GBK host, Content-Type fallback,
+/// UTF-8→GBK rescue) is pinned down with a round-trip fixture.
 /// </summary>
 public class HttpFetcherDecodeHtmlTests
 {
     static HttpFetcherDecodeHtmlTests()
     {
-        // HttpFetcher's own static ctor registers the provider, but the fixtures below
+        // HtmlCharset's own static ctor registers the provider, but the fixtures below
         // also need GBK/Big5 available for Encoding.GetEncoding in the test process.
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     }
 
     private static string Decode(byte[] bytes, string url, string? contentTypeCharset = null) =>
-        HttpFetcher.DecodeHtml(bytes, Encoding.Latin1.GetString(bytes), url, contentTypeCharset);
+        HtmlCharset.Decode(bytes, url, contentTypeCharset);
 
     private static byte[] Gbk(string s) => Encoding.GetEncoding("gbk").GetBytes(s);
     private static byte[] Big5(string s) => Encoding.GetEncoding("big5").GetBytes(s);
@@ -124,7 +124,7 @@ public class HttpFetcherDecodeHtmlTests
     public void RescuesGbkBytesThatWereDecodedAsUtf8ReplacementChars()
     {
         // Nothing declares the charset, so it defaults to utf-8 — which produces U+FFFD for
-        // GBK bytes. DecodeHtml must notice and retry with GBK.
+        // GBK bytes. HtmlCharset.Decode must notice and retry with GBK.
         const string html = "<html><body>你好世界，这是一段中文正文。</body></html>";
         string decoded = Decode(Gbk(html), "https://example.com/book/1");
 

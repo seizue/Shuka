@@ -456,65 +456,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             using (resp)
             {
                 byte[] bytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
-                string latin1 = Encoding.Latin1.GetString(bytes);
-
-                // Detect charset: prioritize HTML meta tag for CJK encodings (Cloudflare often injects false UTF-8 header)
-                string head = latin1[..Math.Min(latin1.Length, 4096)];
-                var cm = System.Text.RegularExpressions.Regex.Match(
-                    head, @"charset\s*=\s*[""']?\s*([\w-]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-                string charset;
-                if (cm.Success && (cm.Groups[1].Value.Equals("gbk", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("gb2312", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("big5", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("gb18030", StringComparison.OrdinalIgnoreCase)))
-                {
-                    charset = cm.Groups[1].Value.Trim();
-                }
-                else if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase))
-                {
-                    charset = "gbk";
-                }
-                else if (!string.IsNullOrWhiteSpace(resp.Content.Headers.ContentType?.CharSet))
-                {
-                    charset = resp.Content.Headers.ContentType.CharSet.Trim().Trim('"');
-                }
-                else if (cm.Success)
-                {
-                    charset = cm.Groups[1].Value.Trim();
-                }
-                else
-                {
-                    charset = "utf-8";
-                }
-
-                charset = charset.ToLowerInvariant() switch
-                {
-                    "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
-                    "big5"   or "csbig5"  or "x-x-big5"                         => "big5",
-                    _                                                             => charset
-                };
-
-                Encoding enc;
-                try   { enc = Encoding.GetEncoding(charset); }
-                catch { enc = Encoding.UTF8; }
-
-                string decoded = enc.GetString(bytes);
-
-                // If decoded as UTF-8 but contains replacement characters, retry with GBK
-                if (enc == Encoding.UTF8 && decoded.Contains('\uFFFD'))
-                {
-                    try
-                    {
-                        var gbkEnc = Encoding.GetEncoding("gbk");
-                        string gbkDecoded = gbkEnc.GetString(bytes);
-                        if (!gbkDecoded.Contains('\uFFFD'))
-                            decoded = gbkDecoded;
-                    }
-                    catch { }
-                }
-
-                return decoded;
+                return HtmlCharset.Decode(bytes, url, resp.Content.Headers.ContentType?.CharSet);
             }
         }
         catch (OperationCanceledException) { throw; }
