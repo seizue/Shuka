@@ -1021,6 +1021,11 @@ public class BookService : IDisposable
     /// Builds an EPUB and verifies it is a well-formed, readable ZIP archive.
     /// Retries the build once on validation failure, then throws <see cref="InvalidOperationException"/>
     /// so callers keep the checkpoint intact for retry.
+    ///
+    /// The archive is built to a sibling ".tmp" file and only moved onto
+    /// <paramref name="outputPath"/> once validation passes, so an interruption (crash,
+    /// disk full, Ctrl+C) can never leave a truncated EPUB at the final path that
+    /// <c>IsEpubAlreadyDownloaded</c> would later mistake for a completed download.
     /// </summary>
     private static void BuildAndValidateEpub(
         string outputPath,
@@ -1035,24 +1040,38 @@ public class BookService : IDisposable
         int? lockedFromChapter,
         Action<string>? log)
     {
-        if (File.Exists(outputPath)) File.Delete(outputPath);
-        EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
-            chapters, coverBytes, coverMime, translate, lockedFromChapter);
-
-        log?.Invoke("Validating EPUB...");
-        var validation = EpubValidator.Validate(outputPath);
-        if (!validation.IsValid)
+        string tempPath = outputPath + ".tmp";
+        try
         {
-            if (File.Exists(outputPath)) File.Delete(outputPath);
-            EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            EpubBuilder.Build(tempPath, title, titleEn, author, authorEn,
                 chapters, coverBytes, coverMime, translate, lockedFromChapter);
-            validation = EpubValidator.Validate(outputPath);
-        }
 
-        if (!validation.IsValid)
-            throw new InvalidOperationException(
-                "The generated EPUB failed validation: " +
-                string.Join(" | ", validation.Errors));
+            log?.Invoke("Validating EPUB...");
+            var validation = EpubValidator.Validate(tempPath);
+            if (!validation.IsValid)
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+                EpubBuilder.Build(tempPath, title, titleEn, author, authorEn,
+                    chapters, coverBytes, coverMime, translate, lockedFromChapter);
+                validation = EpubValidator.Validate(tempPath);
+            }
+
+            if (!validation.IsValid)
+                throw new InvalidOperationException(
+                    "The generated EPUB failed validation: " +
+                    string.Join(" | ", validation.Errors));
+
+            // Publish only a complete archive: the destination never holds a partial file.
+            File.Move(tempPath, outputPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best effort */ }
+            }
+        }
     }
 
     public static ISiteAdapter DetectAdapter(string url) =>
