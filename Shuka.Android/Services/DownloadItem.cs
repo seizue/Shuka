@@ -147,10 +147,12 @@ public class DownloadItem : INotifyPropertyChanged
         }
 
         long now = System.Environment.TickCount64;
-        if (now - _lastLogNotifyTicks >= 500)
+        long last = Interlocked.Read(ref _lastLogNotifyTicks);
+        // Atomically claim the throttle slot so concurrent download threads don't race
+        if (now - last >= 500 && Interlocked.CompareExchange(ref _lastLogNotifyTicks, now, last) == last)
         {
-            _lastLogNotifyTicks = now;
-            OnPropertyChanged(nameof(LogText));
+            // Notify on the UI thread — LogText is bound to the open log sheet
+            MainThread.BeginInvokeOnMainThread(() => OnPropertyChanged(nameof(LogText)));
         }
     }
 
