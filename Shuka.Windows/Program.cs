@@ -158,7 +158,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
             var book = await downloader.GatherBookInfoAsync(item.Url, item.ChapterLimit, item.Cover, item.ChapterFrom);
             if (book.Total == 0)
             {
-                Console.WriteLine($"  [skip] {item.Url} — no chapters found (requested: {Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)})");
+                Console.WriteLine($"  [skip] {item.Url} — no chapters found (requested: {ChapterRange.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)})");
                 continue;
             }
             await downloader.EnsureBookTitleTranslatedAsync(book, translate);
@@ -173,7 +173,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
         var b = books[i];
         string done = Downloader.IsEpubAlreadyDownloaded(b) ? "  [already downloaded]" : "";
         string rangeNote = (b.ChapterFrom > 0 || b.ChapterLimit > 0)
-            ? $" (range: {Downloader.FormatChapterRange(b.ChapterFrom, b.ChapterLimit)})"
+            ? $" (range: {ChapterRange.FormatChapterRange(b.ChapterFrom, b.ChapterLimit)})"
             : "";
         string displayTitle = !string.IsNullOrWhiteSpace(b.TitleEn) && b.TitleEn != b.Title
             ? $"{b.TitleEn} ({b.Title})"
@@ -240,7 +240,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     int chapterFrom  = 0;
     if (args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]))
     {
-        if (!Downloader.TryParseChapterRange(args[1], out chapterFrom, out chapterLimit))
+        if (!ChapterRange.TryParseChapterRange(args[1], out chapterFrom, out chapterLimit))
         {
             Console.WriteLine("Invalid range format. Use: 100-200");
             return;

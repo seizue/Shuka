@@ -26,7 +26,7 @@ internal static class CheckpointsScreen
         {
             string display = TuiUi.TruncateUrl(cp.Url, 64);
             string rangeTag = (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
-                ? $", {Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}"
+                ? $", {ChapterRange.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}"
                 : "";
             string modeTag = cp.Translate == false ? ", Original" : "";
             return $"{Markup.Escape(display)}  [dim]({cp.Count} ch{rangeTag}{modeTag})[/]";
@@ -65,7 +65,7 @@ internal static class CheckpointsScreen
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL    [/]  [dim]{Markup.Escape(cp.Url)}[/]");
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Saved  [/]  [bold white]{cp.Count}[/] chapter(s)");
         if (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Range  [/]  [dim]{Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Range  [/]  [dim]{ChapterRange.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}[/]");
         if (cp.Translate.HasValue)
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Mode   [/]  [dim]{(cp.Translate.Value ? "Translate to English" : "Original (no translation)")}[/]");
         AnsiConsole.WriteLine();

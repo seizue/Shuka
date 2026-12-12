@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Shuka.Core;
 
 namespace Shuka;
 
@@ -266,7 +267,7 @@ internal static class BatchStateService
         return trimmed;
     }
 
-    /// <summary>Formats a chapter range into a token parseable by <see cref="Downloader.TryParseChapterRange"/>.</summary>
+    /// <summary>Formats a chapter range into a token parseable by <see cref="ChapterRange.TryParseChapterRange"/>.</summary>
     public static string FormatChapterToken(int chapterFrom, int chapterLimit)
     {
         if (chapterFrom > 0 && chapterLimit > 0)
@@ -427,7 +428,7 @@ internal static class BatchStateService
 
             if (parts.Length >= 2)
             {
-                if (Downloader.TryParseChapterRange(parts[1], out int from, out int limit))
+                if (ChapterRange.TryParseChapterRange(parts[1], out int from, out int limit))
                 {
                     chapterFrom = from;
                     chapterLimit = limit;

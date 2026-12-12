@@ -188,7 +188,7 @@ public static class EpubBuilder
     /// return it as-is. If the title is a bare number or empty, synthesize "Chapter N".
     /// Strips leading Chinese chapter markers (第N章) that survive translation as bare numbers.
     /// </summary>
-    private static string SanitizeChapterHeading(string chTitle, int idx)
+    internal static string SanitizeChapterHeading(string chTitle, int idx)
     {
         if (string.IsNullOrWhiteSpace(chTitle))
             return $"Chapter {idx}";

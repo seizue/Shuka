@@ -115,11 +115,11 @@ internal static class TuiUi
         string chapterInput = AnsiConsole.Prompt(
             new TextPrompt<string>("[grey]Chapters[/] [dim](0 = all, e.g. 50 or 243-244)[/]:")
                 .DefaultValue(defaultValue)
-                .Validate(input => Downloader.TryParseChapterRange(input, out _, out _)
+                .Validate(input => ChapterRange.TryParseChapterRange(input, out _, out _)
                     ? ValidationResult.Success()
                     : ValidationResult.Error("[red]Invalid format. Enter 0 for all, a count (e.g. 50), or a range (e.g. 243-244).[/]")));
 
-        Downloader.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
+        ChapterRange.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
         return (chapterFrom, chapterLimit);
     }
 

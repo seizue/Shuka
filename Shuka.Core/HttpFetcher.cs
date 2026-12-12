@@ -265,7 +265,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
         return bypassed;
     }
 
-    private static string DecodeHtml(byte[] rawBytes, string latin1, string url, string? contentTypeCharSet)
+    internal static string DecodeHtml(byte[] rawBytes, string latin1, string url, string? contentTypeCharSet)
     {
         // Detect charset: prioritize HTML meta tag for CJK encodings (CDNs like Cloudflare often inject false UTF-8 headers)
         string head = latin1[..Math.Min(latin1.Length, 4096)];

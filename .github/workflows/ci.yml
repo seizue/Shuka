@@ -30,3 +30,6 @@ jobs:
 
       - name: Build Core
         run: dotnet build Shuka.Core/Shuka.Core.csproj -c Release --no-restore
+
+      - name: Test Core
+        run: dotnet test Shuka.Test/Shuka.Test.csproj -c Release

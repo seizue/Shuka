@@ -126,7 +126,7 @@ internal static class BatchDownloadScreen
             string displayName = !string.IsNullOrWhiteSpace(n.Title)
                 ? Markup.Escape(n.Title)
                 : $"[dim]{Markup.Escape(displayUrl)}[/]";
-            string rangeText   = Downloader.FormatChapterRange(n.ChapterFrom, n.ChapterLimit);
+            string rangeText   = ChapterRange.FormatChapterRange(n.ChapterFrom, n.ChapterLimit);
             stateTable.AddRow($"[dim]{i + 1}[/]", displayName, $"[dim]{rangeText}[/]", FormatStatusLabel(n.Status));
         }
 
@@ -236,7 +236,7 @@ internal static class BatchDownloadScreen
         if (persistChanges)
             BatchStateService.Save(queue);
 
-        string rangeNote = Downloader.FormatChapterRange(input.Value.ChapterFrom, input.Value.ChapterLimit);
+        string rangeNote = ChapterRange.FormatChapterRange(input.Value.ChapterFrom, input.Value.ChapterLimit);
         AnsiConsole.MarkupLine($"[green]✓ Novel #{queue.Count} added[/] [dim](chapters: {rangeNote})[/].");
         Thread.Sleep(450);
         return true;
@@ -276,7 +276,7 @@ internal static class BatchDownloadScreen
             for (int i = 0; i < queue.Count; i++)
             {
                 var item = queue[i];
-                string range = Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit);
+                string range = ChapterRange.FormatChapterRange(item.ChapterFrom, item.ChapterLimit);
                 choices.Add($"{i + 1}. {Markup.Escape(TuiUi.TruncateUrl(item.Url, 52))}  [dim]({range})[/]");
             }
 
@@ -353,7 +353,7 @@ internal static class BatchDownloadScreen
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL     [/]  [cyan]{Markup.Escape(item.Url)}[/]");
             if (!string.IsNullOrWhiteSpace(item.Title))
                 AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [white]{Markup.Escape(item.Title)}[/]");
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [white]{Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [white]{ChapterRange.FormatChapterRange(item.ChapterFrom, item.ChapterLimit)}[/]");
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Cover   [/]  {(item.Cover != null ? $"[white]{Markup.Escape(item.Cover)}[/]" : "[dim]auto-detect[/]")}");
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Status  [/]  {FormatStatusLabel(item.Status)}");
             AnsiConsole.WriteLine();
@@ -421,7 +421,7 @@ internal static class BatchDownloadScreen
                     item.Status = BatchStateService.NovelStatus.Pending;
                     if (persistChanges)
                         BatchStateService.Save(queue);
-                    AnsiConsole.MarkupLine($"\n[green]✓ Chapter range updated to {Downloader.FormatChapterRange(newFrom, newLimit)}.[/]");
+                    AnsiConsole.MarkupLine($"\n[green]✓ Chapter range updated to {ChapterRange.FormatChapterRange(newFrom, newLimit)}.[/]");
                     Thread.Sleep(450);
                 }
             }
@@ -813,7 +813,7 @@ internal static class BatchDownloadScreen
         {
             var item = queue[i];
             string displayUrl = TuiUi.TruncateUrl(item.Url, 50);
-            string rangeText  = Downloader.FormatChapterRange(item.ChapterFrom, item.ChapterLimit);
+            string rangeText  = ChapterRange.FormatChapterRange(item.ChapterFrom, item.ChapterLimit);
             table.AddRow(
                 $"[dim]{i + 1}[/]",
                 $"[cyan]{Markup.Escape(displayUrl)}[/]",
@@ -847,7 +847,7 @@ internal static class BatchDownloadScreen
         {
             AnsiConsole.MarkupLine(
                 $"  [red]✗ No chapters found for {Markup.Escape(novel.Url)} " +
-                $"(requested: {Downloader.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)}).[/]");
+                $"(requested: {ChapterRange.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)}).[/]");
             return BatchItemOutcome.Failed;
         }
 
@@ -861,7 +861,7 @@ internal static class BatchDownloadScreen
 
         string display = Markup.Escape(book.TitleEn ?? book.Title);
         string rangeLabel = (novel.ChapterFrom > 0 || novel.ChapterLimit > 0)
-            ? $" [dim](range: {Downloader.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)})[/]"
+            ? $" [dim](range: {ChapterRange.FormatChapterRange(novel.ChapterFrom, novel.ChapterLimit)})[/]"
             : "";
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Title   [/]  [bold white]{display}[/]");
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Chapters[/]  [dim]{book.Total}[/]{rangeLabel}" +
