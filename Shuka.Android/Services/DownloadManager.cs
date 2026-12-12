@@ -955,7 +955,7 @@ public class DownloadManager
             DownloadForegroundService.Start();
 #endif
 
-            var service = new BookService(new WebViewCloudflareBypass());
+            using var service = new BookService(new WebViewCloudflareBypass());
             var book = await service.GatherBookInfo(item.Url, item.Chapters, item.CoverUrl, Log, ct, item.ChapterFrom);
 
             // GatherBookInfo does not translate title/author — seed them from the saved item
@@ -1262,7 +1262,7 @@ public class DownloadManager
 
             MainThread.BeginInvokeOnMainThread(() =>
                 item.StatusText = "Gathering book info...");
-            var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: false));
+            using var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: false));
 
             ct.ThrowIfCancellationRequested();
 

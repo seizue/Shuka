@@ -7,11 +7,18 @@ namespace Shuka.Core;
 /// Orchestrates gathering book info, downloading chapters, translating, and building the EPUB.
 /// Platform-agnostic — used by both the Windows CLI and the Android app.
 /// </summary>
-public class BookService
+public class BookService : IDisposable
 {
     private readonly IBrowserFetcher _fetcher;
     private readonly ITextTranslator _translator;
     private readonly HttpClient _coverClient; // dedicated, isolated from the translator's client
+
+    // Which of the above this instance created itself, and must therefore dispose. Dependencies
+    // injected through the (fetcher, translator, coverClient) constructor belong to the caller.
+    private readonly bool _ownsFetcher;
+    private readonly bool _ownsTranslator;
+    private readonly bool _ownsCoverClient;
+    private bool _disposed;
 
     /// <summary>Chapter numbers (1-based) that could not be translated due to rate limits or network errors.</summary>
     public List<int> LastTranslationFailures { get; } = new();
@@ -54,15 +61,41 @@ public class BookService
     }
 
     public BookService(ICloudflareBypass? cfBypass = null)
-        : this(new HttpFetcher(cfBypass), CreateDefaultTranslator(), CreateCoverClient())
+        : this(new HttpFetcher(cfBypass), CreateDefaultTranslator(), CreateCoverClient(),
+               ownsFetcher: true, ownsTranslator: true, ownsCoverClient: true)
     {
     }
 
     public BookService(IBrowserFetcher fetcher, ITextTranslator translator, HttpClient? coverClient = null)
+        : this(fetcher ?? throw new ArgumentNullException(nameof(fetcher)),
+               translator ?? throw new ArgumentNullException(nameof(translator)),
+               coverClient ?? CreateCoverClient(),
+               ownsFetcher: false, ownsTranslator: false, ownsCoverClient: coverClient is null)
     {
-        _fetcher = fetcher ?? throw new ArgumentNullException(nameof(fetcher));
-        _translator = translator ?? throw new ArgumentNullException(nameof(translator));
-        _coverClient = coverClient ?? CreateCoverClient();
+    }
+
+    private BookService(IBrowserFetcher fetcher, ITextTranslator translator, HttpClient coverClient,
+        bool ownsFetcher, bool ownsTranslator, bool ownsCoverClient)
+    {
+        _fetcher = fetcher;
+        _translator = translator;
+        _coverClient = coverClient;
+        _ownsFetcher = ownsFetcher;
+        _ownsTranslator = ownsTranslator;
+        _ownsCoverClient = ownsCoverClient;
+    }
+
+    /// <summary>Disposes the HTTP clients and fetcher this instance created itself. Injected
+    /// dependencies (the <c>fetcher</c>/<c>translator</c>/<c>coverClient</c> constructor overload)
+    /// are owned by the caller and are left untouched.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        if (_ownsFetcher && _fetcher is IDisposable fetcher) fetcher.Dispose();
+        if (_ownsTranslator && _translator is IDisposable translator) translator.Dispose();
+        if (_ownsCoverClient) _coverClient.Dispose();
     }
 
     private static Translator CreateDefaultTranslator()

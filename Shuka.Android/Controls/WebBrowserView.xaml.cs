@@ -958,7 +958,7 @@ public partial class WebBrowserView : ContentView
             FabBookmarkLabel.Text = "LOADING...";
             FabBookmark.IsEnabled = false;
 
-            var bookService = new BookService(new WebViewCloudflareBypass());
+            using var bookService = new BookService(new WebViewCloudflareBypass());
             var bookInfo = await bookService.GatherBookInfo(url, 0, null);
 
             if (bookInfo == null || string.IsNullOrWhiteSpace(bookInfo.Title))

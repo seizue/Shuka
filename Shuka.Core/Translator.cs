@@ -21,7 +21,7 @@ public enum TranslationEngine
     Free
 }
 
-public class Translator : ITextTranslator
+public class Translator : ITextTranslator, IDisposable
 {
     private readonly HttpClient _http;
 
@@ -337,6 +337,10 @@ public class Translator : ITextTranslator
     {
         _http = http;
     }
+
+    /// <summary>Releases the <see cref="HttpClient"/> this instance was constructed with. Only the
+    /// owner of that client should dispose the translator (e.g. <see cref="BookService"/>).</summary>
+    public void Dispose() => _http.Dispose();
 
     /// <summary>
     /// Translates a short string (title, author name) with MyMemory first,

@@ -308,7 +308,7 @@ public partial class MainPage : ContentPage
 
         try
         {
-            var service = new BookService(new Platform.WebViewCloudflareBypass(interactiveOnChallenge: true));
+            using var service = new BookService(new Platform.WebViewCloudflareBypass(interactiveOnChallenge: true));
             var book = await Task.Run(() => service.GatherBookInfo(url, 0, null, _ => { }, CancellationToken.None, 0));
 
             MainThread.BeginInvokeOnMainThread(() =>
