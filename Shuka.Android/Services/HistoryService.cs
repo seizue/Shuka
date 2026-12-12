@@ -718,7 +718,11 @@ public class HistoryService
         await _saveLock.WaitAsync();
         try
         {
-            var list = Entries.ToList();
+            // Entries is an ObservableCollection owned by the UI thread — snapshot it there
+            // to avoid "Collection was modified" when the UI mutates it mid-enumeration.
+            var list = MainThread.IsMainThread
+                ? Entries.ToList()
+                : await MainThread.InvokeOnMainThreadAsync(() => Entries.ToList());
             string json = JsonSerializer.Serialize(list,
                 new JsonSerializerOptions { WriteIndented = false });
             await File.WriteAllTextAsync(HistoryFile, json);
