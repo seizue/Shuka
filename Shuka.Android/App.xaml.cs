@@ -18,8 +18,9 @@ public partial class App : Application
         // Eagerly load reading history in the background so it is ready when navigated to
         _ = HistoryService.Instance;
 
-        // Apply any user-configured translation API keys (BYOK) to the shared translator.
-        TranslationSettings.Apply();
+        // Load the user-configured translation API keys (BYOK) from encrypted storage and
+        // apply them to the shared translator.
+        _ = TranslationSettings.LoadKeysAsync();
         
         // Set up global exception handlers
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;

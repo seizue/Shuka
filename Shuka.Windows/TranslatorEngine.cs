@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Shuka.Core;
 
 namespace Shuka;
@@ -36,8 +39,15 @@ public sealed class TranslatorSettings
     /// <summary>Azure Translator region (required for multi-service / global resources).</summary>
     public string AzureRegion { get; set; } = "";
 
-    /// <summary>User-supplied API keys, keyed by provider. Empty entries are ignored.</summary>
+    /// <summary>User-supplied API keys, keyed by provider. Empty entries are ignored.
+    /// Held in memory only — it is persisted DPAPI-encrypted in <see cref="ProtectedKeys"/>
+    /// so the on-disk settings file never contains the keys in cleartext.</summary>
+    [JsonIgnore]
     public Dictionary<TranslationEngine, string> Keys { get; set; } = [];
+
+    /// <summary>The API keys encrypted with Windows DPAPI (current-user scope) and
+    /// base64-encoded. Empty when no key is configured.</summary>
+    public string ProtectedKeys { get; set; } = "";
 
     /// <summary>Optional model overrides for the LLM providers (OpenAI / Claude / Gemini).
     /// Blank values keep the core default.</summary>
@@ -76,8 +86,16 @@ public sealed class TranslatorSettings
             if (!File.Exists(path)) return new TranslatorSettings();
             string json = File.ReadAllText(path);
             var loaded = JsonSerializer.Deserialize<TranslatorSettings>(json) ?? new TranslatorSettings();
-            loaded.Keys ??= [];
             loaded.Models ??= [];
+            loaded.Keys = UnprotectKeys(loaded.ProtectedKeys);
+
+            // One-time migration: older versions wrote the keys in cleartext under "Keys".
+            // Re-wrap them with DPAPI and rewrite the file without the plaintext copy.
+            if (loaded.Keys.Count == 0 && TryReadCleartextKeys(json, out var legacy))
+            {
+                loaded.Keys = legacy;
+                loaded.Save();
+            }
             return loaded;
         }
         catch { return new TranslatorSettings(); }
@@ -87,6 +105,7 @@ public sealed class TranslatorSettings
     {
         try
         {
+            ProtectedKeys = ProtectKeys(Keys);
             string path = SettingsPath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
@@ -94,6 +113,64 @@ public sealed class TranslatorSettings
         catch { /* non-fatal */ }
 
         Apply();
+    }
+
+    /// <summary>Encrypts the API keys with Windows DPAPI (current user) and base64-encodes
+    /// the blob so it can be stored in the JSON settings file.</summary>
+    private static string ProtectKeys(Dictionary<TranslationEngine, string> keys)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) return "";
+
+            var meaningful = keys.Where(kv => !string.IsNullOrWhiteSpace(kv.Value))
+                                 .ToDictionary(kv => kv.Key, kv => kv.Value);
+            if (meaningful.Count == 0) return "";
+
+            byte[] plain = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(meaningful));
+            byte[] blob  = ProtectedData.Protect(plain, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            return Convert.ToBase64String(blob);
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>Reverses <see cref="ProtectKeys"/>. Returns an empty map when the blob is
+    /// absent or cannot be decrypted (e.g. the file was copied from another machine/user).</summary>
+    private static Dictionary<TranslationEngine, string> UnprotectKeys(string protectedBase64)
+    {
+        if (string.IsNullOrEmpty(protectedBase64)) return [];
+        if (!OperatingSystem.IsWindows()) return [];
+        try
+        {
+            byte[] blob  = Convert.FromBase64String(protectedBase64);
+            byte[] plain = ProtectedData.Unprotect(blob, optionalEntropy: null, DataProtectionScope.CurrentUser);
+            return JsonSerializer.Deserialize<Dictionary<TranslationEngine, string>>(plain) ?? [];
+        }
+        catch { return []; }
+    }
+
+    /// <summary>Reads API keys from a legacy settings file that stored them in cleartext
+    /// under a "Keys" property.</summary>
+    private static bool TryReadCleartextKeys(string json, out Dictionary<TranslationEngine, string> keys)
+    {
+        keys = [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("Keys", out var node) || node.ValueKind != JsonValueKind.Object)
+                return false;
+
+            foreach (var entry in node.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.String) continue;
+                string value = entry.Value.GetString() ?? "";
+                if (string.IsNullOrWhiteSpace(value)) continue;
+                if (Enum.TryParse<TranslationEngine>(entry.Name, out var provider))
+                    keys[provider] = value;
+            }
+            return keys.Count > 0;
+        }
+        catch { return false; }
     }
 
     /// <summary>True when a non-blank API key is stored for the provider.</summary>

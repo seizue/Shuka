@@ -29,11 +29,15 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 3);
-        
+
+        // Decrypt the BYOK keys before populating the fields that display them.
+        var keysTask = TranslationSettings.LoadKeysAsync();
+
         // Run animation and data loading concurrently for better performance
         var animationTask = TabTransition.SlideInAsync(RootGrid);
-        var loadTask = Task.Run(() =>
+        var loadTask = Task.Run(async () =>
         {
+            await keysTask;
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 RefreshRadios(App.CurrentTheme);
@@ -256,7 +260,7 @@ public partial class SettingsPage : ContentPage
             [TranslationEngine.Gemini] = GeminiModelEntry.Text ?? ""
         };
 
-        TranslationSettings.Save(_selectedEngine, keys, models, AzureRegionEntry.Text ?? "");
+        await TranslationSettings.SaveAsync(_selectedEngine, keys, models, AzureRegionEntry.Text ?? "");
 
         UpdateTranslationStatus();
 
