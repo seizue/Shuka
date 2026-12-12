@@ -115,7 +115,7 @@ public class HistoryService
         // Write to a temp file first so GetCoverImageSource never observes a half-written image.
         string tempPath = $"{thumbnailPath}.{Guid.NewGuid():N}.tmp";
         using (var stream = File.Create(tempPath))
-            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg, 82, stream);
+            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 82, stream);
 
         File.Move(tempPath, thumbnailPath, overwrite: true);
     }
