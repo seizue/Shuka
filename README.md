@@ -54,7 +54,7 @@ Shuka supports **BYOK** — supply your own API key and use your own translation
 | **Anthropic Claude** | Model override supported |
 | **Google Gemini** | Model override supported |
 
-Your key is used first; if it is rate-limited or its quota is exhausted, Shuka automatically falls back to the free engines so downloads never stall. Keys are stored locally on your device and never leave it except for the translation calls themselves.
+Your key is used first; if it is rate-limited or its quota is exhausted, Shuka automatically falls back to the free engines so downloads never stall. Keys are stored locally on your device, encrypted at rest (Windows DPAPI / Android Keystore), and never leave it except for the translation calls themselves.
 
 - **Windows:** open `Settings → Translation Engine → Use BYOK API key`, pick a provider, then `Manage API keys` to enter keys and model overrides.
 - **Android:** `Settings → Translation → API keys` to enter keys, then pick the provider under engine selection.
