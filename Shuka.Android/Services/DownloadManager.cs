@@ -133,6 +133,14 @@ public class DownloadManager
             // Wait for history before reconciling — otherwise we cannot match URL → EPUB path.
             await HistoryService.Instance.LoadedTask;
 
+#if ANDROID
+            // Warm the recursive EPUB index before deciding what to re-run. A queued item may
+            // already have its EPUB on disk — possibly moved into a user category folder (incl. an
+            // SD card). Without a warm index the adoption check below cannot find it, so the item
+            // re-downloads and writes a NEW EPUB into the default output folder next to the moved one.
+            try { await Platforms.Android.EpubOpener.WarmEpubIndexAsync(); } catch { }
+#endif
+
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
                 foreach (var item in list)
@@ -326,9 +334,24 @@ public class DownloadManager
         if (!forceRebuild)
         {
             var hist = HistoryService.Instance.FindMatching(url, chapters, chapterFrom, shouldTranslate);
-            if (hist != null && !string.IsNullOrWhiteSpace(hist.EpubPath) && Platforms.Android.EpubOpener.IsAccessible(hist.EpubPath))
+            // Prefer the stored path, but fall back to a full resolve so an EPUB the user moved into
+            // another folder (incl. an SD card) still counts as "already downloaded" — otherwise we
+            // would queue a job that regenerates a duplicate alongside the moved file.
+            string? existingPath = hist != null && !string.IsNullOrWhiteSpace(hist.EpubPath)
+                ? (Platforms.Android.EpubOpener.IsAccessible(hist.EpubPath)
+                    ? Platforms.Android.EpubOpener.PreferFilesystemPath(hist.EpubPath)
+                    : Platforms.Android.EpubOpener.ResolveAccessiblePath(hist.EpubPath, hist.Title, hist.Url))
+                : null;
+
+            if (hist != null && existingPath != null)
             {
-                string existingPath = Platforms.Android.EpubOpener.PreferFilesystemPath(hist.EpubPath);
+                if (hist.EpubPath != existingPath)
+                {
+                    hist.EpubPath        = existingPath;
+                    hist.IsFileAvailable = true;
+                    _ = HistoryService.Instance.SaveAsync();
+                }
+
                 System.Diagnostics.Debug.WriteLine(
                     $"[DownloadManager] Enqueue skipped — EPUB already exists at '{existingPath}' for {url}");
                 var adopted = new DownloadItem

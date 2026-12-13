@@ -26,6 +26,7 @@ public partial class HistoryPage : ContentPage
     private HistoryEntry? _activeOptionsEntry;
     private bool _isRemoveSheetOpen;
     private TaskCompletionSource<RemoveSheetChoice>? _removeSheetTcs;
+    private bool _isPageActionsSheetOpen;
     private bool _isCompactView; // true => grid layout
     private bool _isVisible;
     private double _lastWidth = -1;
@@ -105,26 +106,41 @@ public partial class HistoryPage : ContentPage
             _removeSheetTcs?.TrySetResult(RemoveSheetChoice.Cancel);
             _removeSheetTcs = null;
         }
+
+        if (_isPageActionsSheetOpen)
+        {
+            _isPageActionsSheetOpen = false;
+            PageActionsSheetOverlay.IsVisible = false;
+        }
     }
 
     /// <summary>
     /// Scans known locations to automatically rediscover EPUBs that were moved to another folder.
     /// Heals the entry and refreshes cards smoothly without crashing or interrupting the user.
     /// </summary>
-    private async Task ReconcileMissingFilesAsync()
+    private async Task<int> ReconcileMissingFilesAsync(bool force = false)
     {
         try
         {
-            // Throttle: skip if called within the cooldown window.
+            // Throttle: skip if called within the cooldown window (unless forced by a manual scan).
             var now = DateTime.UtcNow;
-            if ((now - _lastReconcileTime).TotalSeconds < ReconcileCooldownSeconds)
+            if (!force && (now - _lastReconcileTime).TotalSeconds < ReconcileCooldownSeconds)
             {
                 System.Diagnostics.Debug.WriteLine(
                     "[HistoryPage] ReconcileMissingFilesAsync skipped (throttled)");
-                return;
+                return 0;
             }
             _lastReconcileTime = now;
 
+            // Warm the recursive EPUB index (off the UI thread) so EPUBs the user moved into
+            // category folders — including on an SD card — can be rediscovered and reopened.
+            // A forced (manual) scan rebuilds the index so it reflects the current filesystem.
+            if (force)
+                await EpubOpener.ForceRebuildEpubIndexAsync();
+            else
+                await EpubOpener.WarmEpubIndexAsync();
+
+            int healedCount = 0;
             bool anyChanged = false;
             var entries = HistoryService.Instance.Entries.ToList();
 
@@ -147,6 +163,7 @@ public partial class HistoryPage : ContentPage
                             entry.EpubPath = resolved;
                             entry.IsFileAvailable = true;
                             changed = true;
+                            healedCount++;
                             System.Diagnostics.Debug.WriteLine(
                                 $"[HistoryPage] Auto-healed moved EPUB for '{entry.Title}': {resolved}");
                         }
@@ -181,10 +198,13 @@ public partial class HistoryPage : ContentPage
                     RebuildCards();
                 });
             }
+
+            return healedCount;
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[HistoryPage] ReconcileMissingFilesAsync error: {ex.Message}");
+            return 0;
         }
     }
 
@@ -401,6 +421,11 @@ public partial class HistoryPage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (_isPageActionsSheetOpen)
+        {
+            _ = HidePageActionsSheetAsync();
+            return true;
+        }
         if (_isRemoveSheetOpen)
         {
             _ = HideRemoveSheetAsync(RemoveSheetChoice.Cancel);
@@ -616,36 +641,120 @@ public partial class HistoryPage : ContentPage
 
     // ── Actions ───────────────────────────────────────────────────────────────
 
-    private async void OnClearAllTapped(object sender, TappedEventArgs e)
+    // ── Page Actions sheet (three-dot menu) ───────────────────────────────────
+
+    private void OnPageActionsClicked(object sender, TappedEventArgs e)
     {
+        // Tapping the menu while selecting entries cancels the selection,
+        // matching the previous top-bar button behaviour.
         if (_selectMode)
         {
             ExitSelectMode();
             return;
         }
 
-        var btn = (Border)sender;
-        await btn.ScaleToAsync(0.95, 80, Easing.CubicOut);
-        await btn.ScaleToAsync(1.0, 80, Easing.SpringOut);
+        _ = ShowPageActionsSheetAsync();
+    }
 
+    private async Task ShowPageActionsSheetAsync()
+    {
+        if (_isPageActionsSheetOpen)
+            return;
+
+        _isPageActionsSheetOpen = true;
+
+        PageActionsSheetOverlay.IsVisible = true;
+        PageActionsSheetOverlay.Opacity = 0;
+        PageActionsSheet.Opacity = 0;
+        PageActionsSheet.TranslationY = 28;
+
+        UpdateSheetBottomMargins();
+
+        await Task.WhenAll(
+            PageActionsSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            PageActionsSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            PageActionsSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HidePageActionsSheetAsync()
+    {
+        if (!_isPageActionsSheetOpen)
+            return;
+
+        _isPageActionsSheetOpen = false;
+        PageActionsSheet.CancelAnimations();
+        PageActionsSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            PageActionsSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            PageActionsSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            PageActionsSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        PageActionsSheetOverlay.IsVisible = false;
+    }
+
+    private async void OnPageActionsSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HidePageActionsSheetAsync();
+
+    private void OnPageActionsSheetTapped(object sender, TappedEventArgs e)
+    {
+        // Swallow tap so overlay handler does not close it.
+    }
+
+    private async void OnPageActionsSheetCloseTapped(object sender, TappedEventArgs e)
+        => await HidePageActionsSheetAsync();
+
+    private async void OnPageActionScanTapped(object sender, TappedEventArgs e)
+    {
+        await HidePageActionsSheetAsync();
+        await RunScanAsync();
+    }
+
+    private async void OnPageActionDeleteAllTapped(object sender, TappedEventArgs e)
+    {
+        await HidePageActionsSheetAsync();
+        await DeleteAllAsync();
+    }
+
+    /// <summary>
+    /// Rescans the known folders (download/output, internal storage, and any SD card) for
+    /// EPUB files that were moved after download, re-linking them so they stay openable in History.
+    /// </summary>
+    private async Task RunScanAsync()
+    {
+        int healed = await ReconcileMissingFilesAsync(force: true);
+        UpdateCountLabel();
+
+        await DisplayAlertAsync("Scan Complete",
+            healed > 0
+                ? $"Re-linked {healed} moved {(healed == 1 ? "novel" : "novels")} back into History."
+                : "No moved EPUB files were found in the scanned folders.",
+            "OK");
+    }
+
+    /// <summary>
+    /// Removes every novel from History, using the same confirmation sheet wording and flow
+    /// as the selection-mode delete.
+    /// </summary>
+    private async Task DeleteAllAsync()
+    {
         var allEntries = HistoryService.Instance.Entries.ToList();
         if (allEntries.Count == 0) return;
 
+        int count = allEntries.Count;
         var (confirmed, deleteEpub, resolvedPaths) = await ConfirmRemovalAsync(
             allEntries,
-            sheetTitle: "Clear History",
-            subjectLabel: $"{allEntries.Count} {(allEntries.Count == 1 ? "novel" : "novels")} in history",
-            noFileAction: "Clear all history");
+            sheetTitle: "Remove from History",
+            subjectLabel: count == 1 ? allEntries[0].Title : $"{count} novels in history",
+            noFileAction: count == 1 ? "Remove from history" : $"Remove {count} from history");
 
-        if (confirmed)
-        {
-            SearchEntry.Text = "";
-            int failedDeletes = await HistoryService.Instance.ClearAllAsync(deleteEpub, resolvedPaths);
-            _displayEntries.Clear();
-            UpdateLayoutVisibility();
-            UpdateCountLabel();
-            await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
-        }
+        if (!confirmed) return;
+
+        SearchEntry.Text = "";
+        int failedDeletes = await HistoryService.Instance.ClearAllAsync(deleteEpub, resolvedPaths);
+        _displayEntries.Clear();
+        UpdateLayoutVisibility();
+        UpdateCountLabel();
+        await NotifyPartialFileDeleteAsync(deleteEpub, failedDeletes);
     }
 
     private async void OnOpenRequested(HistoryEntry entry)
@@ -663,6 +772,10 @@ public partial class HistoryPage : ContentPage
                 await DisplayAlertAsync("Error", "Invalid history entry.", "OK");
                 return;
             }
+
+            // Ensure the recursive EPUB index is warm so a file the user moved into a category
+            // folder (incl. SD card) is found on the first tap, before resolving the path.
+            await EpubOpener.WarmEpubIndexAsync();
 
             // Resolve the best accessible path — never enqueue a download from here.
             string? epubPath = EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
@@ -1214,6 +1327,7 @@ public partial class HistoryPage : ContentPage
 
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
     }
 
