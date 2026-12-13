@@ -1148,6 +1148,7 @@ public partial class HistoryPage : ContentPage
         _isOptionsSheetOpen = true;
         _activeOptionsEntry = entry;
         OptionsSheetSubtitle.Text = entry.Title;
+        UpdateOptionsSheetBookmarkButton(entry);
 
         // Show the sheet immediately with buttons hidden — don't block the UI
         // waiting for file I/O. Resolve the path on a background thread and
@@ -1263,6 +1264,55 @@ public partial class HistoryPage : ContentPage
         var entry = _activeOptionsEntry;
         await HideOptionsSheetAsync();
         OnDeleteRequested(entry);
+    }
+
+    private void UpdateOptionsSheetBookmarkButton(HistoryEntry entry)
+    {
+        bool bookmarked = BookmarkService.Instance.IsBookmarked(entry.Url);
+        OptionsSheetBookmarkIcon.Text  = bookmarked ? "\uE866" : "\uE867";
+        OptionsSheetBookmarkLabel.Text = bookmarked ? "Remove from Bookmarks" : "Add to Bookmarks";
+    }
+
+    private async void OnOptionsSheetBookmarkTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsEntry == null) return;
+        var entry = _activeOptionsEntry;
+        bool bookmarked = BookmarkService.Instance.IsBookmarked(entry.Url);
+        await HideOptionsSheetAsync();
+
+        if (bookmarked)
+        {
+            BookmarkService.Instance.RemoveBookmark(entry.Url);
+            await DisplayAlertAsync("Bookmark Removed",
+                $"\"{entry.Title}\" was removed from Bookmarks.", "OK");
+        }
+        else
+        {
+            BookmarkService.Instance.AddBookmark(
+                entry.Url,
+                entry.Title,
+                string.IsNullOrWhiteSpace(entry.Author) ? "Unknown" : entry.Author,
+                ResolveBookmarkSiteName(entry.Url),
+                entry.ChapterCount,
+                entry.CoverUrl);
+            await DisplayAlertAsync("Bookmarked",
+                $"\"{entry.Title}\" was added to Bookmarks.", "OK");
+        }
+    }
+
+    /// <summary>
+    /// Resolves the site name used to group a bookmark in the Bookmarks page, falling back to
+    /// the URL host when the novel's source is not a known adapter.
+    /// </summary>
+    private static string ResolveBookmarkSiteName(string url)
+    {
+        string? site = WebBrowserSiteHelper.DetectSite(url);
+        if (!string.IsNullOrWhiteSpace(site))
+            return site!;
+
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri.Host
+            : "";
     }
 
     /// <summary>
