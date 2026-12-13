@@ -182,18 +182,31 @@ public partial class MainPage : ContentPage
     {
         try
         {
-            await AllBookmarksBtn.ScaleToAsync(0.85, 70, Easing.CubicOut);
-            await AllBookmarksBtn.ScaleToAsync(1.0, 70, Easing.SpringOut);
-
             var nav = Shell.Current?.Navigation;
             if (nav == null || nav.NavigationStack?.LastOrDefault() is BookmarksPage)
                 return;
 
+            // Fire the tap feedback concurrently: awaiting it here delayed the
+            // navigation by ~180ms before the page even started building.
+            _ = AnimateBookmarksIconPressAsync();
             await nav.PushAsync(new BookmarksPage(filterSiteName: null));
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[MainPage] AllBookmarks tap error: {ex.Message}");
+        }
+    }
+
+    private async Task AnimateBookmarksIconPressAsync()
+    {
+        try
+        {
+            await AllBookmarksBtn.ScaleToAsync(0.85, 70, Easing.CubicOut);
+            await AllBookmarksBtn.ScaleToAsync(1.0, 70, Easing.SpringOut);
+        }
+        catch
+        {
+            // Ignore animation failures (e.g. view detached mid-animation).
         }
     }
 
