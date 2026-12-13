@@ -86,7 +86,7 @@ Open an issue with:
 
 - Steps to reproduce
 - The book URL (if site-specific)
-- Platform and version (Windows app / Android app / CLI)
+- Platform and version (Windows CLI / Android app)
 - Relevant logs — the Android app shows download logs; the Windows CLI writes to the console
 
 For site breakage, note which URL failed and what the page currently returns.
