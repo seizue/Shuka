@@ -96,8 +96,9 @@ For site breakage, note which URL failed and what the page currently returns.
 Shuka scrapes free novel sites and falls back between translation engines. Please don't:
 
 - Add code that hammers a site or provider with unthrottled requests — reuse the existing pacing/backoff helpers.
-- Add new anti-bot circumvention (CAPTCHA solving, fingerprint spoofing, proxy rotation, signed-request forgery). The existing Cloudflare challenge handling exists so supported sites keep working — if a site newly blocks us, report it rather than working around it. Changes to bypass behavior need maintainer sign-off first.
 - Hardcode API keys or credentials. BYOK keys are user-supplied and stored locally — keep them that way.
+
+Changes that extend anti-bot / Cloudflare bypass behavior are welcome but reviewed case-by-case — they add ongoing maintenance burden as sites change their defenses, so please explain the approach in the PR.
 
 ## License
 
