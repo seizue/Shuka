@@ -19,7 +19,7 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 Shuka.slnx              Solution file
 Shuka.Core/             Shared library — models, services, site adapters, translation engines
 Shuka.Test/             xUnit test suite (targets net10.0, references Shuka.Core)
-Shuka.Windows/          Windows app — WPF + PowerShell CLI (`shuka.ps1`)
+Shuka.Windows/          Windows app — PowerShell CLI (`shuka.ps1`)
 Shuka.Android/          Android app — .NET MAUI
 ```
 
