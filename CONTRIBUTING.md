@@ -19,7 +19,7 @@ This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By participating
 Shuka.slnx              Solution file
 Shuka.Core/             Shared library — models, services, site adapters, translation engines
 Shuka.Test/             xUnit test suite (targets net10.0, references Shuka.Core)
-Shuka.Windows/          Windows app — PowerShell CLI (`shuka.ps1`)
+Shuka.Windows/          Windows app — console UI (`download-epub.bat`)
 Shuka.Android/          Android app — .NET MAUI
 ```
 
@@ -93,10 +93,10 @@ For site breakage, note which URL failed and what the page currently returns.
 
 ## Translation & scraping notes
 
-Shuka scrapes free translation providers and falls back between engines. Please don't:
+Shuka scrapes free novel sites and falls back between translation engines. Please don't:
 
-- Add code that hammers a provider with unthrottled requests — reuse the existing pacing/backoff helpers.
-- Bypass anti-bot measures beyond what the app already does.
+- Add code that hammers a site or provider with unthrottled requests — reuse the existing pacing/backoff helpers.
+- Add new anti-bot circumvention (CAPTCHA solving, fingerprint spoofing, proxy rotation, signed-request forgery). The existing Cloudflare challenge handling exists so supported sites keep working — if a site newly blocks us, report it rather than working around it. Changes to bypass behavior need maintainer sign-off first.
 - Hardcode API keys or credentials. BYOK keys are user-supplied and stored locally — keep them that way.
 
 ## License
