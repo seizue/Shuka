@@ -8,22 +8,30 @@ type: Bug
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**Describe the Bug**
+Provide a clear and concise description of the issue. Explain what happened and what you expected to happen.
 
-**To Reproduce**
-Steps to reproduce the behavior:
+**Steps to Reproduce**
+List the steps needed to reproduce the issue
 
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+Please provide the following information:
+- Book URL: If the issue is specific to a particular website or book.
+- Platform: Windows CLI or Android App 
+- App Version: The version you are currently using.
+- Relevant Logs:
+   - Android App: Include download logs.
+   - Windows CLI: Include the console output.
+- Website Issues: Specify the URL that failed and describe what the page currently displays or returns.
+Screenshots
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+If applicable, attach screenshots or screen recordings to help illustrate the issue.
 
-**Smartphone (please complete the following information):**
- - OS: [e.g. Android 16]
- - Version [e.g. 1.1.17]
+**Smartphone Information**
+If you are using the Android app, please provide:
+- Device:
+- OS Version: (e.g., Android 16)
+- App Version: (e.g., 1.1.17)
 
-**Additional context**
-Add any other context about the problem here.
+**Additional Context**
+Include any other relevant information that might help us understand, investigate, and resolve the issue.
