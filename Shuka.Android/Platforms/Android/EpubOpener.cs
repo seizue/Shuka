@@ -326,6 +326,21 @@ public static class EpubOpener
     /// </summary>
     public static string? ResolveAccessiblePath(string? storedPath, string? title, string? url = null)
     {
+        string? resolved = ResolveAccessiblePathCore(storedPath, title, url);
+        if (resolved == null) return null;
+
+        // The stored path was unusable and we healed to another path. If that healed copy sits in
+        // the SAME folder as the stale stored path, prefer a copy the user moved to a different
+        // folder — so History/Scan relink to the book's new location instead of a leftover
+        // duplicate the app once regenerated in the old folder.
+        if (!string.Equals(resolved, storedPath, StringComparison.Ordinal))
+            resolved = PreferCopyInDifferentFolder(resolved, storedPath);
+
+        return resolved;
+    }
+
+    private static string? ResolveAccessiblePathCore(string? storedPath, string? title, string? url = null)
+    {
         System.Diagnostics.Debug.WriteLine(
             $"[EpubOpener.ResolveAccessiblePath] storedPath='{storedPath ?? "null"}' " +
             $"title='{title ?? "null"}' url='{url ?? "null"}'");
@@ -370,6 +385,56 @@ public static class EpubOpener
     }
 
     /// <summary>
+    /// When the healed path sits in the same folder as the stale stored path, look for an
+    /// accessible copy of the same file in a different folder (e.g. the user's category folder)
+    /// and prefer that. Returns <paramref name="resolved"/> unchanged when no such copy exists.
+    /// </summary>
+    private static string PreferCopyInDifferentFolder(string resolved, string? storedPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(storedPath)) return resolved;
+
+            string? storedReal = storedPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
+                ? SafContentUriToRealPath(storedPath)
+                : storedPath;
+            if (string.IsNullOrWhiteSpace(storedReal)) return resolved;
+
+            string? resolvedReal = resolved.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
+                ? SafContentUriToRealPath(resolved)
+                : resolved;
+            if (string.IsNullOrWhiteSpace(resolvedReal)) return resolved;
+
+            string storedDir   = Path.GetDirectoryName(Path.GetFullPath(storedReal))   ?? "";
+            string resolvedDir = Path.GetDirectoryName(Path.GetFullPath(resolvedReal)) ?? "";
+            if (!string.Equals(storedDir, resolvedDir, StringComparison.OrdinalIgnoreCase))
+                return resolved; // already relinked to a different folder
+
+            string fileName = Path.GetFileName(resolvedReal);
+            if (string.IsNullOrWhiteSpace(fileName)) return resolved;
+
+            foreach (string other in FindAllExistingPaths(fileName))
+            {
+                try
+                {
+                    string otherDir = Path.GetDirectoryName(Path.GetFullPath(other)) ?? "";
+                    if (string.Equals(otherDir, storedDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!IsAccessible(other)) continue;
+
+                    string preferred = PreferFilesystemPath(other);
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[EpubOpener.PreferCopyInDifferentFolder] '{resolved}' \u2192 '{preferred}'");
+                    return preferred;
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return resolved;
+    }
+
+    /// <summary>
     /// Prefer a real filesystem path over a SAF content URI for opening/sharing.
     /// </summary>
     public static string PreferFilesystemPath(string path)
@@ -404,6 +469,48 @@ public static class EpubOpener
         System.Diagnostics.Debug.WriteLine(
             $"[EpubOpener.FindExistingEpub] No EPUB found for '{title}'");
         return null;
+    }
+
+    /// <summary>
+    /// Returns every accessible on-disk path (real filesystem paths) whose file name matches
+    /// <paramref name="fileName"/> exactly, across the shallow download directories and the
+    /// recursive EPUB index. Used by the download pipeline to reuse or overwrite an existing
+    /// copy that the user moved into a category folder (possibly on an SD card) instead of
+    /// writing a duplicate next to it.
+    /// </summary>
+    public static IEnumerable<string> FindAllExistingPaths(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return Array.Empty<string>();
+
+        var seen   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+
+        foreach (string dir in EnumerateDownloadDirectories())
+        {
+            try
+            {
+                string candidate = Path.Combine(dir, fileName);
+                if (File.Exists(candidate) && seen.Add(candidate))
+                    result.Add(candidate);
+            }
+            catch { }
+        }
+
+        var index = TryGetCachedEpubIndexByName();
+        if (index != null && index.TryGetValue(fileName, out var matches))
+        {
+            foreach (string candidate in matches)
+            {
+                try
+                {
+                    if (File.Exists(candidate) && seen.Add(candidate))
+                        result.Add(candidate);
+                }
+                catch { }
+            }
+        }
+
+        return result;
     }
 
     private static bool TryResolveSinglePath(string? path, string source, out string? resolved)

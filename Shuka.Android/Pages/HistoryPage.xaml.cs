@@ -773,6 +773,16 @@ public partial class HistoryPage : ContentPage
                 return;
             }
 
+            // Shared "file not found → offer to locate" prompt used by the guards below.
+            async Task PromptLocateAsync(string message)
+            {
+                bool locate = await DisplayAlertAsync("File Not Found", message, "Locate File", "Cancel");
+                if (locate)
+                {
+                    await LocateAndAdoptEpubAsync(entry);
+                }
+            }
+
             // Ensure the recursive EPUB index is warm so a file the user moved into a category
             // folder (incl. SD card) is found on the first tap, before resolving the path.
             await EpubOpener.WarmEpubIndexAsync();
@@ -799,19 +809,32 @@ public partial class HistoryPage : ContentPage
                     $"[HistoryPage] Cannot open — no accessible EPUB for '{entry.Title}' " +
                     $"(storedPath='{entry.EpubPath ?? "null"}')");
 
-                bool locate = await DisplayAlertAsync("File Not Found",
-                    $"The EPUB file for \"{entry.Title}\" was moved or cannot be found.\n\nWould you like to locate the moved EPUB file on your device?",
-                    "Locate File", "Cancel");
-
-                if (locate)
-                {
-                    await LocateAndAdoptEpubAsync(entry);
-                }
+                await PromptLocateAsync(
+                    $"The EPUB file for \"{entry.Title}\" was moved or cannot be found.\n\n" +
+                    "Would you like to locate the moved EPUB file on your device?");
                 return;
             }
 
             // Prefer a real filesystem path for external readers (Moon+ etc.)
             epubPath = EpubOpener.PreferFilesystemPath(epubPath);
+
+            // Never open a missing/stale file in an external reader: re-verify the resolved path
+            // is still reachable and offer to locate the file instead of launching an app that
+            // would show nothing (or an old imported copy).
+            if (!EpubOpener.IsAccessible(epubPath))
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[HistoryPage] Resolved path no longer accessible — not opening: '{epubPath}'");
+
+                entry.IsFileAvailable = false;
+                await HistoryService.Instance.SaveAsync();
+                RebuildCards();
+
+                await PromptLocateAsync(
+                    $"The EPUB file for \"{entry.Title}\" is no longer available at its recorded location.\n\n" +
+                    "Would you like to locate it on your device?");
+                return;
+            }
 
             System.Diagnostics.Debug.WriteLine(
                 $"[HistoryPage] Opening EPUB at: {epubPath} for '{entry.Title}'");

@@ -50,38 +50,39 @@ internal static class OutputDirectoryService
                 var treeUri = global::Android.Net.Uri.Parse(treeUriStr)!;
                 var ctx     = global::Android.App.Application.Context;
                 var cr      = ctx.ContentResolver!;
-
                 string fileName = baseName + ".epub";
 
                 if (!overwrite)
                 {
                     // Reuse an existing on-disk copy before creating a new SAF document.
-                    foreach (string searchDir in Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
+                    foreach (string fsPath in ExistingCopies(baseName))
                     {
-                        string fsPath = Path.Combine(searchDir, fileName);
-                        if (File.Exists(fsPath))
-                        {
-                            System.Diagnostics.Debug.WriteLine(
-                                $"[DownloadManager] EPUB already on disk \u2014 reusing: {fsPath}");
-                            try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                            return fsPath;
-                        }
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[DownloadManager] EPUB already on disk \u2014 reusing: {fsPath}");
+                        try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
+                        return fsPath;
                     }
                 }
                 else if (HasLegacyStorageWriteAccess())
                 {
-                    // Overwrite mode (retranslate): overwrite existing on-disk copy directly.
+                    // Overwrite mode (retranslate): overwrite an existing on-disk copy directly —
+                    // including one the user moved into a category folder (reached via the recursive
+                    // EPUB index) so we never leave a duplicate behind in the output folder.
                     // Only safe with legacy write access — under scoped storage this raw File.Move
                     // throws EACCES, so fall through to the SAF document path below instead.
-                    foreach (string searchDir in Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
+                    foreach (string fsPath in ExistingCopies(baseName))
                     {
-                        string fsPath = Path.Combine(searchDir, fileName);
-                        if (File.Exists(fsPath))
+                        try
                         {
                             System.Diagnostics.Debug.WriteLine(
                                 $"[DownloadManager] Overwriting existing EPUB on disk: {fsPath}");
                             File.Move(sourcePath, fsPath, overwrite: true);
                             return fsPath;
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Diagnostics.Debug.WriteLine(
+                                $"[DownloadManager] Could not overwrite '{fsPath}' \u2014 trying next: {ex.Message}");
                         }
                     }
                 }
@@ -135,50 +136,53 @@ internal static class OutputDirectoryService
 
         if (!overwrite)
         {
-            // Guard against creating a duplicate if the EPUB already
-            // exists at the destination (e.g. the earlier FindExistingEpub check missed
-            // it because of a transient SAF permission issue).
-            if (File.Exists(finalPath))
+            // Reuse any existing on-disk copy — including one the user moved into a category
+            // folder (reached via the recursive EPUB index) — instead of writing a duplicate.
+            foreach (string fsPath in ExistingCopies(baseName))
             {
                 System.Diagnostics.Debug.WriteLine(
-                    $"[DownloadManager] EPUB already exists at destination \u2014 discarding temp and reusing: {finalPath}");
+                    $"[DownloadManager] EPUB already on disk \u2014 reusing: {fsPath}");
                 try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                return finalPath;
-            }
-
-            // Also check default Shuka folder when output dir differs (e.g. custom path changed)
-            string defaultDir = GetDefaultOutputDirectory();
-            if (!string.Equals(dir, defaultDir, StringComparison.OrdinalIgnoreCase))
-            {
-                string defaultPath = Path.Combine(defaultDir, baseName + ".epub");
-                if (File.Exists(defaultPath))
-                {
-                    System.Diagnostics.Debug.WriteLine(
-                        $"[DownloadManager] EPUB found in default folder \u2014 reusing: {defaultPath}");
-                    try { if (File.Exists(sourcePath)) File.Delete(sourcePath); } catch { }
-                    return defaultPath;
-                }
+                return fsPath;
             }
         }
         else
         {
-            // Overwrite mode (retranslate): also check the default Shuka folder.
-            string defaultDir2 = GetDefaultOutputDirectory();
-            if (!string.Equals(dir, defaultDir2, StringComparison.OrdinalIgnoreCase))
+            // Overwrite mode (retranslate): replace the existing copy on disk if one is found.
+            foreach (string fsPath in ExistingCopies(baseName))
             {
-                string defaultPath2 = Path.Combine(defaultDir2, baseName + ".epub");
-                if (File.Exists(defaultPath2))
+                try
                 {
                     System.Diagnostics.Debug.WriteLine(
-                        $"[DownloadManager] Overwriting EPUB in default folder: {defaultPath2}");
-                    File.Move(sourcePath, defaultPath2, overwrite: true);
-                    return defaultPath2;
+                        $"[DownloadManager] Overwriting existing EPUB on disk: {fsPath}");
+                    File.Move(sourcePath, fsPath, overwrite: true);
+                    return fsPath;
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[DownloadManager] Could not overwrite '{fsPath}' \u2014 trying next: {ex.Message}");
                 }
             }
         }
 
         File.Move(sourcePath, finalPath, overwrite: true);
         return finalPath;
+    }
+
+    /// <summary>
+    /// Every existing on-disk EPUB matching <paramref name="baseName"/> — whether in a known
+    /// download folder or one the user moved it to (incl. an SD-card category folder, reached
+    /// via the recursive EPUB index). Lets the pipeline reuse/overwrite the moved file instead
+    /// of writing a duplicate into the output folder.
+    /// </summary>
+    private static IEnumerable<string> ExistingCopies(string baseName)
+    {
+#if ANDROID
+        return Platforms.Android.EpubOpener.FindAllExistingPaths(baseName + ".epub");
+#else
+        return Array.Empty<string>();
+#endif
     }
 
     private static global::Android.Net.Uri? FindFileInSafTree(global::Android.Content.ContentResolver cr, global::Android.Net.Uri treeUri, string fileName)
