@@ -262,16 +262,26 @@ internal static class DownloadProgressRunner
     {
         while (!pauseCts.Token.IsCancellationRequested)
         {
-            if (TryIsKeyAvailable())
+            try
             {
-                var k = AnsiConsole.Console.Input.ReadKey(intercept: true);
-                if (k is { Key: ConsoleKey.P or ConsoleKey.E })
+                if (TryIsKeyAvailable())
                 {
-                    onPauseKey(k.Value.Key == ConsoleKey.E);
-                    pauseCts.Cancel();
-                    break;
+                    var k = AnsiConsole.Console.Input.ReadKey(intercept: true);
+                    if (k is { Key: ConsoleKey.P or ConsoleKey.E })
+                    {
+                        onPauseKey(k.Value.Key == ConsoleKey.E);
+                        pauseCts.Cancel();
+                        break;
+                    }
                 }
             }
+            catch (InvalidOperationException)
+            {
+                // Console input is unavailable (e.g. redirected stdin) — stop polling so the
+                // listener task completes instead of faulting and crashing the download runner.
+                break;
+            }
+
             await Task.Delay(80);
         }
     });

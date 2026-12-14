@@ -69,7 +69,6 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             {
                 "--disable-blink-features=AutomationControlled",
                 "--no-sandbox",
-                "--disable-web-security",
                 "--disable-dev-shm-usage",
             }
         };
