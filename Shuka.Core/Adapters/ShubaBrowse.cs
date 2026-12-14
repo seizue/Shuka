@@ -157,12 +157,26 @@ public class ShubaBrowse : IBrowsableAdapter
             }
         }
 
-        // Pagination: ranking pages use /novels/monthvisit_{cat}_0_{page}.htm pattern
-        bool hasNext = html.Contains("下一页") ||
-                       Regex.IsMatch(html, @"monthvisit_\d+_\d+_\d+\.htm", RegexOptions.IgnoreCase);
+        // Pagination: ranking pages use /novels/monthvisit_{cat}_0_{page}.htm.
+        // Parse the current page first, then only treat a monthvisit link whose page
+        // number is greater than the current page as a "next page" signal — otherwise
+        // the current page's own links are counted as evidence of a next page.
         int currentPage = 1;
         var pageM = Regex.Match(pageUrl, @"_(\d+)\.htm$");
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
+
+        bool hasNext = html.Contains("下一页");
+        if (!hasNext)
+        {
+            foreach (Match nm in Regex.Matches(html, @"monthvisit_\d+_\d+_(\d+)\.htm", RegexOptions.IgnoreCase))
+            {
+                if (int.TryParse(nm.Groups[1].Value, out int np) && np > currentPage)
+                {
+                    hasNext = true;
+                    break;
+                }
+            }
+        }
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
     }

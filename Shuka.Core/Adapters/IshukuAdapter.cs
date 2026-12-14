@@ -68,7 +68,9 @@ public class IshukuAdapter : ISiteAdapter
             var chapters = new List<ChapterRef>();
             foreach (var el in arr.EnumerateArray())
             {
-                string chapterId = el.TryGetProperty("id", out var idProp) ? idProp.GetRawText().Trim('"') : "";
+                string chapterId = el.TryGetProperty("id", out var idProp)
+                    ? (idProp.ValueKind == JsonValueKind.String ? idProp.GetString() ?? "" : idProp.GetRawText())
+                    : "";
                 string chTitle = el.TryGetProperty("title", out var titleProp) ? titleProp.GetString() ?? "" : "";
                 if (string.IsNullOrEmpty(chapterId)) continue;
                 if (string.IsNullOrWhiteSpace(chTitle)) chTitle = $"Chapter {chapters.Count + 1}";

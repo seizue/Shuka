@@ -117,6 +117,7 @@ public class UukanshuAdapter : ISiteAdapter
                 Title = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim())
             })
             .DistinctBy(x => x.ChId)
+            .OrderBy(x => int.Parse(x.ChId))
             .Select((x, i) => new ChapterRef(
                 $"https://uukanshu.cc/book/{bookId}/{x.ChId}.html",
                 string.IsNullOrWhiteSpace(x.Title) ? $"Chapter {i + 1}" : x.Title))

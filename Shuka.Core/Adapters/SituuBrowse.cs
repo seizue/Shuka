@@ -30,7 +30,7 @@ public class SituuBrowse : IBrowsableAdapter
             : $"https://www.situu.cc/yanqing/index_{page}.html";
 
     public string GetSearchUrl(string query, int page = 1) =>
-        "https://www.situu.cc/modules/article/search.php";
+        $"https://www.situu.cc/modules/article/search.php?searchkey={AdapterHelpers.EncodeGbkFormValue(query)}&page={page}";
 
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {

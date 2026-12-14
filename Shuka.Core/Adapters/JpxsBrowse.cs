@@ -51,7 +51,7 @@ public class JpxsBrowse : IBrowsableAdapter
             : $"https://jpxs123.com/{category}/index_{page}.html";
 
     public string GetSearchUrl(string query, int page = 1) =>
-        "https://jpxs123.com/e/search/indexsearch.php";
+        $"https://jpxs123.com/e/search/indexsearch.php?keyboard={AdapterHelpers.EncodeGbkFormValue(query)}&show=title&classid=0&page={page}";
 
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {

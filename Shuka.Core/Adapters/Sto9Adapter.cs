@@ -127,6 +127,7 @@ public class Sto9Adapter : ISiteAdapter
                 Title     = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim())
             })
             .DistinctBy(x => x.ChapterId)
+            .OrderBy(x => int.Parse(x.ChapterId))
             .Select((x, i) => new ChapterRef(
                 $"https://sto9.com/txt/{bookId}/{x.ChapterId}.html",
                 string.IsNullOrWhiteSpace(x.Title) ? $"Chapter {i + 1}" : x.Title))

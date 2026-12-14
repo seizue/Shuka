@@ -33,7 +33,7 @@ public class FushuwBrowse : IBrowsableAdapter
             : $"https://m.fushuw.org/bzremenmonth/index_{page}.html";
 
     public string GetSearchUrl(string query, int page = 1) =>
-        "https://m.fushuw.org/e/search/indexsearch.php";
+        $"https://m.fushuw.org/e/search/indexsearch.php?keyboard={AdapterHelpers.EncodeGbkFormValue(query)}&show=title&classid=0&page={page}";
 
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {

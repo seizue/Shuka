@@ -27,12 +27,12 @@ public class ZhenhunBrowse : IBrowsableAdapter
 
     public string GetRecentUrl(int page = 1) =>
         page == 1
-            ? "https://www.zhenhunxiaoshuo.com/"
-            : $"https://www.zhenhunxiaoshuo.com/paihangbang/{page}.html";
+            ? "https://www.zhenhunxiaoshuo.com/newbook/"
+            : $"https://www.zhenhunxiaoshuo.com/newbook/{page}.html";
 
     public string GetPopularUrl(int page = 1) =>
         page == 1
-            ? "https://www.zhenhunxiaoshuo.com/"
+            ? "https://www.zhenhunxiaoshuo.com/paihangbang/"
             : $"https://www.zhenhunxiaoshuo.com/paihangbang/{page}.html";
 
     public string GetSearchUrl(string query, int page = 1) =>

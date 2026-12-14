@@ -10,7 +10,7 @@ namespace Shuka.Core.Adapters;
 /// Recent:  https://www.dmxs.org/news_last/                    (page 1)
 ///          https://www.dmxs.org/news_last/index_{page}.html   (page 2+)
 /// Popular: https://www.dmxs.org/  (homepage hot section — popular requires login, use homepage)
-/// Search:  https://www.dmxs.org/e/search/index.php?searchword={query}&amp;page={page}
+/// Search:  https://www.dmxs.org/e/search/indexsearch.php?keyboard={query}&amp;show=title&amp;classid=0&amp;page={page}  (ECMS, GBK-encoded)
 ///
 /// Book URLs: https://www.dmxs.org/{category}/{id}.html
 /// No Cloudflare protection.
@@ -43,7 +43,7 @@ public class DmxsBrowse : IBrowsableAdapter
     ];
 
     public string GetSearchUrl(string query, int page = 1) =>
-        "https://www.dmxs.org/e/search/indexsearch.php";
+        $"https://www.dmxs.org/e/search/indexsearch.php?keyboard={AdapterHelpers.EncodeGbkFormValue(query)}&show=title&classid=0&page={page}";
 
     public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
     {

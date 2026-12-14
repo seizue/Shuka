@@ -118,9 +118,17 @@ public class FushuwAdapter : ISiteAdapter
         {
             chapters = optionMatches
                 .Cast<Match>()
-                .Select((m, i) => new ChapterRef(
-                    "https://m.fushuw.org" + m.Groups[1].Value,
-                    $"第{i + 1}章"))
+                .Select((m, i) =>
+                {
+                    // Derive the chapter number from the page index embedded in the URL
+                    // (/wucpxiang/58365_0.html → page 0 → 第1章); only fall back to the
+                    // list position if the URL carries no page number.
+                    var pm = Regex.Match(m.Groups[1].Value, @"_(\d+)\.html");
+                    int page = pm.Success && int.TryParse(pm.Groups[1].Value, out int n) ? n : i;
+                    return new ChapterRef(
+                        "https://m.fushuw.org" + m.Groups[1].Value,
+                        $"第{page + 1}章");
+                })
                 .ToList();
             // Update totalChapters from options count if extraction succeeded
             if (totalChapters == 1) totalChapters = chapters.Count;
