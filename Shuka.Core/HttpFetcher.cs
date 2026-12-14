@@ -66,7 +66,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 // Inject any cookies from a previous WebView/CF bypass session for this host.
                 // This allows bot-checked sites (e.g. noveldex.io) to be fetched via fast
                 // HttpClient after the first WebView challenge establishes the session.
-                string? bypassCookies = _cfBypass?.GetCookies(uri.Host);
+                string? bypassCookies = _cfBypass is not null ? await _cfBypass.GetCookiesAsync(uri.Host, ct) : null;
                 if (!string.IsNullOrEmpty(bypassCookies))
                     req.Headers.TryAddWithoutValidation("Cookie", bypassCookies);
 
@@ -202,7 +202,7 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
                 var uri = new Uri(url);
                 req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
 
-                string? bypassCookies = _cfBypass?.GetCookies(uri.Host);
+                string? bypassCookies = _cfBypass is not null ? await _cfBypass.GetCookiesAsync(uri.Host, ct) : null;
                 if (!string.IsNullOrEmpty(bypassCookies))
                     req.Headers.TryAddWithoutValidation("Cookie", bypassCookies);
 
@@ -283,6 +283,9 @@ public interface ICloudflareBypass
     /// Returns the current cookies stored for the given host (e.g. "noveldex.io")
     /// as a single Cookie header value string, e.g. "cf_clearance=abc; __cf_bm=xyz".
     /// Returns null if no cookies are available.
+    ///
+    /// Async so platforms whose cookie lookup is asynchronous (e.g. Playwright on
+    /// Windows) do not block the request pipeline with a sync-over-async wait.
     /// </summary>
-    string? GetCookies(string host);
+    Task<string?> GetCookiesAsync(string host, CancellationToken ct = default);
 }

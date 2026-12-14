@@ -244,13 +244,13 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// is stored here and reused by HttpFetcher for all subsequent direct requests,
     /// eliminating the need to spin up a WebView for every chapter fetch.
     /// </summary>
-    public string? GetCookies(string host)
+    public Task<string?> GetCookiesAsync(string host, CancellationToken ct = default)
     {
 #if ANDROID
         try
         {
             var cm = global::Android.Webkit.CookieManager.Instance;
-            if (cm == null) return null;
+            if (cm == null) return Task.FromResult<string?>(null);
 
             // Try full origin with and without trailing slash
             string? cookies = cm.GetCookie($"https://{host}/") ?? cm.GetCookie($"https://{host}");
@@ -264,12 +264,12 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 cookies = cm.GetCookie($"https://{altHost}/") ?? cm.GetCookie($"https://{altHost}");
             }
 
-            if (string.IsNullOrWhiteSpace(cookies)) return null;
-            return cookies;
+            if (string.IsNullOrWhiteSpace(cookies)) return Task.FromResult<string?>(null);
+            return Task.FromResult<string?>(cookies);
         }
-        catch { return null; }
+        catch { return Task.FromResult<string?>(null); }
 #else
-        return null;
+        return Task.FromResult<string?>(null);
 #endif
     }
 

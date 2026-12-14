@@ -30,10 +30,10 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         _defaultLog = defaultLog;
     }
 
-    // ── ICloudflareBypass explicit implementation — GetCookies ────────────────
+    // ── ICloudflareBypass explicit implementation — GetCookiesAsync ───────────
 
     /// <inheritdoc/>
-    public string? GetCookies(string host)
+    public async Task<string?> GetCookiesAsync(string host, CancellationToken ct = default)
     {
         // On Windows, Playwright maintains cookies in its browser profile directory.
         // We read them from the active context so HttpFetcher can inject them.
@@ -42,8 +42,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
 
         try
         {
-            var cookies = ctx.CookiesAsync(new[] { $"https://{host}" })
-                             .GetAwaiter().GetResult();
+            var cookies = await ctx.CookiesAsync(new[] { $"https://{host}" }).ConfigureAwait(false);
             if (cookies == null || cookies.Count == 0) return null;
             return string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
         }
@@ -670,7 +669,9 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 ? "[cloudflare] Installing browser (first run)..."
                 : $"[cloudflare] Updating browser ({installed} → {version})...");
 
-            int exit = Microsoft.Playwright.Program.Main(["install", "chromium"]);
+            // The install command is a long, synchronous CLI call (can take minutes).
+            // Run it on the thread pool so it never blocks the async fetch pipeline.
+            int exit = await Task.Run(() => Microsoft.Playwright.Program.Main(["install", "chromium"])).ConfigureAwait(false);
             if (exit != 0)
             {
                 // Install failed — check if a bundled/cached browser is already present.

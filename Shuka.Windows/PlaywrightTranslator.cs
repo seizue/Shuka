@@ -82,7 +82,9 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             }
             catch (PlaywrightException ex) when (ex.Message.Contains("Executable doesn't exist") || ex.Message.Contains("install"))
             {
-                Microsoft.Playwright.Program.Main(new[] { "install", "chromium" });
+                // Program.Main runs the CLI synchronously and can take minutes on first run —
+                // run it on the thread pool so it never blocks the async translation pipeline.
+                await Task.Run(() => Microsoft.Playwright.Program.Main(new[] { "install", "chromium" })).ConfigureAwait(false);
                 _browser = await _playwright.Chromium.LaunchAsync(launchOptions);
             }
         }
@@ -436,15 +438,29 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (_disposed) return;
-        _disposed = true;
-        try { if (_page    != null) await _page.CloseAsync();    } catch { }
-        try { if (_context != null) await _context.CloseAsync(); } catch { }
-        try { if (_browser != null) await _browser.CloseAsync(); } catch { }
-        _page = null;
-        _context = null;
-        _browser = null;
-        _playwright?.Dispose();
-        _playwright = null;
+        _disposed = true; // reject any new translation immediately
+
+        // Wait for an in-flight TranslateChunkAsync (which holds _pageLock) to finish
+        // before tearing down the browser/page/context it is actively using. Otherwise a
+        // settings change mid-download would close the page out from under it, throwing
+        // ObjectDisposedException inside the running translation.
+        await _pageLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            try { if (_page    != null) await _page.CloseAsync();    } catch { }
+            try { if (_context != null) await _context.CloseAsync(); } catch { }
+            try { if (_browser != null) await _browser.CloseAsync(); } catch { }
+            _page = null;
+            _context = null;
+            _browser = null;
+            _playwright?.Dispose();
+            _playwright = null;
+        }
+        finally
+        {
+            _pageLock.Release();
+        }
+
         _pageLock.Dispose();
     }
 }

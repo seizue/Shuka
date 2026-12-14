@@ -106,11 +106,14 @@ internal sealed class LocalLlamaTranslator : IDisposable
                 ContextSize   = 2048,
                 GpuLayerCount = 0, // CPU-only — works on every Windows machine
             };
-            var weights = LLamaWeights.LoadFromFile(mp);
+            // Loading the (~468MB) GGUF and creating the context are long, synchronous
+            // native calls. Run them on the thread pool so they never block the async
+            // translation/download pipeline (UI freezes / thread starvation).
+            var weights = await Task.Run(() => LLamaWeights.LoadFromFile(mp), ct).ConfigureAwait(false);
             LLamaContext context;
             try
             {
-                context = weights.CreateContext(mp);
+                context = await Task.Run(() => weights.CreateContext(mp), ct).ConfigureAwait(false);
             }
             catch
             {
@@ -249,8 +252,26 @@ internal sealed class LocalLlamaTranslator : IDisposable
         if (_disposed) return;
         _disposed = true;
         Volatile.Write(ref _loaded, false);
-        _context?.Dispose();
-        _weights?.Dispose();
+
+        // Wait for any in-flight model load / inference to finish before freeing the
+        // native weights and context they are actively using. Disposing them mid-inference
+        // (e.g. when settings change during a download) would throw ObjectDisposedException
+        // or crash inside the native LLama backend.
+        _loadLock.Wait();
+        _inferLock.Wait();
+        try
+        {
+            _context?.Dispose();
+            _weights?.Dispose();
+            _context = null;
+            _weights = null;
+        }
+        finally
+        {
+            _inferLock.Release();
+            _loadLock.Release();
+        }
+
         _inferLock.Dispose();
         _loadLock.Dispose();
     }
