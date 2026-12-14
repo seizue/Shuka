@@ -1260,14 +1260,15 @@ public partial class SettingsPage : ContentPage
                                 !HistoryService.Instance.Entries.Any(e =>
                                     string.Equals(e.Url, h.Url, StringComparison.OrdinalIgnoreCase)))
                     .ToList();
-                foreach (var entry in toAdd)
-                {
-                    // Covers are restored separately below; resolve availability then
-                    MainThread.BeginInvokeOnMainThread(() => HistoryService.Instance.Entries.Insert(0, entry));
-                    histAdded++;
-                }
                 if (toAdd.Count > 0)
                 {
+                    // Bulk-add with a single Reset notification instead of one Insert per entry,
+                    // which posted thousands of UI dispatches and caused an ANR on large backups.
+                    // Covers are restored separately below.
+                    await MainThread.InvokeOnMainThreadAsync(
+                        () => HistoryService.Instance.Entries.AddRange(toAdd));
+                    histAdded = toAdd.Count;
+
                     await HistoryService.Instance.UnDismissRangeAsync(toAdd);
                     await HistoryService.Instance.SaveAsync();
                 }
