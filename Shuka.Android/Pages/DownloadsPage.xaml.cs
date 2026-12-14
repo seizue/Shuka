@@ -39,11 +39,6 @@ public partial class DownloadsPage : ContentPage
 
         _activeCategory = (DownloadCategory)Preferences.Default.Get(PrefKeyLastCategory, (int)DownloadCategory.Queued);
 
-        DownloadManager.Instance.Downloads.CollectionChanged += OnCollectionChanged;
-
-        foreach (var item in DownloadManager.Instance.Downloads)
-            item.PropertyChanged += OnItemPropertyChanged;
-
         // Apply initial selector UI
         UpdateCategorySelectorUI(_activeCategory);
         RefreshUI(immediate: true);
@@ -53,6 +48,7 @@ public partial class DownloadsPage : ContentPage
     {
         base.OnAppearing();
         _isVisible = true;
+        SubscribeDownloadEvents();
         MainActivity.Instance?.SetTabBarVisible(true);
 
         UpdateCategorySelectorUI(_activeCategory);
@@ -122,9 +118,28 @@ public partial class DownloadsPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+        UnsubscribeDownloadEvents();
     }
 
     // ── Collection / Property Changes ──────────────────────────────────────────
+
+    // DownloadManager is a process-scoped singleton, so we subscribe only while the page is
+    // visible and release on OnDisappearing — otherwise every page instance created by a
+    // recreated AppShell (Activity recreation) stays pinned by the singleton.
+    private void SubscribeDownloadEvents()
+    {
+        UnsubscribeDownloadEvents();
+        DownloadManager.Instance.Downloads.CollectionChanged += OnCollectionChanged;
+        foreach (var item in DownloadManager.Instance.Downloads)
+            item.PropertyChanged += OnItemPropertyChanged;
+    }
+
+    private void UnsubscribeDownloadEvents()
+    {
+        DownloadManager.Instance.Downloads.CollectionChanged -= OnCollectionChanged;
+        foreach (var item in DownloadManager.Instance.Downloads)
+            item.PropertyChanged -= OnItemPropertyChanged;
+    }
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {

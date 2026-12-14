@@ -54,8 +54,6 @@ public partial class MainPage : ContentPage
         _sourcesController = new DiscoverSourcesController(this);
         _searchController = new DiscoverSearchController(this, _discoverService, _sourcesController);
 
-        SourceStatusService.Instance.StatusUpdated += OnSourceStatusUpdated;
-        BookmarkService.Instance.BookmarksChanged += OnBookmarksChanged;
         UpdateBookmarksBadge();
 
         WireEntryHandlers();
@@ -114,6 +112,13 @@ public partial class MainPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        // Re-subscribe only while visible: the services are process-scoped singletons, so a
+        // constructor subscription would pin this page — and every page created by a
+        // recreated AppShell (Activity recreation) — for the app's lifetime.
+        SourceStatusService.Instance.StatusUpdated -= OnSourceStatusUpdated;
+        SourceStatusService.Instance.StatusUpdated += OnSourceStatusUpdated;
+        BookmarkService.Instance.BookmarksChanged -= OnBookmarksChanged;
+        BookmarkService.Instance.BookmarksChanged += OnBookmarksChanged;
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 0);
 
@@ -162,6 +167,8 @@ public partial class MainPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        SourceStatusService.Instance.StatusUpdated -= OnSourceStatusUpdated;
+        BookmarkService.Instance.BookmarksChanged -= OnBookmarksChanged;
         Preferences.Default.Set("draft_url", UrlEntry.Text ?? "");
         Preferences.Default.Set("draft_cover", CoverEntry.Text ?? "");
         Preferences.Default.Set("draft_chapters", ChaptersEntry.Text ?? "0");

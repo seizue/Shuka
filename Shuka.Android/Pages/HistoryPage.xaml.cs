@@ -47,7 +47,6 @@ public partial class HistoryPage : ContentPage
     public HistoryPage()
     {
         InitializeComponent();
-        HistoryService.Instance.Entries.CollectionChanged += OnCollectionChanged;
 
         // Virtualized cells: the CollectionView creates and recycles HistoryCard instances and
         // assigns each one its HistoryDisplayEntry as BindingContext. The card rebuilds its own
@@ -77,6 +76,11 @@ public partial class HistoryPage : ContentPage
     {
         base.OnAppearing();
         _isVisible = true;
+        // Re-subscribe only while visible: HistoryService is a process-scoped singleton, so
+        // subscribing in the constructor would pin this page — and every page created by a
+        // recreated AppShell (Activity recreation) — for the app's lifetime.
+        HistoryService.Instance.Entries.CollectionChanged -= OnCollectionChanged;
+        HistoryService.Instance.Entries.CollectionChanged += OnCollectionChanged;
         try
         {
             MainActivity.Instance?.SetTabBarVisible(true);
@@ -98,6 +102,7 @@ public partial class HistoryPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+        HistoryService.Instance.Entries.CollectionChanged -= OnCollectionChanged;
 
         if (_isRemoveSheetOpen || _removeSheetTcs != null)
         {
