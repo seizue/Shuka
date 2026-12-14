@@ -48,7 +48,7 @@ public class SituuBrowse : IBrowsableAdapter
         // Pattern 1: structured list items — <li> containing links to books
         var blockPattern = new Regex(
             @"<li[^>]*>([\s\S]*?)</li>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match block in blockPattern.Matches(html))
         {
@@ -56,7 +56,7 @@ public class SituuBrowse : IBrowsableAdapter
 
             var urlM = Regex.Match(content,
                 @"href=[""'](?:https?://(?:www\.)?situu\.cc)?/(\d+_\d+)/?[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!urlM.Success) continue;
 
             string bookId = urlM.Groups[1].Value;
@@ -66,30 +66,30 @@ public class SituuBrowse : IBrowsableAdapter
 
             // Title
             string title = "";
-            var titleM = Regex.Match(content, @"title=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+            var titleM = Regex.Match(content, @"title=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (titleM.Success) title = System.Net.WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
             if (string.IsNullOrWhiteSpace(title))
             {
-                var altM = Regex.Match(content, @"alt=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+                var altM = Regex.Match(content, @"alt=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (altM.Success) title = System.Net.WebUtility.HtmlDecode(altM.Groups[1].Value.Trim());
             }
             if (string.IsNullOrWhiteSpace(title))
             {
-                var h2M = Regex.Match(content, @"<h2[^>]*>([^<]+)</h2>", RegexOptions.IgnoreCase);
+                var h2M = Regex.Match(content, @"<h2[^>]*>([^<]+)</h2>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (h2M.Success) title = System.Net.WebUtility.HtmlDecode(h2M.Groups[1].Value.Trim());
             }
             if (string.IsNullOrWhiteSpace(title))
             {
-                var aTextM = Regex.Match(content, @"<a[^>]*>([^<]+)</a>", RegexOptions.IgnoreCase);
+                var aTextM = Regex.Match(content, @"<a[^>]*>([^<]+)</a>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (aTextM.Success) title = System.Net.WebUtility.HtmlDecode(aTextM.Groups[1].Value.Trim());
             }
             if (string.IsNullOrWhiteSpace(title)) continue;
 
-            title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读).*$", "").Trim();
+            title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读).*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
             // Cover
             string? cover = null;
-            var imgM = Regex.Match(content, @"<img[^>]+src=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+            var imgM = Regex.Match(content, @"<img[^>]+src=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (imgM.Success) cover = imgM.Groups[1].Value.Trim();
             if (cover != null && !cover.StartsWith("http"))
             {
@@ -106,10 +106,10 @@ public class SituuBrowse : IBrowsableAdapter
 
             // Author
             string? author = null;
-            var authM = Regex.Match(content, @"class=[""']pop-intro[""'][^>]*>([^<]+)</span>", RegexOptions.IgnoreCase);
+            var authM = Regex.Match(content, @"class=[""']pop-intro[""'][^>]*>([^<]+)</span>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!authM.Success)
             {
-                authM = Regex.Match(content, @"<span class=""pop-intro"">([^<]+)</span>", RegexOptions.IgnoreCase);
+                authM = Regex.Match(content, @"<span class=""pop-intro"">([^<]+)</span>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             }
             if (authM.Success)
             {
@@ -125,13 +125,13 @@ public class SituuBrowse : IBrowsableAdapter
             }
             if (string.IsNullOrWhiteSpace(author))
             {
-                var authText = Regex.Match(content, @"(?:作者|intro)[：:]\s*([^\s<,，\n]+)", RegexOptions.IgnoreCase);
+                var authText = Regex.Match(content, @"(?:作者|intro)[：:]\s*([^\s<,，\n]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (authText.Success) author = authText.Groups[1].Value.Trim();
             }
 
             // Description
             string? desc = null;
-            var descM = Regex.Match(content, @"<p[^>]*class=""[^""]*(?:desc|intro|summary)[^""]*""[^>]*>([^<]{10,})</p>", RegexOptions.IgnoreCase);
+            var descM = Regex.Match(content, @"<p[^>]*class=""[^""]*(?:desc|intro|summary)[^""]*""[^>]*>([^<]{10,})</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (descM.Success) desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
 
             var chMeta = ExtractChapterMeta(content);
@@ -143,7 +143,7 @@ public class SituuBrowse : IBrowsableAdapter
         {
             var linkPattern = new Regex(
                 @"href=[""'](?:https?://(?:www\.)?situu\.cc)?/(\d+_\d+)/?[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             foreach (Match m in linkPattern.Matches(html))
             {
                 string bookId = m.Groups[1].Value;
@@ -164,7 +164,7 @@ public class SituuBrowse : IBrowsableAdapter
         // Pagination
         bool hasNext = html.Contains("下一页") || html.Contains("Next");
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
@@ -172,10 +172,10 @@ public class SituuBrowse : IBrowsableAdapter
 
     private static (int? count, string? text) ExtractChapterMeta(string window)
     {
-        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount) && cnCount > 0)
             return (cnCount, $"{cnCount} ch");
-        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.IgnoreCase);
+        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (en.Success && int.TryParse(en.Groups[1].Value, out int enCount) && enCount > 0)
             return (enCount, $"{enCount} ch");
         return (null, null);

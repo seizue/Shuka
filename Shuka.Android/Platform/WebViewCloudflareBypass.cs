@@ -2,6 +2,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Platform;
 
@@ -311,7 +312,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         {
             // Noveldex chapter pages: reuse a persistent WebView to avoid memory accumulation
             bool isNoveldexChapter = Regex.IsMatch(url,
-                @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase);
+                @"noveldex\.io/series/.+/chapter/\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
             // 69shuba and shubaow pages (both index and chapters): also reuse a persistent WebView.
             // Keeping a persistent WebView preserves the Cloudflare clearance session between the index page
@@ -417,7 +419,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
                 string referer = $"{uri.Scheme}://{uri.Host}/";
-                var bookIdMatch = System.Text.RegularExpressions.Regex.Match(currentUrl, @"/txt/(\d+)/");
+                var bookIdMatch = System.Text.RegularExpressions.Regex.Match(currentUrl, @"/txt/(\d+)/", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 if (bookIdMatch.Success)
                     referer = $"{uri.Scheme}://{uri.Host}/book/{bookIdMatch.Groups[1].Value}/";
                 req.Headers.TryAddWithoutValidation("Referer", referer);
@@ -678,7 +680,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 {
                     // Noveldex-only: wait for Next.js SPA hydration and extract chapter text
                     bool isNoveldex = Regex.IsMatch(url,
-                        @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase);
+                        @"noveldex\.io/series/.+/chapter/\d+",
+                        RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                     if (isNoveldex)
                     {
                         await WaitForNoveldexChapterAsync(_persistentWebView, ct);
@@ -694,8 +697,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     // 69shuba-only: wait for server-rendered content to appear.
                     // For chapters, wait for .txtnav. For book index, wait for chapter links or book title.
                     bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
-                    bool is69shubaChapter = is69shuba && (url.Contains("/txt/") || Regex.IsMatch(url, @"/txt/\d+/\d+"));
-                    bool is69shubaIndex = is69shuba && (url.Contains("/book/") || Regex.IsMatch(url, @"/book/\d+"));
+                    bool is69shubaChapter = is69shuba && (url.Contains("/txt/") || Regex.IsMatch(url, @"/txt/\d+/\d+", RegexOptions.Compiled, AdapterHelpers.RegexTimeout));
+                    bool is69shubaIndex = is69shuba && (url.Contains("/book/") || Regex.IsMatch(url, @"/book/\d+", RegexOptions.Compiled, AdapterHelpers.RegexTimeout));
 
                     if (is69shubaChapter && (string.IsNullOrEmpty(html) || !html.Contains("txtnav", StringComparison.OrdinalIgnoreCase)))
                     {
@@ -730,7 +733,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                              h.Contains("class=\"catalog\"", StringComparison.OrdinalIgnoreCase) ||
                              h.Contains("mu_contain", StringComparison.OrdinalIgnoreCase));
 
-                        bool isCatalogUrl = Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase);
+                        bool isCatalogUrl = Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                         bool needsWait = string.IsNullOrEmpty(html) ||
                                          (!html.Contains("/txt/", StringComparison.OrdinalIgnoreCase) &&
                                           !html.Contains("bookname", StringComparison.OrdinalIgnoreCase)) ||
@@ -970,7 +973,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 }
 
                 // For noveldex.io chapter pages, wait for paragraph/prose content to appear (Next.js hydration)
-                if (!timedOut && Regex.IsMatch(url, @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.IgnoreCase))
+                if (!timedOut && Regex.IsMatch(url, @"noveldex\.io/series/.+/chapter/\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
                 {
                     await WaitForNoveldexChapterAsync(webView, ct);
                     ct.ThrowIfCancellationRequested();
@@ -993,7 +996,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
 
                 // For czbooks index pages, also wait for chapter links to render
                 if (!timedOut && url.Contains("czbooks.net/n/") &&
-                    !Regex.IsMatch(url, @"czbooks\.net/n/[^/]+/[^/]+"))
+                    !Regex.IsMatch(url, @"czbooks\.net/n/[^/]+/[^/]+", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 {
                     await WaitForCzBooksChaptersAsync(webView, ct);
                     ct.ThrowIfCancellationRequested();

@@ -882,7 +882,7 @@ public class BookService : IDisposable
             CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     private static readonly Regex TitleDelimiterRegex =
-        new(@"===\s*TITLE\s*===", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        new(@"===\s*TITLE\s*===", RegexOptions.IgnoreCase | RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     /// <summary>
     /// Translates a chapter's title and body in a single call, falling back to a separate
@@ -1097,12 +1097,12 @@ public class BookService : IDisposable
 
     private static string? TryExtractCover(string html, string baseUrl)
     {
-        var og = Regex.Match(html, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+        var og = Regex.Match(html, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!og.Success)
-            og = Regex.Match(html, @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']", RegexOptions.IgnoreCase);
+            og = Regex.Match(html, @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (og.Success) return og.Groups[1].Value.Trim();
 
-        var img = Regex.Match(html, @"<img[^>]+src=[""']([^""']+cover[^""']*)[""']", RegexOptions.IgnoreCase);
+        var img = Regex.Match(html, @"<img[^>]+src=[""']([^""']+cover[^""']*)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (img.Success)
         {
             string src = img.Groups[1].Value.Trim();
@@ -1120,13 +1120,15 @@ public class BookService : IDisposable
         // quanben.io CDN: img.c0m.io/quanben.io/upload/thumbnail/...
         var cdnM = Regex.Match(html,
             @"src=[""'](https?://img\.c0m\.io/[^""']+)[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (cdnM.Success) return cdnM.Groups[1].Value.Trim();
 
         // Any absolute img src that looks like an image file
         var imgM = Regex.Match(html,
             @"<img[^>]+src=[""'](https?://[^""']+\.(?:jpg|jpeg|png|webp|gif))[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (imgM.Success) return imgM.Groups[1].Value.Trim();
 
         return null;

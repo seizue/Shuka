@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka;
 
@@ -33,10 +34,10 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
     private bool     _isProbingGoogle;
 
     private static readonly Regex SignificantChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled);
+        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     private static readonly Regex AnyChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled);
+        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     public WindowsTranslator(TranslatorSettings settings, Translator googleFallback)
     {

@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Core;
 
@@ -211,7 +212,7 @@ public static class EpubBuilder
             return $"Chapter {idx}";
 
         // Bare number (e.g. the site title was just "3") — replace with "Chapter N"
-        if (System.Text.RegularExpressions.Regex.IsMatch(chTitle.Trim(), @"^\d+$"))
+        if (System.Text.RegularExpressions.Regex.IsMatch(chTitle.Trim(), @"^\d+$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return $"Chapter {idx}";
 
         return chTitle;

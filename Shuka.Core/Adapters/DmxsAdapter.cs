@@ -31,8 +31,8 @@ public class DmxsAdapter : ISiteAdapter
         // If user pastes a chapter URL, redirect to the index page.
         // Chapter: /view/{classId}-{bookId}-{num}.html
         var chapterM = Regex.Match(url,
-            @"https?://(?:www\.)?dmxs\.org/view/(\d+)-(\d+)-\d+\.html",
-            RegexOptions.IgnoreCase);
+            @"^https?://(?:www\.)?dmxs\.org/view/(\d+)-(\d+)-\d+\.html(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (chapterM.Success)
         {
             // We need the category slug — fall back to a generic lookup via the
@@ -44,8 +44,8 @@ public class DmxsAdapter : ISiteAdapter
 
         // Strip query/fragment from index URL
         var indexM = Regex.Match(url,
-            @"(https?://(?:www\.)?dmxs\.org/[^/?#]+/\d+\.html)",
-            RegexOptions.IgnoreCase);
+            @"^(https?://(?:www\.)?dmxs\.org/[^/?#]+/\d+\.html)(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return indexM.Success ? indexM.Groups[1].Value : url;
     }
 
@@ -54,19 +54,20 @@ public class DmxsAdapter : ISiteAdapter
         // ── Title ─────────────────────────────────────────────────────────────
         // <h1> or <title> before the first pipe/dash
         string title = Regex.Match(html, @"<h1[^>]*>\s*([^<]+?)\s*</h1>",
-            RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
             title = Regex.Match(html, @"<title[^>]*>([^<|_–-]+)",
-                RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
 
         // ── Author ────────────────────────────────────────────────────────────
         // Pattern: 作者：<a ...>name</a>  or  作者：name
         string author = "Unknown";
         var am = Regex.Match(html,
             @"作者[：:]\s*<a[^>]*>([^<]+)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (!am.Success)
-            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)");
+            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // ── Chapter list ──────────────────────────────────────────────────────
@@ -74,7 +75,8 @@ public class DmxsAdapter : ISiteAdapter
         // or relative:     href="/view/11-1840-5.html"
         var chapterMatches = Regex.Matches(html,
             @"href=[""'](?:https?://(?:www\.)?dmxs\.org)?/view/(\d+)-(\d+)-(\d+)\.html[""'][^>]*>([^<]*)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         var chapters = chapterMatches
             .Cast<Match>()
@@ -103,11 +105,11 @@ public class DmxsAdapter : ISiteAdapter
     public List<string> ExtractChapterText(string html)
     {
         // Remove noise blocks (scripts/styles and global chrome — body text still lives in read_chapterDetail)
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Current dmxs layout: prose is only inside .read_chapterDetail (between title/tags/nav and 推荐阅读).
         // Prefer a match that ends at the paging block so we never swallow .hotlist / .newpageNav.
@@ -121,7 +123,7 @@ public class DmxsAdapter : ISiteAdapter
                 @"<article[^>]*>([\s\S]*?)</article>",
             })
             {
-                var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+                var m = Regex.Match(html, pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (m.Success && m.Groups[1].Value.Length > 100)
                 {
                     content = m.Groups[1].Value;
@@ -139,7 +141,7 @@ public class DmxsAdapter : ISiteAdapter
             if (trimmed.Length == 0 || IsDmxsNoiseLine(trimmed))
                 continue;
             // Novel body: keep CJK lines (translator joins with \n in BookService).
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(trimmed);
         }
 
@@ -156,11 +158,12 @@ public class DmxsAdapter : ISiteAdapter
 
         var anchored = Regex.Match(html,
             open + @"([\s\S]*?)</div>\s*<div[^>]+class\s*=\s*[""'][^""']*\b(?:pageNav|newpageNav)\b",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (anchored.Success && anchored.Groups[1].Length > 20)
             return anchored.Groups[1].Value;
 
-        var loose = Regex.Match(html, open + @"([\s\S]*?)</div>", RegexOptions.IgnoreCase);
+        var loose = Regex.Match(html, open + @"([\s\S]*?)</div>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (loose.Success && loose.Groups[1].Length > 20)
             return loose.Groups[1].Value;
 
@@ -172,14 +175,14 @@ public class DmxsAdapter : ISiteAdapter
     /// </summary>
     private static IEnumerable<string> SplitParagraphs(string htmlFragment)
     {
-        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.IgnoreCase);
+        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (matches.Count > 0)
         {
             foreach (Match m in matches)
             {
                 string chunk = m.Groups[1].Value;
-                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-                chunk = Regex.Replace(chunk, @"<[^>]+>", "");
+                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+                chunk = Regex.Replace(chunk, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 chunk = System.Net.WebUtility.HtmlDecode(chunk);
                 foreach (var line in chunk.Split('\n'))
                 {
@@ -191,9 +194,9 @@ public class DmxsAdapter : ISiteAdapter
             yield break;
         }
 
-        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<[^>]+>", "");
+        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         legacy = System.Net.WebUtility.HtmlDecode(legacy);
         foreach (var line in legacy.Split('\n'))
         {
@@ -215,10 +218,11 @@ public class DmxsAdapter : ISiteAdapter
         // Chapter pager, TOC, site promos (English strings help when UI was translated with the body)
         if (Regex.IsMatch(t,
                 @"(返回目录|下一章|尾章|回目录|章节目录|推荐阅读|Sign\s*up\s*to\s*log\s*in|Danmei\s+novel|Back\s+to\s+Table\s+of\s+Contents|Next\s+Chapter|End\s+Table)",
-                RegexOptions.IgnoreCase))
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout))
             return true;
 
-        if (Regex.IsMatch(t, @"^\d+/\d+$"))
+        if (Regex.IsMatch(t, @"^\d+/\d+$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
 
         return false;

@@ -17,27 +17,28 @@ public class CzBooksAdapter : ISiteAdapter
     {
         if (!url.StartsWith("http")) url = "https://" + url;
         // Strip any trailing chapter path — keep only /n/{bookId}
-        var m = Regex.Match(url, @"(https?://czbooks\.net/n/[^/?#]+)(?:[/?#].*)?$", RegexOptions.IgnoreCase);
+        var m = Regex.Match(url, @"^(https?://(?:www\.)?czbooks\.net/n/[^/?#]+)(?:[/?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return m.Success ? m.Groups[1].Value : url;
     }
 
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
         // ── Title ────────────────────────────────────────────────────────────
-        string title = Regex.Match(html, @"《([^》]+)》").Groups[1].Value.Trim();
+        string title = Regex.Match(html, @"《([^》]+)》", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
-            title = Regex.Match(html, @"<title[^>]*>([^<|]+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            title = Regex.Match(html, @"<title[^>]*>([^<|]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
-            title = Regex.Match(indexUrl, @"/n/([^/?#]+)").Groups[1].Value;
+            title = Regex.Match(indexUrl, @"/n/([^/?#]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         // ── Author ───────────────────────────────────────────────────────────
         string author = "Unknown";
-        var am = Regex.Match(html, @"作者[：:\s]*<[^>]+>([^<]+)<", RegexOptions.IgnoreCase);
-        if (!am.Success) am = Regex.Match(html, @"作者[：:\s]+([^\s<\n,，]+)");
+        var am = Regex.Match(html, @"作者[：:\s]*<[^>]+>([^<]+)<", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (!am.Success) am = Regex.Match(html, @"作者[：:\s]+([^\s<\n,，]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // ── Chapter list ─────────────────────────────────────────────────────
-        string bookId = Regex.Match(indexUrl, @"/n/([^/?#]+)").Groups[1].Value;
+        string bookId = Regex.Match(indexUrl, @"/n/([^/?#]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         var chapters = ParseChapterList(html, bookId);
 
@@ -45,7 +46,8 @@ public class CzBooksAdapter : ISiteAdapter
         string? cover = null;
         var imgM = Regex.Match(html,
             @"<img[^>]+src=[""'](https?://(?:img\.)?czbooks\.net/[^""']+)[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (imgM.Success) cover = imgM.Groups[1].Value;
 
         if (cover == null)
@@ -62,7 +64,8 @@ public class CzBooksAdapter : ISiteAdapter
         // Matches: href="/n/abc123/xyz456" or href="https://czbooks.net/n/abc123/xyz456"
         var pattern1 = new Regex(
             @"href=[""'](?:https?://czbooks\.net)?/n/" + Regex.Escape(bookId) + @"/([^""'/?#\s]+)[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         var matches1 = pattern1.Matches(html);
         if (matches1.Count > 0)
@@ -91,7 +94,8 @@ public class CzBooksAdapter : ISiteAdapter
         {
             var pattern2 = new Regex(
                 @"href=[""'][^""']*(/n/" + Regex.Escape(bookId) + @"/([^""'?]+))\?chapterNumber=(\d+)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
 
             results = pattern2.Matches(html)
                 .Cast<Match>()
@@ -112,7 +116,8 @@ public class CzBooksAdapter : ISiteAdapter
         {
             var pattern3 = new Regex(
                 @"href=[""'](?:https?://czbooks\.net)?(/n/" + Regex.Escape(bookId) + @"/[^""'/?#\s]+)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
 
             int num = 1;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -146,7 +151,7 @@ public class CzBooksAdapter : ISiteAdapter
 
         string innerText = html.Substring(tagEnd + 1, closeTag - tagEnd - 1);
         // Strip any nested tags
-        innerText = Regex.Replace(innerText, @"<[^>]+>", "").Trim();
+        innerText = Regex.Replace(innerText, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
         innerText = System.Net.WebUtility.HtmlDecode(innerText);
 
         return string.IsNullOrWhiteSpace(innerText) ? null : innerText;
@@ -155,11 +160,11 @@ public class CzBooksAdapter : ISiteAdapter
     public List<string> ExtractChapterText(string html)
     {
         // Remove noise
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Try known content containers in priority order
         string? content = null;
@@ -187,9 +192,9 @@ public class CzBooksAdapter : ISiteAdapter
         content ??= html;
 
         // Strip remaining tags and decode entities
-        content = Regex.Replace(content, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<p[^>]*>",  "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<[^>]+>",   "");
+        content = Regex.Replace(content, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<p[^>]*>",  "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<[^>]+>",   "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         content = System.Net.WebUtility.HtmlDecode(content);
 
         var result = new List<string>();
@@ -197,7 +202,7 @@ public class CzBooksAdapter : ISiteAdapter
         {
             string trimmed = line.Trim().TrimStart('\u3000').Trim();
             // Keep lines that contain CJK characters (Chinese text)
-            if (trimmed.Length > 0 && Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (trimmed.Length > 0 && Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(trimmed);
         }
         return result;

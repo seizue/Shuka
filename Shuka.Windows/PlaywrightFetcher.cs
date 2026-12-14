@@ -240,7 +240,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             // On 69shuba catalog pages (/book/{id}/), ensure the #catalog list has rendered
             // before reading DOM content (avoids capturing only the top 5-chapter preview).
             if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) &&
-                Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.IgnoreCase))
+                Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
                 try
                 {
@@ -628,7 +628,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             // Strip noscript blocks from the serialised DOM before returning
             string raw = await page.ContentAsync();
             string stripped = Regex.Replace(raw, @"<noscript[\s\S]*?</noscript>", "",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
             // Inject the cover URL as an og:image meta so the adapter's HTML
             // parsing can reliably find it regardless of Next.js proxy encoding.

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Shuka.Core.Adapters;
 
 namespace Shuka;
 
@@ -99,7 +100,7 @@ internal static class ReleaseUpdateService
         var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         if (!string.IsNullOrWhiteSpace(info))
         {
-            var match = Regex.Match(info, @"\d+(\.\d+){1,3}");
+            var match = Regex.Match(info, @"\d+(\.\d+){1,3}", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (match.Success &&
                 Version.TryParse(match.Value, out var parsed) &&
                 parsed is not null)

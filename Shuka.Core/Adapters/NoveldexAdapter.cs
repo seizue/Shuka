@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Shuka.Core.Adapters;
@@ -40,7 +41,8 @@ public class NoveldexAdapter : ISiteAdapter
         if (url.Contains("/_next/image", StringComparison.OrdinalIgnoreCase) &&
             url.Contains("url=", StringComparison.OrdinalIgnoreCase))
         {
-            var m = Regex.Match(url, @"[?&]url=([^&]+)", RegexOptions.IgnoreCase);
+            var m = Regex.Match(url, @"[?&]url=([^&]+)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success)
             {
                 string inner = Uri.UnescapeDataString(m.Groups[1].Value);
@@ -61,19 +63,40 @@ public class NoveldexAdapter : ISiteAdapter
             ? "https://noveldex.io/"
             : null;
 
+    // JSON property names to probe inside the __NEXT_DATA__ payload.  Parsed
+    // structurally with JsonDocument rather than regex-scraped out of nested JSON.
+    private static readonly string[] CountPropertyNames =
+        { "totalChapters", "chapterCount", "total_chapters", "chaptersCount" };
+
+    private static readonly string[] GlobalLastChapterPropertyNames =
+        { "globalLastChapter", "lastChapterNumber", "lastChapter", "lastChapterIndex" };
+
+    private static readonly string[] ChapterNumberPropertyNames =
+        { "chapterNumber", "chapter_number", "number" };
+
+    /// <summary>Canonical chapter URL: https://noveldex.io/series/{type}/{slug}/chapter/{num}</summary>
+    private static readonly Regex ChapterUrlRe = new(
+        @"^(?<index>https?://(?:www\.)?noveldex\.io/series/[^/?#]+/[^/?#]+)/chapter/\d+/?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        AdapterHelpers.RegexTimeout);
+
+    /// <summary>Strips any query string or fragment (e.g. ?ref=browse) from a URL.</summary>
+    private static readonly Regex QueryFragmentRe = new(
+        @"[?#].*$",
+        RegexOptions.Compiled,
+        AdapterHelpers.RegexTimeout);
+
     public string NormalizeUrl(string url)
     {
         if (!url.StartsWith("http")) url = "https://" + url;
 
         // Strip ?ref=... or any other query/fragment suffixes first
-        url = Regex.Replace(url, @"[?#].*$", "");
+        url = QueryFragmentRe.Replace(url, "");
 
         // If pasted a chapter URL, redirect to the series index
         // e.g. /series/novel/{slug}/chapter/{num}  →  /series/novel/{slug}
-        var chapterM = Regex.Match(url,
-            @"(https?://noveldex\.io/series/[^/]+/[^/]+)/chapter/\d+",
-            RegexOptions.IgnoreCase);
-        if (chapterM.Success) return chapterM.Groups[1].Value;
+        var chapterM = ChapterUrlRe.Match(url);
+        if (chapterM.Success) return chapterM.Groups["index"].Value;
 
         return url;
     }
@@ -81,18 +104,23 @@ public class NoveldexAdapter : ISiteAdapter
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
         string slug = Regex.Match(indexUrl,
-            @"/series/(?:[^/]+/)*([^/?#]+)/?$", RegexOptions.IgnoreCase).Groups[1].Value;
+            @"/series/(?:[^/]+/)*([^/?#]+)/?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         // Strip the noscript block first — it contains a duplicate "JavaScript Required" h1
         // that would shadow the real title if matched first.
-        string cleanHtml = Regex.Replace(html, @"<noscript[\s\S]*?</noscript>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>",  "", RegexOptions.IgnoreCase);
+        string cleanHtml = Regex.Replace(html, @"<noscript[\s\S]*?</noscript>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<script[\s\S]*?</script>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>",  "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // ── Title ────────────────────────────────────────────────────────────
         // Rendered as <h1 ...>Title</h1> on the series page
         string title = "";
-        var h1 = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.IgnoreCase);
+        var h1 = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+?)\s*</h1>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (h1.Success) title = WebUtility.HtmlDecode(h1.Groups[1].Value.Trim());
 
         if (string.IsNullOrWhiteSpace(title))
@@ -112,7 +140,7 @@ public class NoveldexAdapter : ISiteAdapter
         // <a href="/team/...">Team Name</a>
         var teamM = Regex.Match(cleanHtml,
             @"<a[^>]+href=""/team/[^""]+""[^>]*>\s*([^<]+?)\s*</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (teamM.Success)
             author = WebUtility.HtmlDecode(teamM.Groups[1].Value.Trim());
 
@@ -120,44 +148,39 @@ public class NoveldexAdapter : ISiteAdapter
         // Read total count from __NEXT_DATA__ JSON or page headers/links, and synthesise all URLs 1..N.
         int totalChapters = 0;
 
-        // Strategy 1: Check __NEXT_DATA__ JSON
-        var nextDataM = Regex.Match(html,
-            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
-            RegexOptions.IgnoreCase);
-        if (nextDataM.Success)
+        // Strategy 1: parse the __NEXT_DATA__ payload structurally with JsonDocument
+        // instead of regex-scraping numeric fields out of nested JSON.
+        string? nextDataJson = ExtractNextDataJson(html);
+        JsonElement nextDataRoot = default;
+        bool hasNextData = nextDataJson != null && TryParseJson(nextDataJson, out nextDataRoot);
+        if (hasNextData)
         {
-            string json = nextDataM.Groups[1].Value;
-            var jsonM = Regex.Match(json, @"""(?:totalChapters|chaptersCount|chapterCount|chapters_count|total_chapters|total|count)""\s*:\s*(\d+)");
-            if (jsonM.Success && int.TryParse(jsonM.Groups[1].Value, out int jsonCount) && jsonCount > 0)
-            {
+            if (TryFindFirstInt(nextDataRoot, CountPropertyNames, out int jsonCount) && jsonCount > 0)
                 totalChapters = jsonCount;
-            }
 
             // globalLastChapter is a reliable field that contains the true total even
             // when the chapter list is paginated (the page only renders 100 at a time).
-            var globalLastM = Regex.Match(json, @"""globalLastChapter""\s*:\s*(\d+)");
-            if (globalLastM.Success && int.TryParse(globalLastM.Groups[1].Value, out int globalLast) && globalLast > totalChapters)
+            if (TryFindFirstInt(nextDataRoot, GlobalLastChapterPropertyNames, out int globalLast) && globalLast > totalChapters)
                 totalChapters = globalLast;
 
             // Also check for highest chapter number in JSON
-            foreach (Match m in Regex.Matches(json, @"""(?:number|chapter_number|chapterNum)""\s*:\s*(\d+)"))
-            {
-                if (int.TryParse(m.Groups[1].Value, out int c) && c > totalChapters)
-                    totalChapters = c;
-            }
+            if (TryFindMaxInt(nextDataRoot, ChapterNumberPropertyNames, out int maxNumber) && maxNumber > totalChapters)
+                totalChapters = maxNumber;
         }
 
         // Strategy 1b: globalLastChapter in full HTML (React Flight / RSC payload).
         // This field is injected by noveldex.io even when __NEXT_DATA__ is absent.
         // It always reflects the real total chapter count regardless of pagination.
         {
-            var globalM = Regex.Match(html, @"globalLastChapter[^:]{0,10}:\s*(\d+)");
+            var globalM = Regex.Match(html, @"globalLastChapter[^:]{0,10}:\s*(\d+)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (globalM.Success && int.TryParse(globalM.Groups[1].Value, out int globalLast) && globalLast > totalChapters)
                 totalChapters = globalLast;
         }
 
         // Strategy 2: Find max chapter number from any /chapter/(\d+) links in HTML
-        foreach (Match m in Regex.Matches(html, @"/chapter/(\d+)", RegexOptions.IgnoreCase))
+        foreach (Match m in Regex.Matches(html, @"/chapter/(\d+)",
+                     RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
         {
             if (int.TryParse(m.Groups[1].Value, out int c) && c > totalChapters)
                 totalChapters = c;
@@ -166,7 +189,8 @@ public class NoveldexAdapter : ISiteAdapter
         // Strategy 3: Explicit "Chapters (N)", "Total Chapters: N", or "N Chapters" in HTML
         if (totalChapters == 0)
         {
-            foreach (Match m in Regex.Matches(cleanHtml, @"(\d+)\s*Chapters?|Chapters?\s*\(?\s*(\d+)\s*\)?", RegexOptions.IgnoreCase))
+            foreach (Match m in Regex.Matches(cleanHtml, @"(\d+)\s*Chapters?|Chapters?\s*\(?\s*(\d+)\s*\)?",
+                         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
                 string numStr = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
                 if (int.TryParse(numStr, out int c) && c > totalChapters)
@@ -179,15 +203,18 @@ public class NoveldexAdapter : ISiteAdapter
         var titlePattern = new Regex(
             @"href=[""']/series/(?:[^/""']+/)*" + Regex.Escape(slug) +
             @"/chapter/(\d+)[""'][^>]*>\s*([^<]{2,200}?)\s*</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         foreach (Match m in titlePattern.Matches(html))
         {
             if (!int.TryParse(m.Groups[1].Value, out int num)) continue;
             if (chapterTitles.ContainsKey(num)) continue;
             string ct = WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
-            ct = Regex.Replace(ct, @"^Chapter\s+\d+\s+Chapter\s+\d+\s*[-–—]\s*", "", RegexOptions.IgnoreCase);
-            ct = Regex.Replace(ct, @"^Chapter\s+\d+\s*[-–—]\s*", "", RegexOptions.IgnoreCase).Trim();
+            ct = Regex.Replace(ct, @"^Chapter\s+\d+\s+Chapter\s+\d+\s*[-–—]\s*", "",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+            ct = Regex.Replace(ct, @"^Chapter\s+\d+\s*[-–—]\s*", "",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Trim();
             if (!string.IsNullOrWhiteSpace(ct))
                 chapterTitles[num] = ct;
         }
@@ -214,11 +241,11 @@ public class NoveldexAdapter : ISiteAdapter
         // Priority 0: og:image injected by WebView bypass with the real CDN URL
         var injectedOg = Regex.Match(html,
             @"<meta[^>]+data-shuka-injected=[""']1[""'][^>]+content=[""']([^""']+)[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!injectedOg.Success)
             injectedOg = Regex.Match(html,
                 @"<meta[^>]+content=[""']([^""']+)[""'][^>]+data-shuka-injected=[""']1[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (injectedOg.Success)
             cover = NormalizeCoverUrl(injectedOg.Groups[1].Value.Trim());
 
@@ -227,7 +254,7 @@ public class NoveldexAdapter : ISiteAdapter
         {
             var coverImg = Regex.Match(html,
                 @"(?:src|content)=[""'](https://media\.noveldex\.io/[^""']*cover[^""']*)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (coverImg.Success) cover = NormalizeCoverUrl(coverImg.Groups[1].Value.Trim());
         }
 
@@ -236,7 +263,7 @@ public class NoveldexAdapter : ISiteAdapter
         {
             foreach (Match nextImg in Regex.Matches(html,
                          @"src=[""']((?:https://noveldex\.io)?/_next/image\?url=([^""']+?)(?:&amp;|&)[^""']*)[""']",
-                         RegexOptions.IgnoreCase))
+                         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
                 string decoded = Uri.UnescapeDataString(nextImg.Groups[2].Value.Trim());
                 if (decoded.Contains('?')) decoded = decoded[..decoded.IndexOf('?')];
@@ -253,11 +280,11 @@ public class NoveldexAdapter : ISiteAdapter
         {
             var nextImg = Regex.Match(html,
                 @"src=[""']((?:https://noveldex\.io)?/_next/image\?url=([^""'&]+)[^""']*)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!nextImg.Success)
                 nextImg = Regex.Match(html,
                     @"src=[""']((?:https://noveldex\.io)?/_next/image\?url=([^""']+?)(?:&amp;|&)[^""']*)[""']",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (nextImg.Success)
             {
                 string rawParam = nextImg.Groups[2].Value.Trim();
@@ -270,26 +297,15 @@ public class NoveldexAdapter : ISiteAdapter
             }
         }
 
-        // Priority 4: __NEXT_DATA__ JSON — prefer URLs with "cover" in the path
-        if (cover == null)
+        // Priority 4: __NEXT_DATA__ JSON — prefer CDN URLs with "cover" in the path.
+        // Parsed structurally with JsonDocument instead of regex over nested JSON.
+        if (cover == null && hasNextData)
         {
-            var coverNextDataM = Regex.Match(html,
-                @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
-                RegexOptions.IgnoreCase);
-            if (coverNextDataM.Success)
-            {
-                string json = coverNextDataM.Groups[1].Value;
-                var coverCdn = Regex.Match(json,
-                    @"""(https://media\.noveldex\.io/[^""']*cover[^""']*)""",
-                    RegexOptions.IgnoreCase);
-                if (coverCdn.Success)
-                    cover = coverCdn.Groups[1].Value;
-                else
-                {
-                    var cdnMatch = Regex.Match(json, @"""(https://media\.noveldex\.io/[^""]+)""");
-                    if (cdnMatch.Success) cover = cdnMatch.Groups[1].Value;
-                }
-            }
+            cover = TryFindString(nextDataRoot, static v =>
+                        v.StartsWith("https://media.noveldex.io/", StringComparison.OrdinalIgnoreCase) &&
+                        v.Contains("cover", StringComparison.OrdinalIgnoreCase))
+                    ?? TryFindString(nextDataRoot, static v =>
+                        v.StartsWith("https://media.noveldex.io/", StringComparison.OrdinalIgnoreCase));
         }
 
         // Priority 5: og:image meta tag (skip the site-wide default logo)
@@ -305,7 +321,7 @@ public class NoveldexAdapter : ISiteAdapter
         {
             var mediaImg = Regex.Match(html,
                 @"src=[""'](https://media\.noveldex\.io/series/[^""']*cover[^""']*)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (mediaImg.Success) cover = mediaImg.Groups[1].Value.Trim();
         }
 
@@ -331,8 +347,10 @@ public class NoveldexAdapter : ISiteAdapter
         }
 
         // Proximity check: "unlock" and "coins" within 40 chars of each other
-        if (Regex.IsMatch(htmlOrText, @"\bunlock\b.{1,40}\bcoins?\b", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(htmlOrText, @"\bcoins?\b.{1,40}\bunlock\b", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(htmlOrText, @"\bunlock\b.{1,40}\bcoins?\b",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(htmlOrText, @"\bcoins?\b.{1,40}\bunlock\b",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
         {
             return true;
         }
@@ -365,9 +383,11 @@ public class NoveldexAdapter : ISiteAdapter
         {
             int closeDiv = html.IndexOf("</div>", shukaIdx, StringComparison.OrdinalIgnoreCase);
             string block = closeDiv > shukaIdx ? html[shukaIdx..closeDiv] : html[shukaIdx..];
-            foreach (Match pm in Regex.Matches(block, @"<p[^>]*>([\s\S]+?)</p>", RegexOptions.IgnoreCase))
+            foreach (Match pm in Regex.Matches(block, @"<p[^>]*>([\s\S]+?)</p>",
+                         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
-                string text = System.Net.WebUtility.HtmlDecode(Regex.Replace(pm.Groups[1].Value, @"<[^>]+>", "").Trim());
+                string text = System.Net.WebUtility.HtmlDecode(Regex.Replace(pm.Groups[1].Value, @"<[^>]+>", "",
+                    RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
                 if (text.Length >= 3 && !IsBoilerplateOrFooter(text))
                     result.Add(text);
             }
@@ -378,18 +398,24 @@ public class NoveldexAdapter : ISiteAdapter
         // (e.g. RSS Feed, Privacy Policy, Terms of Service, About Us, Copyright, Comments)
         // is never matched as story paragraphs.
         string cleanHtml = html;
-        cleanHtml = Regex.Replace(cleanHtml, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<aside[\s\S]*?</aside>",   "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<noscript[\s\S]*?</noscript>", "", RegexOptions.IgnoreCase);
+        cleanHtml = Regex.Replace(cleanHtml, @"<header[\s\S]*?</header>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<footer[\s\S]*?</footer>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<nav[\s\S]*?</nav>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<aside[\s\S]*?</aside>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<noscript[\s\S]*?</noscript>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // ── Strategy 1: Paragraph (<p>) tags from rendered DOM ─────────────────
-        foreach (Match pm in Regex.Matches(cleanHtml, @"<p[^>]*>([\s\S]+?)</p>", RegexOptions.IgnoreCase))
+        foreach (Match pm in Regex.Matches(cleanHtml, @"<p[^>]*>([\s\S]+?)</p>",
+                     RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
         {
             string raw = pm.Groups[1].Value;
             if (raw.Contains("<img", StringComparison.OrdinalIgnoreCase)) continue;
-            string text = Regex.Replace(raw, @"<[^>]+>", "").Trim();
+            string text = Regex.Replace(raw, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
             text = System.Net.WebUtility.HtmlDecode(text);
             if (text.Length >= 10 && !IsBoilerplateOrFooter(text))
                 result.Add(text);
@@ -397,12 +423,10 @@ public class NoveldexAdapter : ISiteAdapter
         if (result.Count > 0) return result;
 
         // ── Strategy 2: __NEXT_DATA__ JSON (reliable, present before hydration) ──
-        var nextDataM = Regex.Match(cleanHtml,
-            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
-            RegexOptions.IgnoreCase);
-        if (nextDataM.Success)
+        string? chapterNextData = ExtractNextDataJson(cleanHtml);
+        if (chapterNextData != null)
         {
-            var fromJson = ExtractFromNextData(nextDataM.Groups[1].Value);
+            var fromJson = ExtractFromNextData(chapterNextData);
             if (fromJson.Count > 0) return fromJson;
         }
 
@@ -414,8 +438,10 @@ public class NoveldexAdapter : ISiteAdapter
             return new List<string>();
         }
 
-        cleanHtml = Regex.Replace(cleanHtml, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
+        cleanHtml = Regex.Replace(cleanHtml, @"<script[\s\S]*?</script>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         string? content = null;
         foreach (string pattern in new[]
@@ -427,7 +453,8 @@ public class NoveldexAdapter : ISiteAdapter
             @"<div[^>]+id=[""']content[""'][^>]*>([\s\S]+?)</div>",
         })
         {
-            var m = Regex.Match(cleanHtml, pattern, RegexOptions.IgnoreCase);
+            var m = Regex.Match(cleanHtml, pattern,
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success && m.Groups[1].Value.Length > 200)
             {
                 content = m.Groups[1].Value;
@@ -436,9 +463,11 @@ public class NoveldexAdapter : ISiteAdapter
         }
 
         content ??= cleanHtml;
-        content = Regex.Replace(content, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<p[^>]*>",  "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<[^>]+>",   "");
+        content = Regex.Replace(content, @"<br\s*/?>", "\n",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<p[^>]*>", "\n",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         content = System.Net.WebUtility.HtmlDecode(content);
 
         var lines = new List<string>();
@@ -446,7 +475,8 @@ public class NoveldexAdapter : ISiteAdapter
         {
             string trimmed = line.Trim();
             if (trimmed.Length < 3 || IsBoilerplateOrFooter(trimmed)) continue;
-            if (Regex.IsMatch(trimmed, @"^(?:prev(?:ious)?|next|←|→|\d+\s*/\s*\d+)$", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(trimmed, @"^(?:prev(?:ious)?|next|←|→|\d+\s*/\s*\d+)$",
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
                 continue;
             lines.Add(trimmed);
         }
@@ -457,20 +487,34 @@ public class NoveldexAdapter : ISiteAdapter
     {
         if (string.IsNullOrWhiteSpace(text)) return true;
 
-        if (Regex.IsMatch(text, @"^(?:JavaScript|Cookies|Privacy|Terms|Copyright|Unlock|Sign in|Please enable|Toggle Menu)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^(?:Home|Series|Collections|Community|Library|Coins Shop|Novels|Comics|Search series)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^(?:First chapter|Last chapter|Next chapter|Previous chapter)$", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"(?:NovelDex\s*[-–—]\s*Your Ultimate Destination For the Best Web Novels)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^(?:Made by Vine|Vine)$", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"(?:RSS Feed|Privacy Policy|Terms of Service|Content Takedown Policy|Refund Policy|About Us)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"(?:All Rights Reserved|CULTURAL COMMUNICATION|Join the conversation|Sign in to leave a comment)", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^\d{1,3}(?:,\d{3})*\s+words", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^\d{1,3}(?:,\d{3})*\s+views", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^Report\s+Issue", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^Like\s+\d+", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"^\d+[\s\d,]*words[\s\d,]*views", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"words.*views.*Report Issue", RegexOptions.IgnoreCase) ||
-            Regex.IsMatch(text, @"Report Issue.*First chapter", RegexOptions.IgnoreCase) ||
+        if (Regex.IsMatch(text, @"^(?:JavaScript|Cookies|Privacy|Terms|Copyright|Unlock|Sign in|Please enable|Toggle Menu)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^(?:Home|Series|Collections|Community|Library|Coins Shop|Novels|Comics|Search series)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^(?:First chapter|Last chapter|Next chapter|Previous chapter)$",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"(?:NovelDex\s*[-–—]\s*Your Ultimate Destination For the Best Web Novels)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^(?:Made by Vine|Vine)$",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"(?:RSS Feed|Privacy Policy|Terms of Service|Content Takedown Policy|Refund Policy|About Us)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"(?:All Rights Reserved|CULTURAL COMMUNICATION|Join the conversation|Sign in to leave a comment)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^\d{1,3}(?:,\d{3})*\s+words",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^\d{1,3}(?:,\d{3})*\s+views",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^Report\s+Issue",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^Like\s+\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"^\d+[\s\d,]*words[\s\d,]*views",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"words.*views.*Report Issue",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+            Regex.IsMatch(text, @"Report Issue.*First chapter",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
             text.Contains("permanent access", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("Unlocking grants",  StringComparison.OrdinalIgnoreCase) ||
             text.Contains("requestAnimationFrame", StringComparison.OrdinalIgnoreCase))
@@ -485,17 +529,18 @@ public class NoveldexAdapter : ISiteAdapter
     {
         var result = new List<string>();
 
-        // Find all string values in the JSON — look for the one that contains
-        // paragraph content. It will have <p> tags or \n-separated lines.
-        // Regex finds JSON string values (handles basic escape sequences).
+        // Walk the JSON structurally (JsonDocument) and pick the longest string value
+        // that looks like chapter content, instead of regex-scraping string literals
+        // out of nested JSON.
+        if (!TryParseJson(json, out JsonElement root)) return result;
+
         string best = "";
-        foreach (Match m in Regex.Matches(json,
-            @"""((?:[^""\\]|\\[\s\S]){200,})"""))   // strings longer than 200 chars
+        foreach (string val in EnumerateStrings(root))
         {
-            string val = Regex.Unescape(m.Groups[1].Value);
-            // Prefer values that contain multiple sentence-like chunks
-            if (val.Length > best.Length &&
-                (val.Contains("<p") || val.Contains("\\n") || val.Split('\n').Length > 3))
+            // Only strings longer than 200 chars, and prefer values that contain
+            // multiple sentence-like chunks.
+            if (val.Length > 200 && val.Length > best.Length &&
+                (val.Contains("<p") || val.Contains('\n') || val.Split('\n').Length > 3))
             {
                 best = val;
             }
@@ -507,9 +552,11 @@ public class NoveldexAdapter : ISiteAdapter
         if (best.Contains("<p"))
         {
             // Strip HTML and split on <p>/<br>
-            best = Regex.Replace(best, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-            best = Regex.Replace(best, @"<p[^>]*>",  "\n", RegexOptions.IgnoreCase);
-            best = Regex.Replace(best, @"<[^>]+>",   "");
+            best = Regex.Replace(best, @"<br\s*/?>", "\n",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+            best = Regex.Replace(best, @"<p[^>]*>", "\n",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+            best = Regex.Replace(best, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             best = System.Net.WebUtility.HtmlDecode(best);
         }
 
@@ -517,7 +564,8 @@ public class NoveldexAdapter : ISiteAdapter
         {
             string trimmed = line.Trim();
             if (trimmed.Length < 10) continue;
-            if (Regex.IsMatch(trimmed, @"^(?:prev(?:ious)?|next|←|→|\d+\s*/\s*\d+)$", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(trimmed, @"^(?:prev(?:ious)?|next|←|→|\d+\s*/\s*\d+)$",
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
                 continue;
             result.Add(trimmed);
         }
@@ -610,9 +658,11 @@ public class NoveldexAdapter : ISiteAdapter
             if (string.IsNullOrWhiteSpace(decryptedHtml)) return result;
 
             // 5. Parse paragraphs from decrypted HTML
-            foreach (Match pm in Regex.Matches(decryptedHtml, @"<p[^>]*>([\s\S]+?)</p>", RegexOptions.IgnoreCase))
+            foreach (Match pm in Regex.Matches(decryptedHtml, @"<p[^>]*>([\s\S]+?)</p>",
+                         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
-                string text = System.Net.WebUtility.HtmlDecode(Regex.Replace(pm.Groups[1].Value, @"<[^>]+>", "").Trim());
+                string text = System.Net.WebUtility.HtmlDecode(Regex.Replace(pm.Groups[1].Value, @"<[^>]+>", "",
+                    RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
                 if (text.Length >= 3 && !IsBoilerplateOrFooter(text))
                 {
                     result.Add(text);
@@ -627,5 +677,147 @@ public class NoveldexAdapter : ISiteAdapter
         }
 
         return result;
+    }
+
+    // ── Structural JSON helpers ──────────────────────────────────────────────
+    // The __NEXT_DATA__ payload is a deeply nested object.  Walking it with
+    // JsonDocument avoids the fragile/expensive lazy-quantifier regex that used
+    // to scrape large string literals out of the raw JSON text.
+
+    /// <summary>Extracts the raw JSON body of the &lt;script id="__NEXT_DATA__"&gt; tag, if present.</summary>
+    private static string? ExtractNextDataJson(string html)
+    {
+        if (string.IsNullOrEmpty(html)) return null;
+
+        int marker = html.IndexOf("id=\"__NEXT_DATA__\"", StringComparison.OrdinalIgnoreCase);
+        if (marker < 0)
+            marker = html.IndexOf("id='__NEXT_DATA__'", StringComparison.OrdinalIgnoreCase);
+        if (marker < 0) return null;
+
+        int open = html.IndexOf('>', marker);
+        if (open < 0) return null;
+
+        int close = html.IndexOf("</script>", open, StringComparison.OrdinalIgnoreCase);
+        if (close < 0) return null;
+
+        return html.Substring(open + 1, close - open - 1).Trim();
+    }
+
+    /// <summary>Parses JSON into a detached <see cref="JsonElement"/> that outlives the owning document.</summary>
+    private static bool TryParseJson(string json, out JsonElement root)
+    {
+        root = default;
+        if (string.IsNullOrWhiteSpace(json)) return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            root = doc.RootElement.Clone();
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Depth-first enumeration of every non-empty string value in the JSON tree.</summary>
+    private static IEnumerable<string> EnumerateStrings(JsonElement element)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (JsonProperty prop in element.EnumerateObject())
+                    foreach (string s in EnumerateStrings(prop.Value))
+                        yield return s;
+                break;
+
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                    foreach (string s in EnumerateStrings(item))
+                        yield return s;
+                break;
+
+            case JsonValueKind.String:
+                string? v = element.GetString();
+                if (!string.IsNullOrEmpty(v)) yield return v;
+                break;
+        }
+    }
+
+    /// <summary>Returns the first string value (depth-first) that satisfies <paramref name="predicate"/>.</summary>
+    private static string? TryFindString(JsonElement root, Func<string, bool> predicate)
+    {
+        foreach (string s in EnumerateStrings(root))
+        {
+            if (predicate(s)) return s;
+        }
+        return null;
+    }
+
+    /// <summary>Returns the first integer value stored under any of <paramref name="propertyNames"/>.</summary>
+    private static bool TryFindFirstInt(JsonElement element, string[] propertyNames, out int value)
+    {
+        value = 0;
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (JsonProperty prop in element.EnumerateObject())
+                {
+                    if (Array.IndexOf(propertyNames, prop.Name) >= 0 &&
+                        prop.Value.ValueKind == JsonValueKind.Number &&
+                        prop.Value.TryGetInt32(out int n))
+                    {
+                        value = n;
+                        return true;
+                    }
+                    if (TryFindFirstInt(prop.Value, propertyNames, out value)) return true;
+                }
+                break;
+
+            case JsonValueKind.Array:
+                foreach (JsonElement item in element.EnumerateArray())
+                {
+                    if (TryFindFirstInt(item, propertyNames, out value)) return true;
+                }
+                break;
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns the largest integer value stored under any of <paramref name="propertyNames"/>.</summary>
+    private static bool TryFindMaxInt(JsonElement element, string[] propertyNames, out int value)
+    {
+        int max = int.MinValue;
+        bool found = false;
+        Walk(element);
+        value = found ? max : 0;
+        return found;
+
+        void Walk(JsonElement el)
+        {
+            switch (el.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (JsonProperty prop in el.EnumerateObject())
+                    {
+                        if (Array.IndexOf(propertyNames, prop.Name) >= 0 &&
+                            prop.Value.ValueKind == JsonValueKind.Number &&
+                            prop.Value.TryGetInt32(out int n))
+                        {
+                            if (!found || n > max) max = n;
+                            found = true;
+                        }
+                        Walk(prop.Value);
+                    }
+                    break;
+
+                case JsonValueKind.Array:
+                    foreach (JsonElement item in el.EnumerateArray()) Walk(item);
+                    break;
+            }
+        }
     }
 }

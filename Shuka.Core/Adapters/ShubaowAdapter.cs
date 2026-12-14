@@ -28,22 +28,22 @@ public class ShubaowAdapter : ISiteAdapter
 
         // If chapter URL (/book/{bookId}/{chapterId}.html), redirect to book index page
         var chapterM = Regex.Match(url,
-            @"https?://(?:www\.)?shubaow\.net/book/(\d+)/\d+\.html",
-            RegexOptions.IgnoreCase);
+            @"^https?://(?:www\.)?shubaow\.net/book/(\d+)/\d+\.html(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (chapterM.Success)
             return $"https://www.shubaow.net/book/{chapterM.Groups[1].Value}.html";
 
         // Normalise path /book/{bookId}.html
         var infoM = Regex.Match(url,
-            @"https?://(?:www\.)?shubaow\.net/book/(\d+)\.html",
-            RegexOptions.IgnoreCase);
+            @"^https?://(?:www\.)?shubaow\.net/book/(\d+)\.html(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (infoM.Success)
             return $"https://www.shubaow.net/book/{infoM.Groups[1].Value}.html";
 
         // Category/folder numeric path /1/{bookId}/ -> /book/{bookId}.html
         var folderM = Regex.Match(url,
-            @"https?://(?:www\.)?shubaow\.net/\d+/(\d+)/?",
-            RegexOptions.IgnoreCase);
+            @"^https?://(?:www\.)?shubaow\.net/\d+/(\d+)/?(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (folderM.Success)
             return $"https://www.shubaow.net/book/{folderM.Groups[1].Value}.html";
 
@@ -56,46 +56,46 @@ public class ShubaowAdapter : ISiteAdapter
             throw new CloudflareExpiredException("shubaow.net");
 
         // ── Book ID ───────────────────────────────────────────────────────────
-        string bookId = Regex.Match(indexUrl, @"/book/(\d+)\.html").Groups[1].Value;
+        string bookId = Regex.Match(indexUrl, @"/book/(\d+)\.html", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         // Clean HTML to avoid matching scripts/styles
-        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // ── Title ─────────────────────────────────────────────────────────────
         string title = "";
-        var titleM = Regex.Match(cleanHtml, @"<h1[^>]*class=""[^""]*book-title-meta[^""]*""[^>]*>\s*([^<]+)", RegexOptions.IgnoreCase);
+        var titleM = Regex.Match(cleanHtml, @"<h1[^>]*class=""[^""]*book-title-meta[^""]*""[^>]*>\s*([^<]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (titleM.Success) title = titleM.Groups[1].Value.Trim();
 
         if (string.IsNullOrWhiteSpace(title))
         {
-            titleM = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+)", RegexOptions.IgnoreCase);
+            titleM = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (titleM.Success) title = titleM.Groups[1].Value.Trim();
         }
 
         if (string.IsNullOrWhiteSpace(title))
         {
-            var ogT = Regex.Match(cleanHtml, @"<meta[^>]+property=""og:title""[^>]+content=""([^""]+)""", RegexOptions.IgnoreCase);
-            if (!ogT.Success) ogT = Regex.Match(cleanHtml, @"<meta[^>]+content=""([^""]+)""[^>]+property=""og:title""", RegexOptions.IgnoreCase);
+            var ogT = Regex.Match(cleanHtml, @"<meta[^>]+property=""og:title""[^>]+content=""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+            if (!ogT.Success) ogT = Regex.Match(cleanHtml, @"<meta[^>]+content=""([^""]+)""[^>]+property=""og:title""", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (ogT.Success) title = ogT.Groups[1].Value.Trim();
         }
 
         if (string.IsNullOrWhiteSpace(title))
-            title = Regex.Match(cleanHtml, @"<title[^>]*>([^<|_–\-]+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            title = Regex.Match(cleanHtml, @"<title[^>]*>([^<|_–\-]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
 
         // Strip common site suffixes. Only separator characters that never
         // appear inside a legitimate title are used here — notably NOT the
         // comma (，/, ): Chinese titles routinely contain it, and cutting at
         // the first comma would truncate the real name. Known Chinese suffix
         // words are handled by the next line instead.
-        title = Regex.Replace(title, @"\s*[/_–\-]\s*.*$", "").Trim();
-        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读|书宝网).*$", "").Trim();
+        title = Regex.Replace(title, @"\s*[/_–\-]\s*.*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
+        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读|书宝网).*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
         // ── Author ────────────────────────────────────────────────────────────
         string author = "Unknown";
-        var am = Regex.Match(cleanHtml, @"作者[：:]\s*([^\s<,\n]+)", RegexOptions.IgnoreCase);
+        var am = Regex.Match(cleanHtml, @"作者[：:]\s*([^\s<,\n]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!am.Success)
-            am = Regex.Match(cleanHtml, @"作者[：:]\s*<a[^>]*>([^<]+)</a>", RegexOptions.IgnoreCase);
+            am = Regex.Match(cleanHtml, @"作者[：:]\s*<a[^>]*>([^<]+)</a>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // ── Chapter List ──────────────────────────────────────────────────────
@@ -105,18 +105,18 @@ public class ShubaowAdapter : ISiteAdapter
         string chapterHtml = cleanHtml;
         var listMatch = Regex.Match(cleanHtml,
             @"<div[^>]+id=""list-chapterAll""[^>]*>([\s\S]+?)(?:</div>\s*</div>|\z)",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!listMatch.Success)
             listMatch = Regex.Match(cleanHtml,
                 @"<div[^>]+class=""[^""]*chapter-list-grid[^""]*""[^>]*>([\s\S]+?)(?:</div>\s*</div>|\z)",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (listMatch.Success)
             chapterHtml = listMatch.Groups[1].Value;
 
         // Links: href="/book/{bookId}/{chapterId}.html"
         var chapterMatches = Regex.Matches(chapterHtml,
             @"href=[""'](?:https?://(?:www\.)?shubaow\.net)?/book/" + Regex.Escape(bookId) + @"/(\d+)\.html[""'][^>]*>\s*([^<]*)\s*</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var chapters = chapterMatches
             .Cast<Match>()
@@ -134,7 +134,7 @@ public class ShubaowAdapter : ISiteAdapter
 
         // ── Cover ─────────────────────────────────────────────────────────────
         string? cover = null;
-        var ogM = Regex.Match(cleanHtml, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.IgnoreCase);
+        var ogM = Regex.Match(cleanHtml, @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (ogM.Success) cover = ogM.Groups[1].Value.Trim();
 
         return new IndexInfo(title, author, chapters, cover);
@@ -143,11 +143,11 @@ public class ShubaowAdapter : ISiteAdapter
     public List<string> ExtractChapterText(string html)
     {
         // Strip non-content blocks
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         string? content = null;
         foreach (var pattern in new[]
@@ -161,7 +161,7 @@ public class ShubaowAdapter : ISiteAdapter
             @"<div[^>]+class=""[^""]*read-content-body[^""]*""[^>]*>([\s\S]+?)</div>",
         })
         {
-            var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+            var m = Regex.Match(html, pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success && m.Groups[1].Value.Length > 100)
             {
                 content = m.Groups[1].Value;
@@ -172,9 +172,9 @@ public class ShubaowAdapter : ISiteAdapter
         content ??= html;
 
         // Convert breaks and paragraphs to newlines
-        content = Regex.Replace(content, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        content = Regex.Replace(content, @"<[^>]+>", "");
+        content = Regex.Replace(content, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        content = Regex.Replace(content, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         content = System.Net.WebUtility.HtmlDecode(content);
 
         var result = new List<string>();
@@ -182,10 +182,10 @@ public class ShubaowAdapter : ISiteAdapter
         {
             string trimmed = line.Trim().TrimStart('\u3000').Trim();
             if (trimmed.Length > 0 &&
-                Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]") &&
+                Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) &&
                 !trimmed.Contains("shubaow") &&
                 !trimmed.Contains("www.") &&
-                !Regex.IsMatch(trimmed, @"https?://"))
+                !Regex.IsMatch(trimmed, @"https?://", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             {
                 result.Add(trimmed);
             }

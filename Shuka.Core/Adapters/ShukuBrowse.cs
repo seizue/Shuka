@@ -60,7 +60,7 @@ public class ShukuBrowse : IBrowsableAdapter
 
         // Extract query from pageUrl if present, to filter results locally
         string? query = null;
-        var queryMatch = Regex.Match(pageUrl, @"[?&]q=([^&]+)");
+        var queryMatch = Regex.Match(pageUrl, @"[?&]q=([^&]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (queryMatch.Success)
             query = Uri.UnescapeDataString(queryMatch.Groups[1].Value);
 
@@ -73,15 +73,15 @@ public class ShukuBrowse : IBrowsableAdapter
 
         var articlePattern = new Regex(
             @"<article[^>]*\bexcerpt\b[^>]*>([\s\S]*?)</article>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var linkPattern = new Regex(
             @"<a\s[^>]*href=[""'](https?://(?:www\.)?52shuku\.net/[^""']+\.html)[""'][^>]*>\s*([^<]{2,120}?)\s*</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var notePattern = new Regex(
             @"<span[^>]*\bnote\b[^>]*>([\s\S]*?)</span>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match am in articlePattern.Matches(html))
         {
@@ -94,21 +94,21 @@ public class ShukuBrowse : IBrowsableAdapter
             string url = lm.Groups[1].Value.Trim();
 
             // Ignore non-novel aggregation / category / top list links and year recommendations (e.g. 2026年...小说推荐)
-            if (url.Contains("/tuijian/") || url.Contains("_top") || url.Contains("/Top/") || url.EndsWith("/shuoming.html") || Regex.IsMatch(url, @"\d{4}年"))
+            if (url.Contains("/tuijian/") || url.Contains("_top") || url.Contains("/Top/") || url.EndsWith("/shuoming.html") || Regex.IsMatch(url, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 continue;
 
             // Heading text: "Title_Author【status】"
             string headingText = System.Net.WebUtility.HtmlDecode(
-                Regex.Replace(lm.Groups[2].Value, @"<[^>]+>", "").Trim());
+                Regex.Replace(lm.Groups[2].Value, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
 
             // Skip year recommendation titles (e.g. "2026年综漫同人小说推荐", "2026年...")
-            if (Regex.IsMatch(headingText, @"\d{4}年") || headingText.Contains("小说推荐"))
+            if (Regex.IsMatch(headingText, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) || headingText.Contains("小说推荐"))
                 continue;
 
             if (!seen.Add(url)) continue;
 
             // Strip status suffix like 【完结】【完结+番外】
-            string cleanHeading = Regex.Replace(headingText, @"[【\[][^】\]]*[】\]]", "").Trim();
+            string cleanHeading = Regex.Replace(headingText, @"[【\[][^】\]]*[】\]]", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
             cleanHeading = cleanHeading.TrimEnd('_').Trim();
 
             // Split on last underscore to separate title from author
@@ -122,7 +122,7 @@ public class ShukuBrowse : IBrowsableAdapter
                 if (string.IsNullOrWhiteSpace(author)) author = null;
             }
 
-            if (string.IsNullOrWhiteSpace(title) || title.Length < 2 || Regex.IsMatch(title, @"\d{4}年")) continue;
+            if (string.IsNullOrWhiteSpace(title) || title.Length < 2 || Regex.IsMatch(title, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)) continue;
 
             // Extract synopsis from <span class="note">
             // The note looks like: "　　[GL] 《Title》作者：Author【status】　　简介：　　actual synopsis..."
@@ -132,7 +132,7 @@ public class ShukuBrowse : IBrowsableAdapter
             if (nm.Success)
             {
                 string noteRaw = System.Net.WebUtility.HtmlDecode(
-                    Regex.Replace(nm.Groups[1].Value, @"<[^>]+>", " ").Trim());
+                    Regex.Replace(nm.Groups[1].Value, @"<[^>]+>", " ", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
                 noteRaw = noteRaw.Replace("\u3000", " ").Trim();
 
                 int tipsIdx = noteRaw.IndexOf("Tips", StringComparison.OrdinalIgnoreCase);
@@ -143,9 +143,9 @@ public class ShukuBrowse : IBrowsableAdapter
                 if (tagIdx > 0)
                     noteRaw = noteRaw[..tagIdx].Trim();
 
-                var synM = Regex.Match(noteRaw, @"(?:简介|文案)[：:]\s*(.+)", RegexOptions.Singleline);
+                var synM = Regex.Match(noteRaw, @"(?:简介|文案)[：:]\s*(.+)", RegexOptions.Compiled | RegexOptions.Singleline, AdapterHelpers.RegexTimeout);
                 if (synM.Success)
-                    desc = Regex.Replace(synM.Groups[1].Value, @"\s+", " ").Trim();
+                    desc = Regex.Replace(synM.Groups[1].Value, @"\s+", " ", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
                 else
                     desc = noteRaw.Length > 10 ? noteRaw : null;
             }
@@ -157,20 +157,20 @@ public class ShukuBrowse : IBrowsableAdapter
         // Support for Top 500 page entries: <h3>1、<a href="...">Title_Author【status】</a></h3>
         var h3Pattern = new Regex(
             @"<h3[^>]*>\s*(?:\d+[\u3001\.、])?\s*<a\s[^>]*href=[""'](https?://(?:www\.)?52shuku\.net/[^""']+\.html)[""'][^>]*>\s*([^<]{2,120}?)\s*</a>\s*</h3>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match hm in h3Pattern.Matches(html))
         {
             string url = hm.Groups[1].Value.Trim();
-            if (url.Contains("/tuijian/") || url.Contains("_top") || url.Contains("/Top/") || Regex.IsMatch(url, @"\d{4}年")) continue;
+            if (url.Contains("/tuijian/") || url.Contains("_top") || url.Contains("/Top/") || Regex.IsMatch(url, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)) continue;
 
             string headingText = System.Net.WebUtility.HtmlDecode(
-                Regex.Replace(hm.Groups[2].Value, @"<[^>]+>", "").Trim());
+                Regex.Replace(hm.Groups[2].Value, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
 
-            if (Regex.IsMatch(headingText, @"\d{4}年") || headingText.Contains("小说推荐")) continue;
+            if (Regex.IsMatch(headingText, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) || headingText.Contains("小说推荐")) continue;
             if (!seen.Add(url)) continue;
 
-            string cleanHeading = Regex.Replace(headingText, @"[【\[][^】\]]*[】\]]", "").Trim();
+            string cleanHeading = Regex.Replace(headingText, @"[【\[][^】\]]*[】\]]", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
             cleanHeading = cleanHeading.TrimEnd('_').Trim();
 
             string title = cleanHeading;
@@ -183,19 +183,19 @@ public class ShukuBrowse : IBrowsableAdapter
                 if (string.IsNullOrWhiteSpace(author)) author = null;
             }
 
-            if (string.IsNullOrWhiteSpace(title) || title.Length < 2 || Regex.IsMatch(title, @"\d{4}年")) continue;
+            if (string.IsNullOrWhiteSpace(title) || title.Length < 2 || Regex.IsMatch(title, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)) continue;
 
             string? desc = null;
             int blockStart = hm.Index + hm.Length;
             int blockEnd = Math.Min(html.Length, blockStart + 600);
             string block = html.Substring(blockStart, blockEnd - blockStart);
-            var descM = Regex.Match(block, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.IgnoreCase);
+            var descM = Regex.Match(block, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (descM.Success)
             {
                 string noteRaw = System.Net.WebUtility.HtmlDecode(
-                    Regex.Replace(descM.Groups[1].Value, @"<[^>]+>", " ").Trim());
+                    Regex.Replace(descM.Groups[1].Value, @"<[^>]+>", " ", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
                 noteRaw = noteRaw.Replace("\u3000", " ").Trim();
-                var synM = Regex.Match(noteRaw, @"(?:简介|文案)[：:]\s*　*(.{10,600})", RegexOptions.Singleline);
+                var synM = Regex.Match(noteRaw, @"(?:简介|文案)[：:]\s*　*(.{10,600})", RegexOptions.Compiled | RegexOptions.Singleline, AdapterHelpers.RegexTimeout);
                 desc = synM.Success ? synM.Groups[1].Value.Trim() : (noteRaw.Length > 10 ? noteRaw : null);
             }
 
@@ -208,15 +208,15 @@ public class ShukuBrowse : IBrowsableAdapter
         {
             var linkFallback = new Regex(
                 @"href=[""'](https?://(?:www\.)?52shuku\.net/[^""']+/bk[^""']+\.html)[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             foreach (Match m in linkFallback.Matches(html))
             {
                 string url = m.Groups[1].Value;
-                if (url.Contains("/tuijian/") || Regex.IsMatch(url, @"\d{4}年")) continue;
+                if (url.Contains("/tuijian/") || Regex.IsMatch(url, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)) continue;
                 if (!seen.Add(url)) continue;
                 string rawTitle = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
-                string title = Regex.Replace(rawTitle, @"[【\[][^】\]]*[】\]]", "").Trim();
-                if (title.Length < 2 || Regex.IsMatch(title, @"\d{4}年") || title.Contains("小说推荐")) continue;
+                string title = Regex.Replace(rawTitle, @"[【\[][^】\]]*[】\]]", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
+                if (title.Length < 2 || Regex.IsMatch(title, @"\d{4}年", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) || title.Contains("小说推荐")) continue;
                 novels.Add(new NovelEntry(title, null, url, null, null, null));
             }
         }
@@ -233,7 +233,7 @@ public class ShukuBrowse : IBrowsableAdapter
         // Pagination: pages use index_{page}.html
         bool hasNext = html.Contains("下一页") || html.Contains("next page", StringComparison.OrdinalIgnoreCase);
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
@@ -241,10 +241,10 @@ public class ShukuBrowse : IBrowsableAdapter
 
     private static (int? count, string? text) ExtractChapterMeta(string window)
     {
-        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount) && cnCount > 0)
             return (cnCount, $"{cnCount} ch");
-        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.IgnoreCase);
+        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (en.Success && int.TryParse(en.Groups[1].Value, out int enCount) && enCount > 0)
             return (enCount, $"{enCount} ch");
         return (null, null);

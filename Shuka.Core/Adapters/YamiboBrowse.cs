@@ -51,7 +51,8 @@ public class YamiboBrowse : IBrowsableAdapter
         // Find all /novel/{id} links (e.g. href="/novel/12345" or href="https://www.yamibo.com/novel/12345/")
         var linkPat = new Regex(
             @"href=[""']?(?:https?:)?(?://(?:www\.)?yamibo\.com)?/novel/(\d+)/?[?#""'\s>]",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         foreach (Match m in linkPat.Matches(html))
         {
@@ -68,10 +69,11 @@ public class YamiboBrowse : IBrowsableAdapter
             string title = "";
             var titleMatch = Regex.Match(window,
                 @"href=[""']?[^""'\s>]*?/novel/" + Regex.Escape(novelId) + @"(?!\d)[^""'\s>]*[""']?[^>]*>([\s\S]*?)</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (titleMatch.Success)
             {
-                title = Regex.Replace(titleMatch.Groups[1].Value, @"<[^>]+>", "").Trim();
+                title = Regex.Replace(titleMatch.Groups[1].Value, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
                 title = WebUtility.HtmlDecode(title);
             }
 
@@ -82,10 +84,11 @@ public class YamiboBrowse : IBrowsableAdapter
             string author = "Unknown";
             var authorMatch = Regex.Match(window,
                 @"<a[^>]*href=[""']?/user/space\?id=\d+[""']?[^>]*>([\s\S]*?)</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (authorMatch.Success)
             {
-                author = Regex.Replace(authorMatch.Groups[1].Value, @"<[^>]+>", "").Trim();
+                author = Regex.Replace(authorMatch.Groups[1].Value, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
                 author = WebUtility.HtmlDecode(author);
             }
 
@@ -95,7 +98,7 @@ public class YamiboBrowse : IBrowsableAdapter
             // Chapter count from td cells / context text
             int? chapterCount = null;
             string? chapterText = null;
-            var ch = Regex.Match(window, @"([0-9]{1,5})\s*(?:章|chapters?)", RegexOptions.IgnoreCase);
+            var ch = Regex.Match(window, @"([0-9]{1,5})\s*(?:章|chapters?)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (ch.Success && int.TryParse(ch.Groups[1].Value, out int chCount) && chCount > 0)
             {
                 chapterCount = chCount;
@@ -109,11 +112,12 @@ public class YamiboBrowse : IBrowsableAdapter
         // <li class="next"><a href="/novel/list?page=2&per-page=50" data-page="1">下一页</a></li>
         bool hasNext = Regex.IsMatch(html,
             @"<li[^>]+class=""next""[^>]*>\s*<a\b",
-            RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         // Derive current page from URL query string or pagination active element
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"[?&]page=(\d+)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+        var pageM = Regex.Match(pageUrl, @"[?&]page=(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
         if (currentPage == 0) currentPage = 1;
 

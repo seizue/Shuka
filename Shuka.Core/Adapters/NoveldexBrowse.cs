@@ -77,7 +77,7 @@ public class NoveldexBrowse : IBrowsableAdapter
         // Each card has the novel URL, title, and optionally rating + chapter links nearby.
         var linkPattern = new Regex(
             @"href=[""'](/series/([^/?""']+)/([a-z0-9-]+))(?:\?[^""']*)?[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match m in linkPattern.Matches(html))
         {
@@ -103,7 +103,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             // inside (or inside a nested span).
             var titleM = Regex.Match(ctx,
                 @"href=[""']/series/(?:[^/""']+/)*" + Regex.Escape(slug) + @"(?:\?[^""']*)?[""'][^>]*>\s*([^<]{2,150}?)\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (titleM.Success)
                 title = WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
 
@@ -111,7 +111,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             if (string.IsNullOrWhiteSpace(title))
             {
                 var hM = Regex.Match(ctx,
-                    @"<h[2-4][^>]*>\s*([^<]{2,150})\s*</h[2-4]>", RegexOptions.IgnoreCase);
+                    @"<h[2-4][^>]*>\s*([^<]{2,150})\s*</h[2-4]>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (hM.Success) title = WebUtility.HtmlDecode(hM.Groups[1].Value.Trim());
             }
 
@@ -128,7 +128,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             // Strategy 1: Look for _next/image?url= in src, srcset, or data-src
             var nextImgM = Regex.Match(ctx,
                 @"(?:src|srcset|data-src)=[""']?(?:https?://noveldex\.io)?/_next/image\?url=([^""'&\s>]+)",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (nextImgM.Success)
             {
                 string rawUrl = WebUtility.UrlDecode(nextImgM.Groups[1].Value);
@@ -146,7 +146,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             {
                 var mediaM = Regex.Match(ctx,
                     @"(?:https?:)?//media\.noveldex\.io/[^""'&\s>]+",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (mediaM.Success)
                 {
                     string mediaUrl = mediaM.Value;
@@ -160,7 +160,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             {
                 var generalImgM = Regex.Match(ctx,
                     @"(?:src|srcset|data-src)=[""']?(https?://[^""'\s>]+\.(?:jpg|jpeg|png|webp))",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (generalImgM.Success)
                 {
                     cover = generalImgM.Groups[1].Value;
@@ -171,7 +171,7 @@ public class NoveldexBrowse : IBrowsableAdapter
             // Card shows "Ch. NNN" labels in the recent-chapter links
             int? chapterCount = null;
             string? chapterText = null;
-            var chM = Regex.Match(ctx, @"\bCh\.?\s*(\d+)\b", RegexOptions.IgnoreCase);
+            var chM = Regex.Match(ctx, @"\bCh\.?\s*(\d+)\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (chM.Success && int.TryParse(chM.Groups[1].Value, out int chNum) && chNum > 0)
             {
                 chapterCount = chNum;
@@ -190,7 +190,7 @@ public class NoveldexBrowse : IBrowsableAdapter
         }
 
         int currentPage = 1;
-        var mPage = Regex.Match(pageUrl, @"[?&]page=(\d+)", RegexOptions.IgnoreCase);
+        var mPage = Regex.Match(pageUrl, @"[?&]page=(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (mPage.Success && int.TryParse(mPage.Groups[1].Value, out int cp))
             currentPage = cp;
 

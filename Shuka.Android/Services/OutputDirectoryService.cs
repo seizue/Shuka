@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Services;
 
@@ -321,7 +322,7 @@ internal static class OutputDirectoryService
         if (string.IsNullOrWhiteSpace(baseName))
             baseName = SanitizeFileName(book.Title);
         if (string.IsNullOrWhiteSpace(baseName))
-            baseName = SanitizeFileName(Regex.Match(book.IndexUrl, @"/n/([^/?#]+)").Groups[1].Value);
+            baseName = SanitizeFileName(Regex.Match(book.IndexUrl, @"/n/([^/?#]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value);
         if (string.IsNullOrWhiteSpace(baseName))
             baseName = $"novel_{item.Id:N8}";
 
@@ -347,7 +348,7 @@ internal static class OutputDirectoryService
     public static string SanitizeFileName(string name)
     {
         foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-        name = Regex.Replace(name, @"_+", "_").Trim('_');
+        name = Regex.Replace(name, @"_+", "_", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
         return name.Length > 80 ? name[..80] : name;
     }
 

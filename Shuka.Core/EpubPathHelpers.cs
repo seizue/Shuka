@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Core;
 
@@ -45,7 +46,7 @@ public static class EpubPathHelpers
     public static string SanitizeFileName(string name)
     {
         foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-        name = Regex.Replace(name, @"_+", "_").Trim('_');
+        name = Regex.Replace(name, @"_+", "_", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
         return name.Length > 80 ? name[..80] : name;
     }
 

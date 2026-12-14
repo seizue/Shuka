@@ -66,7 +66,8 @@ public class DmxsBrowse : IBrowsableAdapter
         // Try structured article/entry blocks first (recent page format)
         var blockPattern = new Regex(
             @"<a\s+href=[""']((?:https?://(?:www\.)?dmxs\.org)?/[a-zA-Z]+/(\d+)\.html)[""'][^>]*>([\s\S]*?)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         foreach (Match m in blockPattern.Matches(html))
         {
@@ -86,13 +87,13 @@ public class DmxsBrowse : IBrowsableAdapter
             if (!seen.Add(bookId)) continue;
 
             // Title: strip HTML tags from link inner text
-            string title = Regex.Replace(inner, @"<[^>]+>", "").Trim();
+            string title = Regex.Replace(inner, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
             title = System.Net.WebUtility.HtmlDecode(title);
 
             // The recent page format is: "Title 作者：AuthorName [date]"
             // Extract author from title string if present
             string? author = null;
-            var authInTitle = Regex.Match(title, @"\s+作者[：:]\s*([^\s\[【]+)");
+            var authInTitle = Regex.Match(title, @"\s+作者[：:]\s*([^\s\[【]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (authInTitle.Success)
             {
                 author = authInTitle.Groups[1].Value.Trim();
@@ -100,7 +101,7 @@ public class DmxsBrowse : IBrowsableAdapter
             }
 
             // Strip trailing date/size noise like "[05-08]" or "2026-05-08"
-            title = Regex.Replace(title, @"\s*[\[\(（【]\d{2,4}[-/]\d{2}[-/]?\d{0,2}[\]\)）】]?\s*$", "").Trim();
+            title = Regex.Replace(title, @"\s*[\[\(（【]\d{2,4}[-/]\d{2}[-/]?\d{0,2}[\]\)）】]?\s*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
             if (title.Length < 2) continue;
 
@@ -111,7 +112,7 @@ public class DmxsBrowse : IBrowsableAdapter
 
             if (string.IsNullOrWhiteSpace(author))
             {
-                var authNearby = Regex.Match(window, @"作者[：:]\s*([^\s<,，\n]{1,30})", RegexOptions.IgnoreCase);
+                var authNearby = Regex.Match(window, @"作者[：:]\s*([^\s<,，\n]{1,30})", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (authNearby.Success) author = authNearby.Groups[1].Value.Trim();
             }
 
@@ -125,7 +126,8 @@ public class DmxsBrowse : IBrowsableAdapter
         {
             var linkPattern = new Regex(
                 @"href=[""'](?:https?://(?:www\.)?dmxs\.org)?(/[a-zA-Z]+/(\d+)\.html)[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             foreach (Match m in linkPattern.Matches(html))
             {
                 string bookId = m.Groups[2].Value;
@@ -139,9 +141,9 @@ public class DmxsBrowse : IBrowsableAdapter
 
         // Pagination: recent pages use index_{page}.html
         bool hasNext = html.Contains("下一页") ||
-                       Regex.IsMatch(html, @"index_\d+\.html", RegexOptions.IgnoreCase);
+                       Regex.IsMatch(html, @"index_\d+\.html", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
@@ -152,7 +154,7 @@ public class DmxsBrowse : IBrowsableAdapter
         if (string.IsNullOrWhiteSpace(sample))
             return (null, null);
 
-        var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+        var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount))
             return (cnCount, $"{cnCount} chapters");
 

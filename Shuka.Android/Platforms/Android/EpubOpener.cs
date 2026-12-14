@@ -2,7 +2,9 @@ using Android.Content;
 using Android.OS;
 using AndroidX.Core.Content;
 using System.IO;
+using System.Text.RegularExpressions;
 using Microsoft.Maui.Storage;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Platforms.Android;
 
@@ -768,7 +770,8 @@ public static class EpubOpener
     {
         if (string.IsNullOrWhiteSpace(url)) return null;
         var m = System.Text.RegularExpressions.Regex.Match(
-            url, @"/n/([^/?#]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            url, @"/n/([^/?#]+)",
+            System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return m.Success ? m.Groups[1].Value : null;
     }
 
@@ -901,7 +904,8 @@ public static class EpubOpener
             using var reader = new StreamReader(opf.Open());
             string opfText = reader.ReadToEnd();
             var tMatch = System.Text.RegularExpressions.Regex.Match(
-                opfText, @"<dc:title[^>]*>(.*?)</dc:title>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                opfText, @"<dc:title[^>]*>(.*?)</dc:title>",
+                System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (tMatch.Success && !string.IsNullOrWhiteSpace(tMatch.Groups[1].Value))
             {
                 string epubTitle = System.Net.WebUtility.HtmlDecode(tMatch.Groups[1].Value.Trim());

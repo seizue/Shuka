@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Core;
 
@@ -40,10 +41,10 @@ public class Translator : ITextTranslator, IDisposable
     private const int ChunkSize = 800;
 
     private static readonly Regex SignificantChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled);
+        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     private static readonly Regex AnyChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled);
+        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     // ── Process-wide state compatibility shims ────────────────────────────────
     // The real logic lives on TranslationState (held per Translator in _state). These
@@ -1090,13 +1091,13 @@ public class Translator : ITextTranslator, IDisposable
             using var resp = await _http.SendAsync(req, cts.Token);
             string html = await resp.Content.ReadAsStringAsync(cts.Token);
 
-            var igMatch = Regex.Match(html, @"IG:""([a-zA-Z0-9]+)""");
+            var igMatch = Regex.Match(html, @"IG:""([a-zA-Z0-9]+)""", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             string ig = igMatch.Success ? igMatch.Groups[1].Value : "";
 
-            var iidMatch = Regex.Match(html, @"data-iid=""([^""]+)""");
+            var iidMatch = Regex.Match(html, @"data-iid=""([^""]+)""", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             string iid = iidMatch.Success ? iidMatch.Groups[1].Value : "translator.5026";
 
-            var helperMatch = Regex.Match(html, @"params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*""([^""]+)""");
+            var helperMatch = Regex.Match(html, @"params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*""([^""]+)""", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             TranslationState.BingSession? refreshed = helperMatch.Success
                 ? new TranslationState.BingSession(ig, iid, helperMatch.Groups[1].Value, helperMatch.Groups[2].Value, DateTime.UtcNow + TimeSpan.FromMinutes(10))
                 : null;
@@ -1134,7 +1135,8 @@ public class Translator : ITextTranslator, IDisposable
         string html = await resp.Content.ReadAsStringAsync(cts.Token);
         var m = Regex.Match(html,
             @"class=""result-container""[^>]*>([\s\S]*?)</div>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (!m.Success) return null;
 
         string result = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();

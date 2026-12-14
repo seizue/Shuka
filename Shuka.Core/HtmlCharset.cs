@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Core;
 
@@ -18,7 +19,9 @@ public static class HtmlCharset
     }
 
     private static readonly Regex MetaCharset = new(
-        @"charset\s*=\s*[""']?\s*([\w-]+)", RegexOptions.IgnoreCase);
+        @"charset\s*=\s*[""']?\s*([\w-]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        AdapterHelpers.RegexTimeout);
 
     /// <summary>
     /// Resolves the encoding name to decode <paramref name="rawBytes"/> with. A CJK meta-tag

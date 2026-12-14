@@ -20,8 +20,8 @@ public static class NovelCardBuilder
             return translatedTitle;
 
         string displayTitle = WebUtility.HtmlDecode(rawTitle ?? "");
-        displayTitle = Regex.Replace(displayTitle, @"[【\[][^】\]]*[】\]]", "").Trim();
-        displayTitle = Regex.Replace(displayTitle, @"\s*\(\d+\)\s*$", "").Trim();
+        displayTitle = Regex.Replace(displayTitle, @"[【\[][^】\]]*[】\]]", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
+        displayTitle = Regex.Replace(displayTitle, @"\s*\(\d+\)\s*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
         return string.IsNullOrWhiteSpace(displayTitle) ? (rawTitle ?? "") : displayTitle;
     }
 
@@ -38,11 +38,11 @@ public static class NovelCardBuilder
             if (string.IsNullOrWhiteSpace(value))
                 continue;
 
-            var chapterCn = Regex.Match(value, @"第\s*([0-9零一二三四五六七八九十百千万两]+)\s*章");
+            var chapterCn = Regex.Match(value, @"第\s*([0-9零一二三四五六七八九十百千万两]+)\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (chapterCn.Success)
                 return chapterCn.Value.Replace(" ", "");
 
-            var chapterEn = Regex.Match(value, @"\b(?:chapter|ch)\.?\s*([0-9]{1,6})\b", RegexOptions.IgnoreCase);
+            var chapterEn = Regex.Match(value, @"\b(?:chapter|ch)\.?\s*([0-9]{1,6})\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (chapterEn.Success)
                 return $"Chapter {chapterEn.Groups[1].Value}";
         }

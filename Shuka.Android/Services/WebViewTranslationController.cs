@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Shuka.Android.Platforms.Android;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Services;
 
@@ -294,7 +295,7 @@ public sealed class WebViewTranslationController
             AddLeaveCandidatesFromString(fromGoog, acc, depth + 1);
         }
 
-        foreach (Match m in Regex.Matches(blob, @"[?&]u=([^&]*)", RegexOptions.IgnoreCase))
+        foreach (Match m in Regex.Matches(blob, @"[?&]u=([^&]*)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
         {
             string enc = m.Groups[1].Value;
             if (string.IsNullOrEmpty(enc))
@@ -393,7 +394,7 @@ public sealed class WebViewTranslationController
             return null;
 
         var decoded = new List<string>();
-        foreach (Match m in Regex.Matches(wrapperUrl.Trim(), @"[?&]u=([^&]*)", RegexOptions.IgnoreCase))
+        foreach (Match m in Regex.Matches(wrapperUrl.Trim(), @"[?&]u=([^&]*)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
         {
             string? d = TryDecodeTranslateUValueToHttpUrl(m.Groups[1].Value.Replace('+', ' '));
             if (!string.IsNullOrWhiteSpace(d))
@@ -422,7 +423,7 @@ public sealed class WebViewTranslationController
         if (string.IsNullOrWhiteSpace(url))
             return false;
 
-        MatchCollection matches = Regex.Matches(url, @"[?&]u=([^&]*)", RegexOptions.IgnoreCase);
+        MatchCollection matches = Regex.Matches(url, @"[?&]u=([^&]*)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (matches.Count == 0)
             return false;
 

@@ -30,22 +30,22 @@ public class JpxsAdapter : ISiteAdapter
 
         // Normalize www.jpxs123.com → jpxs123.com
         url = Regex.Replace(url,
-            @"https?://www\.jpxs123\.com/",
+            @"^https?://www\.jpxs123\.com/",
             "https://jpxs123.com/",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // If this is a chapter URL /{category}/{id}/{n}.html, strip the /{n}.html
         // part to get the canonical index URL /{category}/{id}.html
         var chapterM = Regex.Match(url,
-            @"(https?://jpxs123\.com/[a-zA-Z0-9]+/\d+)/\d+\.html",
-            RegexOptions.IgnoreCase);
+            @"^(https?://jpxs123\.com/[a-zA-Z0-9]+/\d+)/\d+\.html(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (chapterM.Success)
             return chapterM.Groups[1].Value + ".html";
 
         // Strip query/fragment from index URL
         var indexM = Regex.Match(url,
-            @"(https?://jpxs123\.com/[a-zA-Z0-9]+/\d+\.html)",
-            RegexOptions.IgnoreCase);
+            @"^(https?://jpxs123\.com/[a-zA-Z0-9]+/\d+\.html)(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return indexM.Success ? indexM.Groups[1].Value : url;
     }
 
@@ -54,21 +54,21 @@ public class JpxsAdapter : ISiteAdapter
         // ── Title ─────────────────────────────────────────────────────────────
         // <h1>全球迷宮：開局設計精絕古城(1-367)</h1> — strip the (1-N) chapter-count suffix
         string title = Regex.Match(html, @"<h1[^>]*>\s*([^<]+?)\s*</h1>",
-            RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
             title = Regex.Match(html, @"<title[^>]*>([^<|_–\-]+)",
-                RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         title = System.Net.WebUtility.HtmlDecode(title);
-        title = Regex.Replace(title, @"\s*[\(（]\s*\d+\s*[-–]\s*\d+\s*[\)）]\s*$", "").Trim();
+        title = Regex.Replace(title, @"\s*[\(（]\s*\d+\s*[-–]\s*\d+\s*[\)）]\s*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
         // ── Author ────────────────────────────────────────────────────────────
         // Pattern: <span>作者：<a href=...>無戒僧</a></span>
         string author = "Unknown";
         var am = Regex.Match(html,
             @"作者[：:]\s*<a[^>]*>([^<]+)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!am.Success)
-            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)");
+            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // ── Chapter list ──────────────────────────────────────────────────────
@@ -76,7 +76,7 @@ public class JpxsAdapter : ISiteAdapter
         // Restrict to the book_list container so nav/related-book links are not picked up.
         string listHtml = Regex.Match(html,
                 @"<div[^>]+class=[""'][^""']*book_list[^""']*[""'][^>]*>([\s\S]*?)</div>",
-                RegexOptions.IgnoreCase)
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
             .Groups[1].Value;
         if (string.IsNullOrWhiteSpace(listHtml))
             listHtml = html;
@@ -84,13 +84,13 @@ public class JpxsAdapter : ISiteAdapter
         // Extract category and numeric id from the index URL
         var urlM = Regex.Match(indexUrl,
             @"jpxs123\.com/([a-zA-Z0-9]+)/(\d+)\.html",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         string category = urlM.Success ? urlM.Groups[1].Value : "";
         string numericId = urlM.Success ? urlM.Groups[2].Value : "";
 
         var chapterMatches = Regex.Matches(listHtml,
             @"href=[""'](?:https?://(?:www\.)?jpxs123\.com)?/([a-zA-Z0-9]+)/(\d+)/(\d+)\.html[""'][^>]*>([^<]*)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var chapters = chapterMatches
             .Cast<Match>()
@@ -114,7 +114,7 @@ public class JpxsAdapter : ISiteAdapter
         string? cover = null;
         var coverM = Regex.Match(html,
             @"<img[^>]+src=[""'](/d/file/p/[^""']+\.(?:jpg|jpeg|png|webp|gif))[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (coverM.Success)
             cover = "https://jpxs123.com" + coverM.Groups[1].Value;
 
@@ -139,11 +139,11 @@ public class JpxsAdapter : ISiteAdapter
         bool isSubsequentPage = IsSubsequentPage(html);
 
         // Remove noise blocks
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Content lives in <div class="read_chapterDetail"> — same ECMS layout as dmxs.org
         string? content = TryExtractReadChapterDetail(html);
@@ -156,7 +156,7 @@ public class JpxsAdapter : ISiteAdapter
                 @"<article[^>]*>([\s\S]*?)</article>",
             })
             {
-                var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+                var m = Regex.Match(html, pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (m.Success && m.Groups[1].Value.Length > 100)
                 {
                     content = m.Groups[1].Value;
@@ -174,7 +174,7 @@ public class JpxsAdapter : ISiteAdapter
             if (trimmed.Length == 0 || IsJpxsNoiseLine(trimmed))
                 continue;
             // Novel body: keep CJK lines
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(trimmed);
         }
 
@@ -184,9 +184,9 @@ public class JpxsAdapter : ISiteAdapter
         if (!isSubsequentPage)
         {
             int chapterStart = result.FindIndex(l =>
-                Regex.IsMatch(l, @"^第\s*[0-9〇零一二三四五六七八九十百千]+\s*[节節章卷回]"));
+                Regex.IsMatch(l, @"^第\s*[0-9〇零一二三四五六七八九十百千]+\s*[节節章卷回]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout));
             if (chapterStart > 0 &&
-                (Regex.IsMatch(result[chapterStart], @"^第\s*[0〇零]*[1一壹]\s*[节節章卷回]") ||
+                (Regex.IsMatch(result[chapterStart], @"^第\s*[0〇零]*[1一壹]\s*[节節章卷回]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) ||
                  result.Take(chapterStart).Any(IsDescriptionHeaderLine)))
             {
                 result.RemoveRange(0, chapterStart);
@@ -205,7 +205,7 @@ public class JpxsAdapter : ISiteAdapter
     private static bool IsSubsequentPage(string html) =>
         Regex.IsMatch(html,
             @"<a[^>]+href=[""'][^""']*/\d+/\d+\.html[""'][^>]*>\s*上一[节節章页頁]",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
     /// <summary>
     /// Isolates <c>div.read_chapterDetail</c> inner HTML, falling back to a loose
@@ -217,11 +217,11 @@ public class JpxsAdapter : ISiteAdapter
 
         var anchored = Regex.Match(html,
             open + @"([\s\S]*?)</div>\s*<div[^>]+class\s*=\s*[""'][^""']*\b(?:pageNav|newpageNav|page)\b",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (anchored.Success && anchored.Groups[1].Length > 20)
             return anchored.Groups[1].Value;
 
-        var loose = Regex.Match(html, open + @"([\s\S]*?)</div>", RegexOptions.IgnoreCase);
+        var loose = Regex.Match(html, open + @"([\s\S]*?)</div>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (loose.Success && loose.Groups[1].Length > 20)
             return loose.Groups[1].Value;
 
@@ -233,14 +233,14 @@ public class JpxsAdapter : ISiteAdapter
     /// </summary>
     private static IEnumerable<string> SplitParagraphs(string htmlFragment)
     {
-        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.IgnoreCase);
+        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (matches.Count > 0)
         {
             foreach (Match m in matches)
             {
                 string chunk = m.Groups[1].Value;
-                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-                chunk = Regex.Replace(chunk, @"<[^>]+>", "");
+                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+                chunk = Regex.Replace(chunk, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 chunk = System.Net.WebUtility.HtmlDecode(chunk);
                 foreach (var line in chunk.Split('\n'))
                 {
@@ -252,9 +252,9 @@ public class JpxsAdapter : ISiteAdapter
             yield break;
         }
 
-        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<[^>]+>", "");
+        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         legacy = System.Net.WebUtility.HtmlDecode(legacy);
         foreach (var line in legacy.Split('\n'))
         {
@@ -275,16 +275,16 @@ public class JpxsAdapter : ISiteAdapter
 
         if (Regex.IsMatch(t,
                 @"(返回目[录錄]|下一[章节節]|上一[章节節]|尾[页頁章]|回目[录錄]|章节目录|章節目錄|推荐阅读|推薦閱讀)",
-                RegexOptions.IgnoreCase))
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             return true;
 
-        if (Regex.IsMatch(t, @"^\d+/\d+$"))
+        if (Regex.IsMatch(t, @"^\d+/\d+$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
 
         // Site watermark
-        if (Regex.IsMatch(t, @"jpxs123", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(t, @"jpxs123", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             return true;
-        if (Regex.IsMatch(t, @"精品小[说說]"))
+        if (Regex.IsMatch(t, @"精品小[说說]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
 
         return false;
@@ -296,12 +296,12 @@ public class JpxsAdapter : ISiteAdapter
     /// </summary>
     private static bool IsDescriptionHeaderLine(string t)
     {
-        if (Regex.IsMatch(t, @"^(作者|時間|时间|分類|分类|狀態|状态|字[數数]|更新)[：:]"))
+        if (Regex.IsMatch(t, @"^(作者|時間|时间|分類|分类|狀態|状态|字[數数]|更新)[：:]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
-        if (Regex.IsMatch(t, @"^[\(（\[【].*[\)）\]】]$") && t.Length < 60)
+        if (Regex.IsMatch(t, @"^[\(（\[【].*[\)）\]】]$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) && t.Length < 60)
             return true;
         // Chapter-count suffix like "書名(1-367)" on its own line
-        if (Regex.IsMatch(t, @"\(\s*\d+\s*[-–]\s*\d+\s*\)$") && t.Length < 60)
+        if (Regex.IsMatch(t, @"\(\s*\d+\s*[-–]\s*\d+\s*\)$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) && t.Length < 60)
             return true;
         return false;
     }

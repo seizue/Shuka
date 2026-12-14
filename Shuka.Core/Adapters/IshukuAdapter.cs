@@ -22,20 +22,21 @@ public class IshukuAdapter : ISiteAdapter
     public string NormalizeUrl(string url)
     {
         if (!url.StartsWith("http")) url = "https://" + url;
-        var m = Regex.Match(url, @"(https?://ishuku\.net/books/[^/?#]+)");
+        var m = Regex.Match(url, @"^(https?://(?:www\.)?ishuku\.net/books/[^/?#]+)(?:[/?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (m.Success) return m.Groups[1].Value;
         return url;
     }
 
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
-        string bookId = Regex.Match(indexUrl, @"/books/([^/?#]+)").Groups[1].Value;
+        string bookId = Regex.Match(indexUrl, @"/books/([^/?#]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
-        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Title: try <h1> first
-        string title = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+        string title = Regex.Match(cleanHtml, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
             title = AdapterHelpers.ExtractMetaContent(html, "og:title") ?? title;
         if (string.IsNullOrWhiteSpace(title))
@@ -43,8 +44,8 @@ public class IshukuAdapter : ISiteAdapter
 
         // Author
         string author = "Unknown";
-        var am = Regex.Match(cleanHtml, @"作者[：:]\s*<[^>]+>([^<]+)<", RegexOptions.IgnoreCase);
-        if (!am.Success) am = Regex.Match(cleanHtml, @"作者[：:]\s*([^\s<\n,，]+)");
+        var am = Regex.Match(cleanHtml, @"作者[：:]\s*<[^>]+>([^<]+)<", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (!am.Success) am = Regex.Match(cleanHtml, @"作者[：:]\s*([^\s<\n,，]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // Cover: construct directly from bookId — the SPA page has no server-rendered og:image
@@ -57,7 +58,7 @@ public class IshukuAdapter : ISiteAdapter
 
     public List<ChapterRef> ParseChapterList(string json, string listUrl)
     {
-        string bookId = Regex.Match(listUrl, @"/api/books/([^/]+)/chapters").Groups[1].Value;
+        string bookId = Regex.Match(listUrl, @"/api/books/([^/]+)/chapters", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         try
         {
@@ -108,10 +109,10 @@ public class IshukuAdapter : ISiteAdapter
         if (string.IsNullOrWhiteSpace(contentHtml)) return new List<string>();
 
         // Convert <p> and <br> to newlines, strip remaining tags, decode entities
-        string text = Regex.Replace(contentHtml, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        text = Regex.Replace(text, @"</p>", "\n", RegexOptions.IgnoreCase);
-        text = Regex.Replace(text, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        text = Regex.Replace(text, @"<[^>]+>", "");
+        string text = Regex.Replace(contentHtml, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        text = Regex.Replace(text, @"</p>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        text = Regex.Replace(text, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        text = Regex.Replace(text, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         text = System.Net.WebUtility.HtmlDecode(text);
 
         var result = new List<string>();
@@ -121,8 +122,8 @@ public class IshukuAdapter : ISiteAdapter
             if (trimmed.Length == 0) continue;
 
             // Keep lines with CJK characters or Chinese dialogue/punctuation
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]") ||
-                (trimmed.Length >= 2 && Regex.IsMatch(trimmed, @"^[""""'''（(].*[""""'''）)…?!？！~]$")))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) ||
+                (trimmed.Length >= 2 && Regex.IsMatch(trimmed, @"^[""""'''（(].*[""""'''）)…?!？！~]$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)))
             {
                 result.Add(trimmed);
             }

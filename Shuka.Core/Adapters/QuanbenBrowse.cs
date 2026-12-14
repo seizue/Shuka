@@ -50,12 +50,12 @@ public class QuanbenBrowse : IBrowsableAdapter
 
         var blockPattern = new Regex(
             @"(<img[^>]+>[\s\S]{0,600}?<h3[\s\S]*?</h3>[\s\S]{0,400}?(?:作者|author)[：:\s]*[^<\n]{1,40})",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Find all /n/{bookId} links (e.g. /n/abc1234/list.html or /n/abc1234/)
         var linkPattern = new Regex(
             @"href=[""'](?:https?:)?(?://(?:www\.)?quanben\.io)?/n/([a-zA-Z0-9_\-]+)(?:/[^""']*|\.html)?[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Walk through all /n/ links in document order
         foreach (Match m in linkPattern.Matches(html))
@@ -75,7 +75,7 @@ public class QuanbenBrowse : IBrowsableAdapter
             string title = "";
             var titleM = Regex.Match(window,
                 @"<h[234][^>]*>\s*(?:<a[^>]*>)?\s*([^<]{2,120})\s*(?:</a>)?\s*</h[234]>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (titleM.Success) title = System.Net.WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
 
             // Fallback: link text itself
@@ -83,13 +83,13 @@ public class QuanbenBrowse : IBrowsableAdapter
             {
                 var aM = Regex.Match(window,
                     @"href=[""'][^""']*/n/" + Regex.Escape(bookId) + @"(?:/[^""']*|\.html)?[""'][^>]*>\s*([^<]{2,120})\s*</a>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (aM.Success) title = System.Net.WebUtility.HtmlDecode(aM.Groups[1].Value.Trim());
             }
 
             if (string.IsNullOrWhiteSpace(title))
             {
-                var altM = Regex.Match(window, @"<img[^>]+alt=[""']([^""']{2,120})[""']", RegexOptions.IgnoreCase);
+                var altM = Regex.Match(window, @"<img[^>]+alt=[""']([^""']{2,120})[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (altM.Success) title = System.Net.WebUtility.HtmlDecode(altM.Groups[1].Value.Trim());
             }
 
@@ -99,7 +99,7 @@ public class QuanbenBrowse : IBrowsableAdapter
             string? cover = null;
             var imgM = Regex.Match(window,
                 @"(?:src|data-src)=[""']((?:https?:)?//[^""'\s>]+\.(?:jpg|jpeg|png|webp))[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (imgM.Success)
             {
                 cover = imgM.Groups[1].Value;
@@ -108,14 +108,14 @@ public class QuanbenBrowse : IBrowsableAdapter
 
             // Author: 作者: or 作者：
             string? author = null;
-            var authM = Regex.Match(window, @"作者[：:\s]*([^\s<,，\n]{1,30})");
+            var authM = Regex.Match(window, @"作者[：:\s]*([^\s<,，\n]{1,30})", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (authM.Success) author = authM.Groups[1].Value.Trim();
 
             // Description: short text after author line
             string? desc = null;
             var descM = Regex.Match(window,
                 @"<(?:p|div)[^>]*>\s*([^\s<][^<]{15,250})\s*</(?:p|div)>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (descM.Success)
                 desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
 
@@ -132,8 +132,8 @@ public class QuanbenBrowse : IBrowsableAdapter
         // Pagination: category pages use /c/{cat}_{page}.html or search uses /{page}.html
         bool hasNext = html.Contains("下一页");
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"_(\d+)\.html$");
-        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
+        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
@@ -146,11 +146,11 @@ public class QuanbenBrowse : IBrowsableAdapter
             if (string.IsNullOrWhiteSpace(sample))
                 continue;
 
-            var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+            var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount))
                 return (cnCount, $"{cnCount} chapters");
 
-            var en = Regex.Match(sample, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.IgnoreCase);
+            var en = Regex.Match(sample, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (en.Success && int.TryParse(en.Groups[1].Value, out int enCount))
                 return (enCount, $"{enCount} chapters");
         }

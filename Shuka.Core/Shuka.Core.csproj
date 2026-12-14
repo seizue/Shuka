@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Shuka.Test" />
+    <InternalsVisibleTo Include="Shuka.Android" />
+    <InternalsVisibleTo Include="Shuka" />
   </ItemGroup>
 
 </Project>

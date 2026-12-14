@@ -20,11 +20,23 @@ public class YamiboAdapter : ISiteAdapter
     public bool Matches(string url) =>
         url.Contains("yamibo.com", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Canonical novel index URL: https://www.yamibo.com/novel/{numericId}</summary>
+    private static readonly Regex NovelIndexRe = new(
+        @"^(?:https?://)?(?:www\.)?yamibo\.com/novel/(?<id>\d+)/?(?:[?#].*)?$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        AdapterHelpers.RegexTimeout);
+
     public string NormalizeUrl(string url)
     {
         // Ensure HTTPS
         if (url.StartsWith("http://")) url = "https://" + url[7..];
         if (!url.StartsWith("http"))   url = "https://" + url;
+
+        // Anchor to the canonical novel index shape (host + /novel/{id}); chapter URLs
+        // such as /novel/view-chapter?id=... do not match and pass through unchanged.
+        var m = NovelIndexRe.Match(url);
+        if (m.Success) return $"https://www.yamibo.com/novel/{m.Groups["id"].Value}";
+
         return url;
     }
 
@@ -34,14 +46,16 @@ public class YamiboAdapter : ISiteAdapter
         // <h3 class="col-md-12" ...>Title</h3>
         string title = Regex.Match(html,
             @"<h3[^>]*class=""[^""]*col-md-12[^""]*""[^>]*>\s*([^<]+?)\s*</h3>",
-            RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
 
         if (string.IsNullOrWhiteSpace(title))
         {
             // Fallback: page <title> tag  → "Title - 百合会"
             title = Regex.Match(html,
                 @"<title>\s*([^<]+?)\s*-\s*百合会\s*</title>",
-                RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         }
 
         // ── Author ───────────────────────────────────────────────────────────────
@@ -53,7 +67,8 @@ public class YamiboAdapter : ISiteAdapter
         // 1) Sidebar author block with img-circle avatar and h5 username
         var authorPanel = Regex.Match(html,
             @"href=""/user/space\?id=\d+""[^>]*>\s*<img[^>]+class=""[^""]*img-circle[^""]*""[^>]*>\s*</a>\s*</p>\s*<h5[^>]*>\s*([^<]+?)\s*</h5>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (authorPanel.Success)
             author = WebUtility.HtmlDecode(authorPanel.Groups[1].Value.Trim());
 
@@ -62,7 +77,8 @@ public class YamiboAdapter : ISiteAdapter
         {
             var oldPanel = Regex.Match(html,
                 @"<h3[^>]*>\s*作者\s*</h3>[\s\S]{0,500}?<a[^>]+href=""/user/space\?id=\d+""[^>]*>\s*([^<]+?)\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (oldPanel.Success)
                 author = WebUtility.HtmlDecode(oldPanel.Groups[1].Value.Trim());
         }
@@ -72,7 +88,8 @@ public class YamiboAdapter : ISiteAdapter
         {
             var am = Regex.Match(html,
                 @"作者[：:]\s*<a[^>]+href=""/user/space\?id=\d+""[^>]*>\s*([^<]+?)\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (am.Success)
                 author = WebUtility.HtmlDecode(am.Groups[1].Value.Trim());
         }
@@ -83,7 +100,8 @@ public class YamiboAdapter : ISiteAdapter
         // </div></div>
         var chapterUrls = Regex.Matches(html,
             @"<a[^>]+href=""(/novel/view-chapter\?id=(\d+))""[^>]*>\s*([^<]+?)\s*</a>",
-            RegexOptions.IgnoreCase)
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout)
             .Select(m => new ChapterRef(
                 "https://www.yamibo.com" + m.Groups[1].Value,
                 WebUtility.HtmlDecode(m.Groups[3].Value.Trim())))
@@ -97,7 +115,8 @@ public class YamiboAdapter : ISiteAdapter
         string? cover = null;
         var coverM = Regex.Match(html,
             @"<img[^>]+class=""img-responsive""[^>]+src=""(/covern/[^""]+)""",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (coverM.Success)
             cover = "https://www.yamibo.com" + coverM.Groups[1].Value.Split('?')[0];
 
@@ -112,8 +131,8 @@ public class YamiboAdapter : ISiteAdapter
         //       <p>...paragraph...</p>  (may contain <br />, HTML entities)
         //     </div>
         //   </div>
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Extract just the chapter body div
         string fragment = TryExtractChapterBody(html) ?? html;
@@ -123,17 +142,18 @@ public class YamiboAdapter : ISiteAdapter
         // Split on <p> tags
         foreach (Match m in Regex.Matches(fragment,
             @"<p(?:\s[^>]*)?>([^<]*(?:<(?!/p>)[^<]*)*)</p>",
-            RegexOptions.IgnoreCase))
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout))
         {
             string inner = m.Groups[1].Value;
             // Strip any remaining inline tags (e.g. <br />)
-            inner = Regex.Replace(inner, @"<[^>]+>", " ");
+            inner = Regex.Replace(inner, @"<[^>]+>", " ", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             inner = WebUtility.HtmlDecode(inner);
             inner = inner.Replace("\u3000", " ").Trim();
 
             if (inner.Length == 0) continue;
             // Only keep lines that contain at least one CJK character
-            if (Regex.IsMatch(inner, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3000-\u303f\uff00-\uffef]"))
+            if (Regex.IsMatch(inner, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\u3000-\u303f\uff00-\uffef]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(inner);
         }
 
@@ -150,7 +170,8 @@ public class YamiboAdapter : ISiteAdapter
         // </div>
         var bodyMatch = Regex.Match(html,
             @"<div[^>]+\bid=""txt""[^>]*>[\s\S]*?<div[^>]+class=""panel-body""[^>]*>([\s\S]*?)</div>\s*</div>\s*</div>\s*</div>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         return bodyMatch.Success ? bodyMatch.Groups[1].Value : null;
     }
 }

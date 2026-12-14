@@ -58,7 +58,8 @@ public class CzBooksBrowse : IBrowsableAdapter
         // czbooks book links: /n/{bookId}  (no chapter sub-path)
         var linkPattern = new Regex(
             @"href=[""'](?:https?:)?(?://czbooks\.net)?/n/([a-zA-Z0-9]+)(?:/[^""'#\s]*|\?[^""'#\s]*)?[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         foreach (Match m in linkPattern.Matches(html))
         {
@@ -68,7 +69,7 @@ public class CzBooksBrowse : IBrowsableAdapter
 
             // Skip chapter links (e.g. /n/bookId/chapterId)
             string fullHref = m.Value;
-            if (Regex.IsMatch(fullHref, @"/n/[a-zA-Z0-9]+/[a-zA-Z0-9]+", RegexOptions.IgnoreCase))
+            if (Regex.IsMatch(fullHref, @"/n/[a-zA-Z0-9]+/[a-zA-Z0-9]+", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
                 continue;
 
             if (!seen.Add(bookId)) continue;
@@ -82,14 +83,15 @@ public class CzBooksBrowse : IBrowsableAdapter
             string title = "";
             var titleM = Regex.Match(ctx,
                 @"(?:novel-item-title|class=[""'][^""']*\btitle\b[^""']*[""'])[^>]*>\s*([^<]{2,120})",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (titleM.Success)
                 title = System.Net.WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
 
             if (string.IsNullOrWhiteSpace(title))
             {
                 var hM = Regex.Match(ctx,
-                    @"<h[1-6][^>]*>\s*([^<]{2,120})\s*</h[1-6]>", RegexOptions.IgnoreCase);
+                    @"<h[1-6][^>]*>\s*([^<]{2,120})\s*</h[1-6]>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (hM.Success) title = System.Net.WebUtility.HtmlDecode(hM.Groups[1].Value.Trim());
             }
 
@@ -97,13 +99,14 @@ public class CzBooksBrowse : IBrowsableAdapter
             {
                 var aM = Regex.Match(ctx,
                     @"href=[""'](?:https?:)?(?://czbooks\.net)?/n/" + Regex.Escape(bookId) + @"(?:/[^""'#\s]*|\?[^""'#\s]*)?[""'][^>]*>\s*([^<]{2,120}?)\s*</a>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                    AdapterHelpers.RegexTimeout);
                 if (aM.Success) title = System.Net.WebUtility.HtmlDecode(aM.Groups[1].Value.Trim());
             }
 
             if (string.IsNullOrWhiteSpace(title))
             {
-                var altM = Regex.Match(ctx, @"<img[^>]+alt=[""']([^""']{2,120})[""']", RegexOptions.IgnoreCase);
+                var altM = Regex.Match(ctx, @"<img[^>]+alt=[""']([^""']{2,120})[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (altM.Success) title = System.Net.WebUtility.HtmlDecode(altM.Groups[1].Value.Trim());
             }
 
@@ -113,7 +116,8 @@ public class CzBooksBrowse : IBrowsableAdapter
             string? author = null;
             var authM = Regex.Match(ctx,
                 @"(?:novel-item-author|author)[^>]*>(?:[\s\S]{0,60}?<a[^>]*>([^<]+)</a>|\s*([^<]{1,40}))",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (authM.Success)
             {
                 string val = authM.Groups[1].Success ? authM.Groups[1].Value : authM.Groups[2].Value;
@@ -121,14 +125,14 @@ public class CzBooksBrowse : IBrowsableAdapter
             }
             if (string.IsNullOrWhiteSpace(author))
             {
-                authM = Regex.Match(ctx, @"作者[：:\s]*([^\s<,，\n]{1,30})");
+                authM = Regex.Match(ctx, @"作者[：:\s]*([^\s<,，\n]{1,30})", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 if (authM.Success) author = authM.Groups[1].Value.Trim();
             }
 
             // ── Cover ─────────────────────────────────────────────────────────────
             string? cover = null;
             var imgM = Regex.Match(ctx,
-                @"(?:src|data-src|srcset)=[""']?((?:https?:)?//[^""'\s>]+\.(?:jpg|jpeg|png|webp))", RegexOptions.IgnoreCase);
+                @"(?:src|data-src|srcset)=[""']?((?:https?:)?//[^""'\s>]+\.(?:jpg|jpeg|png|webp))", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (imgM.Success)
             {
                 cover = imgM.Groups[1].Value;
@@ -145,12 +149,12 @@ public class CzBooksBrowse : IBrowsableAdapter
 
         bool hasNext = html.Contains("下一頁") || html.Contains("下一页") ||
                        html.Contains("pagination") ||
-                       Regex.IsMatch(html, @"/c/[a-zA-Z0-9]+/\d+", RegexOptions.IgnoreCase) ||
-                       Regex.IsMatch(html, @"/(?:new|hot)/\d+", RegexOptions.IgnoreCase);
+                       Regex.IsMatch(html, @"/c/[a-zA-Z0-9]+/\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) ||
+                       Regex.IsMatch(html, @"/(?:new|hot)/\d+", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"/c/[a-zA-Z0-9]+/(\d+)$", RegexOptions.IgnoreCase);
-        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(?:new|hot|s/[^/]+)/(\d+)$", RegexOptions.IgnoreCase);
-        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(\d+)$");
+        var pageM = Regex.Match(pageUrl, @"/c/[a-zA-Z0-9]+/(\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(?:new|hot|s/[^/]+)/(\d+)$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (!pageM.Success) pageM = Regex.Match(pageUrl, @"/(\d+)$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
@@ -161,11 +165,11 @@ public class CzBooksBrowse : IBrowsableAdapter
         if (string.IsNullOrWhiteSpace(sample))
             return (null, null);
 
-        var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+        var cn = Regex.Match(sample, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount))
             return (cnCount, $"{cnCount} chapters");
 
-        var en = Regex.Match(sample, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.IgnoreCase);
+        var en = Regex.Match(sample, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (en.Success && int.TryParse(en.Groups[1].Value, out int enCount))
             return (enCount, $"{enCount} chapters");
 

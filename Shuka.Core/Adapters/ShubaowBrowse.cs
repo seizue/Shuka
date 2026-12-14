@@ -69,7 +69,7 @@ public class ShubaowBrowse : IBrowsableAdapter
         // Pattern 1: Table row listings (ranking, category lists, search results)
         var rowPattern = new Regex(
             @"<tr[^>]*>([\s\S]*?)</tr>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match row in rowPattern.Matches(html))
         {
@@ -77,7 +77,7 @@ public class ShubaowBrowse : IBrowsableAdapter
 
             var linkM = Regex.Match(content,
                 @"href=[""'](?:https?://(?:www\.)?shubaow\.net)?/book/(\d+)\.html[""'][^>]*>\s*([^<]{2,120})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!linkM.Success) continue;
 
             string bookId = linkM.Groups[1].Value;
@@ -90,14 +90,14 @@ public class ShubaowBrowse : IBrowsableAdapter
 
             // Author
             string? author = null;
-            var authM = Regex.Match(content, @"<td[^>]*class=[""'][^""']*text-muted[^""']*[""'][^>]*>\s*([^<]{1,40})\s*</td>", RegexOptions.IgnoreCase);
+            var authM = Regex.Match(content, @"<td[^>]*class=[""'][^""']*text-muted[^""']*[""'][^>]*>\s*([^<]{1,40})\s*</td>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!authM.Success)
-                authM = Regex.Match(content, @"作者[：:]\s*([^\s<,\n]{1,30})");
+                authM = Regex.Match(content, @"作者[：:]\s*([^\s<,\n]{1,30})", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (authM.Success) author = authM.Groups[1].Value.Trim();
 
             // Latest chapter
             string? latestCh = null;
-            var chM = Regex.Match(content, @"href=[""'][^""']*/book/\d+/\d+\.html[""'][^>]*>\s*([^<]+)\s*</a>", RegexOptions.IgnoreCase);
+            var chM = Regex.Match(content, @"href=[""'][^""']*/book/\d+/\d+\.html[""'][^>]*>\s*([^<]+)\s*</a>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (chM.Success) latestCh = System.Net.WebUtility.HtmlDecode(chM.Groups[1].Value.Trim());
 
             novels.Add(new NovelEntry(title, author, url, null, null, null, null, latestCh));
@@ -108,7 +108,7 @@ public class ShubaowBrowse : IBrowsableAdapter
         {
             var linkFallback = new Regex(
                 @"href=[""'](?:https?://(?:www\.)?shubaow\.net)?/book/(\d+)\.html[""'][^>]*>\s*([^<]{2,120})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             foreach (Match m in linkFallback.Matches(html))
             {
                 string bookId = m.Groups[1].Value;
@@ -123,11 +123,11 @@ public class ShubaowBrowse : IBrowsableAdapter
 
         // Determine current page and hasNext
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"/(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         bool hasNext = html.Contains("下一页") || html.Contains("next", StringComparison.OrdinalIgnoreCase) ||
-                       Regex.IsMatch(html, @"href=[""'][^""']*/" + (currentPage + 1) + @"\.html[""']", RegexOptions.IgnoreCase);
+                       Regex.IsMatch(html, @"href=[""'][^""']*/" + (currentPage + 1) + @"\.html[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
     }

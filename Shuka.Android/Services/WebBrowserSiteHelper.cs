@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Services;
 
@@ -13,54 +14,70 @@ public static class WebBrowserSiteHelper
         new(StringComparer.OrdinalIgnoreCase)
         {
             ["quanben.io"] = url => Regex.IsMatch(
-                url, @"quanben\.io/n/[a-zA-Z0-9_\-]+/?", RegexOptions.IgnoreCase),
+                url, @"quanben\.io/n/[a-zA-Z0-9_\-]+/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["czbooks.net"] = url => Regex.IsMatch(
-                url, @"czbooks\.net/n/[a-zA-Z0-9_\-]+/?", RegexOptions.IgnoreCase),
+                url, @"czbooks\.net/n/[a-zA-Z0-9_\-]+/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["69shuba.com"] = url => Regex.IsMatch(
-                url, @"69shuba\.com/book/\d+(\.htm)?/?", RegexOptions.IgnoreCase),
+                url, @"69shuba\.com/book/\d+(\.htm)?/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["52shuku.net"] = url => Regex.IsMatch(
-                url, @"52shuku\.net/[^/]+/(?:[0-9a-zA-Z_]+/)?[a-zA-Z0-9]+\.html", RegexOptions.IgnoreCase),
+                url, @"52shuku\.net/[^/]+/(?:[0-9a-zA-Z_]+/)?[a-zA-Z0-9]+\.html",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["dmxs.org"] = url => Regex.IsMatch(
-                url, @"dmxs\.org/book/\d+\.html", RegexOptions.IgnoreCase),
+                url, @"dmxs\.org/book/\d+\.html",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["ixdzs8.com"] = url => Regex.IsMatch(
-                url, @"ixdzs8\.com/read/\d+/?", RegexOptions.IgnoreCase),
+                url, @"ixdzs8\.com/read/\d+/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["xszj.org"] = url => Regex.IsMatch(
-                url, @"xszj\.org/b/\d+/?", RegexOptions.IgnoreCase),
+                url, @"xszj\.org/b/\d+/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["jjwxc.net"] = url => Regex.IsMatch(
-                url, @"jjwxc\.net/onebook\.php\?novelid=\d+", RegexOptions.IgnoreCase),
+                url, @"jjwxc\.net/onebook\.php\?novelid=\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["po18.tw"] = url => Regex.IsMatch(
-                url, @"po18\.tw/books/\d+/?", RegexOptions.IgnoreCase),
+                url, @"po18\.tw/books/\d+/?",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["shukuge.com"] = url => Regex.IsMatch(
-                url, @"shukuge\.com/book/\d+", RegexOptions.IgnoreCase),
+                url, @"shukuge\.com/book/\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["piaotia.com"] = url => Regex.IsMatch(
-                url, @"piaotia\.com/bookinfo/\d+/\d+\.html", RegexOptions.IgnoreCase),
+                url, @"piaotia\.com/bookinfo/\d+/\d+\.html",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["yamibo.com"] = url => Regex.IsMatch(
-                url, @"yamibo\.com/novel/\d+/?(?:[?#]|$)", RegexOptions.IgnoreCase),
+                url, @"yamibo\.com/novel/\d+/?(?:[?#]|$)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["noveldex.io"] = url => Regex.IsMatch(
-                url, @"noveldex\.io/series/(?:[^/]+/)*[a-zA-Z0-9_\-]+/?(?:[?#]|$)", RegexOptions.IgnoreCase) &&
+                url, @"noveldex\.io/series/(?:[^/]+/)*[a-zA-Z0-9_\-]+/?(?:[?#]|$)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) &&
                 !url.Contains("/chapter/", StringComparison.OrdinalIgnoreCase) &&
-                !Regex.IsMatch(url, @"noveldex\.io/series/?(?:[?#]|$)", RegexOptions.IgnoreCase),
+                !Regex.IsMatch(url, @"noveldex\.io/series/?(?:[?#]|$)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["shubaow.net"] = url => Regex.IsMatch(
-                url, @"shubaow\.net/(?:book/\d+\.html|[^/]+/\d+/)", RegexOptions.IgnoreCase),
+                url, @"shubaow\.net/(?:book/\d+\.html|[^/]+/\d+/)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["fanqienovel.com"] = url => Regex.IsMatch(
-                url, @"fanqienovel\.com/page/\d+", RegexOptions.IgnoreCase),
+                url, @"fanqienovel\.com/page/\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
 
             ["qidian.com"] = url => Regex.IsMatch(
-                url, @"qidian\.com/book/\d+", RegexOptions.IgnoreCase),
+                url, @"qidian\.com/book/\d+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
         };
 
     private static readonly HashSet<string> _cfSites = new(StringComparer.OrdinalIgnoreCase)

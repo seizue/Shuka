@@ -50,7 +50,8 @@ public class Sto9Browse : IBrowsableAdapter
         // sto9.com wraps each book entry in an <li> block containing an imgbox and a newnav
         var blockPattern = new Regex(
             @"<li>\s*<a[^>]*class=""imgbox""[^>]*>[\s\S]*?</li>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         foreach (Match block in blockPattern.Matches(html))
         {
@@ -58,7 +59,8 @@ public class Sto9Browse : IBrowsableAdapter
 
             var titleM = Regex.Match(content,
                 @"<h3><a[^>]*href=[""']([^""']+/book/(\d+)\.html)[""'][^>]*>([^<]+)</a></h3>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (!titleM.Success) continue;
 
             string bookUrl = titleM.Groups[1].Value.Trim();
@@ -75,12 +77,14 @@ public class Sto9Browse : IBrowsableAdapter
             string? status = null;
             var labelBoxM = Regex.Match(content,
                 @"<div class=""labelbox"">([\s\S]*?)</div>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (labelBoxM.Success)
             {
                 var labels = Regex.Matches(labelBoxM.Groups[1].Value,
                     @"<label>(?:<a[^>]*>)?([^<]+?)(?:</a>)?</label>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                    AdapterHelpers.RegexTimeout);
                 if (labels.Count > 0) author = System.Net.WebUtility.HtmlDecode(labels[0].Groups[1].Value.Trim());
                 if (labels.Count > 1) status = System.Net.WebUtility.HtmlDecode(labels[1].Groups[1].Value.Trim());
             }
@@ -89,7 +93,8 @@ public class Sto9Browse : IBrowsableAdapter
             string? cover = null;
             var coverM = Regex.Match(content,
                 @"<img[^>]+(?:data-src|src)=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (coverM.Success)
             {
                 cover = coverM.Groups[1].Value.Trim();
@@ -108,18 +113,20 @@ public class Sto9Browse : IBrowsableAdapter
             string? desc = null;
             var descM = Regex.Match(content,
                 @"<ol[^>]*class=""[^""]*ellipsis[^""]*""[^>]*>([\s\S]*?)</ol>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (descM.Success)
             {
                 desc = System.Net.WebUtility.HtmlDecode(
-                    Regex.Replace(descM.Groups[1].Value, @"<[^>]+>", " ").Trim());
+                    Regex.Replace(descM.Groups[1].Value, @"<[^>]+>", " ", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim());
             }
 
             // Latest chapter
             string? latestChapter = null;
             var chapterM = Regex.Match(content,
                 @"<div class=""zxzj"">[\s\S]*?<a[^>]*>([^<]+)</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (chapterM.Success)
                 latestChapter = System.Net.WebUtility.HtmlDecode(chapterM.Groups[1].Value.Trim());
 
@@ -138,7 +145,7 @@ public class Sto9Browse : IBrowsableAdapter
         bool hasNext = html.Contains("class=\"next\"") || html.Contains("class='next'");
 
         int pageNum = 1;
-        var pageM = Regex.Match(pageUrl, @"_(\d+)\.html", RegexOptions.IgnoreCase);
+        var pageM = Regex.Match(pageUrl, @"_(\d+)\.html", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out pageNum);
 
         return new ListingPage(novels, hasNext, pageNum);

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka;
 
@@ -24,7 +25,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
 
     // Any Chinese character
     private static readonly Regex AnyChineseRegex =
-        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled);
+        new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
     // We keep ONE persistent context/page open for translation — avoids spin-up overhead per chunk
     private IPlaywright?     _playwright;

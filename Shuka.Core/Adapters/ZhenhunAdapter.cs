@@ -24,11 +24,14 @@ public class ZhenhunAdapter : ISiteAdapter
         if (!url.StartsWith("http"))   url = "https://" + url;
 
         // Strip chapter suffix: /slug/1.html → /slug/
-        // Only for the real book/chapter shape (<slug>/<number>.html).  The (?<!/) guard stops
-        // the host from being treated as a slug (https://host/123.html) and reserved listing
-        // segments (e.g. /paihangbang/2.html) are left intact.
-        url = Regex.Replace(url, @"(?<!/)/([^/]+)/\d+\.html$", m =>
-            ReservedPathSegments.Contains(m.Groups[1].Value) ? m.Value : $"/{m.Groups[1].Value}/");
+        // Anchored to the real book/chapter URL shape (host + one slug + numeric page), so the
+        // host can never be treated as a slug and reserved listing segments
+        // (e.g. /paihangbang/2.html) are left intact.
+        url = Regex.Replace(url, @"^(https?://(?:www\.)?zhenhunxiaoshuo\.com)/([^/?#]+)/\d+\.html$", m =>
+                ReservedPathSegments.Contains(m.Groups[2].Value)
+                    ? m.Value
+                    : $"{m.Groups[1].Value}/{m.Groups[2].Value}/",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Ensure a trailing slash for directory-style book URLs, but never mutate file URLs.
         if (!url.EndsWith("/") && !url.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
@@ -63,7 +66,7 @@ public class ZhenhunAdapter : ISiteAdapter
         // ── Title ────────────────────────────────────────────────────────────
         string title = "";
 
-        var titleM = Regex.Match(html, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.IgnoreCase);
+        var titleM = Regex.Match(html, @"<h1[^>]*>\s*([^<]+?)\s*</h1>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (titleM.Success) title = titleM.Groups[1].Value.Trim();
 
         if (string.IsNullOrWhiteSpace(title))
@@ -74,16 +77,16 @@ public class ZhenhunAdapter : ISiteAdapter
                 @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:title[""']",
             })
             {
-                var m = Regex.Match(html, pat, RegexOptions.IgnoreCase);
+                var m = Regex.Match(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (m.Success) { title = m.Groups[1].Value.Trim(); break; }
             }
         }
 
         if (string.IsNullOrWhiteSpace(title))
-            title = Regex.Match(html, @"<title[^>]*>([^<|_–\-<]+)", RegexOptions.IgnoreCase)
+            title = Regex.Match(html, @"<title[^>]*>([^<|_–\-<]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
                          .Groups[1].Value.Trim();
 
-        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读|在线阅读).*$", "").Trim();
+        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读|在线阅读).*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
         // ── Author ───────────────────────────────────────────────────────────
         string author = "Unknown";
@@ -94,14 +97,15 @@ public class ZhenhunAdapter : ISiteAdapter
             @"<span[^>]*class=[""'][^""']*author[^""']*[""'][^>]*>([^<]+)</span>",
         })
         {
-            var m = Regex.Match(html, pat, RegexOptions.IgnoreCase);
+            var m = Regex.Match(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success) { author = m.Groups[1].Value.Trim(); break; }
         }
 
         // ── Slug ─────────────────────────────────────────────────────────────
         var slugM = Regex.Match(indexUrl,
             @"zhenhunxiaoshuo\.com/([^/]+)/?$",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         string slug = slugM.Success ? slugM.Groups[1].Value : "";
 
         // ── Chapter list — try several strategies in order ───────────────────
@@ -113,7 +117,7 @@ public class ZhenhunAdapter : ISiteAdapter
             string pat = @"href=[""'](?:https?://(?:www\.)?zhenhunxiaoshuo\.com)?"
                        + "/" + Regex.Escape(slug) + @"/(\d+)\.html[""'][^>]*>([^<]*)</a>";
 
-            chapters = Regex.Matches(html, pat, RegexOptions.IgnoreCase)
+            chapters = Regex.Matches(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
                 .Cast<Match>()
                 .Select(m => (Num: int.Parse(m.Groups[1].Value),
                               Title: System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim())))
@@ -130,7 +134,7 @@ public class ZhenhunAdapter : ISiteAdapter
         {
             string pat = @"href=[""'](?:https?://(?:www\.)?zhenhunxiaoshuo\.com)?/([a-z0-9\-]+)/(\d+)\.html[""'][^>]*>([^<]*)</a>";
 
-            chapters = Regex.Matches(html, pat, RegexOptions.IgnoreCase)
+            chapters = Regex.Matches(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
                 .Cast<Match>()
                 .Select(m => (Slug2: m.Groups[1].Value,
                               Num:   int.Parse(m.Groups[2].Value),
@@ -155,7 +159,7 @@ public class ZhenhunAdapter : ISiteAdapter
                 @"<(?:div|ul|ol)[^>]+class=[""'][^""']*(?:chapterlist|chapter-list|catalog|mulu|booklist)[^""']*[""'][^>]*>([\s\S]*?)</(?:div|ul|ol)>",
             })
             {
-                var cm = Regex.Match(html, containerPat, RegexOptions.IgnoreCase);
+                var cm = Regex.Match(html, containerPat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (cm.Success && cm.Groups[1].Value.Length > 20)
                 {
                     listSection = cm.Groups[1].Value;
@@ -166,7 +170,7 @@ public class ZhenhunAdapter : ISiteAdapter
             string scope = listSection ?? html;
             string aLinkPat = @"href=[""']([^""']+\.html)[""'][^>]*>([^<]+)</a>";
 
-            chapters = Regex.Matches(scope, aLinkPat, RegexOptions.IgnoreCase)
+            chapters = Regex.Matches(scope, aLinkPat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
                 .Cast<Match>()
                 .Select(m =>
                 {
@@ -179,9 +183,9 @@ public class ZhenhunAdapter : ISiteAdapter
 
                     // Only keep URLs that look like chapter pages
                     if (!href.Contains("zhenhunxiaoshuo.com")) return default;
-                    if (!Regex.IsMatch(href, @"/\d+\.html$")) return default;
+                    if (!Regex.IsMatch(href, @"/\d+\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout)) return default;
 
-                    var numM = Regex.Match(href, @"/(\d+)\.html$");
+                    var numM = Regex.Match(href, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                     int num = numM.Success ? int.Parse(numM.Groups[1].Value) : 0;
                     return (Num: num, Title: label, Url: href);
                 })
@@ -197,7 +201,7 @@ public class ZhenhunAdapter : ISiteAdapter
         {
             string pat = @"href=[""']([^""']*/" + Regex.Escape(slug) + @"/[^""']+)[""'][^>]*>([^<]*)</a>";
 
-            chapters = Regex.Matches(html, pat, RegexOptions.IgnoreCase)
+            chapters = Regex.Matches(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
                 .Cast<Match>()
                 .Select(m =>
                 {
@@ -205,7 +209,7 @@ public class ZhenhunAdapter : ISiteAdapter
                     string label = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
                     if (!href.StartsWith("http"))
                         href = new Uri(new Uri(indexUrl), href).ToString();
-                    var numM = Regex.Match(href, @"/(\d+)\.html$");
+                    var numM = Regex.Match(href, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                     if (!numM.Success) return default;
                     int num = int.Parse(numM.Groups[1].Value);
                     return (Num: num, Title: label, Url: href);
@@ -227,7 +231,7 @@ public class ZhenhunAdapter : ISiteAdapter
             @"<img[^>]+src=[""']([^""']*(?:cover|thumb|book)[^""']*)[""']",
         })
         {
-            var m = Regex.Match(html, pat, RegexOptions.IgnoreCase);
+            var m = Regex.Match(html, pat, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success) { cover = m.Groups[1].Value.Trim(); break; }
         }
 
@@ -250,11 +254,11 @@ public class ZhenhunAdapter : ISiteAdapter
             catch (Exception ex) { ShukaDiagnostics.Swallowed("Zhenhun.ChapterDebugDump", ex); }
         }
 
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Try content containers from most specific to least
         string? fragment = null;
@@ -273,7 +277,7 @@ public class ZhenhunAdapter : ISiteAdapter
             @"<article[^>]*>([\s\S]+?)</article>",
         })
         {
-            var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+            var m = Regex.Match(html, pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success && m.Groups[1].Value.Length > 100)
             {
                 fragment = m.Groups[1].Value;
@@ -284,9 +288,9 @@ public class ZhenhunAdapter : ISiteAdapter
         fragment ??= html;
 
         // Normalise breaks/paragraphs → newlines then strip tags
-        fragment = Regex.Replace(fragment, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        fragment = Regex.Replace(fragment, @"<p[^>]*>",  "\n", RegexOptions.IgnoreCase);
-        fragment = Regex.Replace(fragment, @"<[^>]+>",   "");
+        fragment = Regex.Replace(fragment, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        fragment = Regex.Replace(fragment, @"<p[^>]*>",  "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        fragment = Regex.Replace(fragment, @"<[^>]+>",   "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         string text = System.Net.WebUtility.HtmlDecode(fragment);
 
         var result = new List<string>();
@@ -295,7 +299,7 @@ public class ZhenhunAdapter : ISiteAdapter
             string trimmed = line.Trim().TrimStart('\u3000').Trim();
             if (trimmed.Length == 0) continue;
             if (IsNoiseLine(trimmed)) continue;
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(trimmed);
         }
 
@@ -307,5 +311,5 @@ public class ZhenhunAdapter : ISiteAdapter
         t.Contains("镇魂小说网", StringComparison.Ordinal) ||
         t.Contains("www.", StringComparison.OrdinalIgnoreCase) ||
         t.Contains("http",  StringComparison.OrdinalIgnoreCase) ||
-        Regex.IsMatch(t, @"(上一章|下一章|返回目录|章节目录|目录|推荐阅读|书签|收藏|加入书架|全文阅读)");
+        Regex.IsMatch(t, @"(上一章|下一章|返回目录|章节目录|目录|推荐阅读|书签|收藏|加入书架|全文阅读)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 }

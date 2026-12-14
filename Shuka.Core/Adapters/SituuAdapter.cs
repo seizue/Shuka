@@ -20,7 +20,8 @@ public class SituuAdapter : ISiteAdapter
 
         // Strip chapter suffix: e.g. https://www.situu.cc/85_85861/22864833.html -> https://www.situu.cc/85_85861/
         // Scoped to situu book IDs (digits_digits) so listing pages such as /danmei/index_2.html are left intact.
-        url = Regex.Replace(url, @"/(\d+_\d+)/\d+\.html$", "/$1/");
+        url = Regex.Replace(url, @"^(https?://(?:www\.)?situu\.cc)/(\d+_\d+)/\d+\.html$", "$1/$2/",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Ensure a trailing slash for directory-style book URLs, but never mutate file URLs.
         if (!url.EndsWith("/") && !url.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
@@ -31,29 +32,29 @@ public class SituuAdapter : ISiteAdapter
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
         // Extract book ID (e.g. 85_85861)
-        var idM = Regex.Match(indexUrl, @"/(\d+_\d+)(?:/|$)");
+        var idM = Regex.Match(indexUrl, @"/(\d+_\d+)(?:/|$)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         string bookId = idM.Success ? idM.Groups[1].Value : "";
 
         // Extract Title
         string title = "";
-        var titleM = Regex.Match(html, @"<div class=""book-describe"">[\s\S]*?<h1>([\s\S]*?)</h1>", RegexOptions.IgnoreCase);
+        var titleM = Regex.Match(html, @"<div class=""book-describe"">[\s\S]*?<h1>([\s\S]*?)</h1>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (titleM.Success) title = titleM.Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
         {
-            var ogT = Regex.Match(html, @"<meta[^>]+property=""og:title""[^>]+content=""([^""]+)""", RegexOptions.IgnoreCase);
-            if (!ogT.Success) ogT = Regex.Match(html, @"<meta[^>]+content=""([^""]+)""[^>]+property=""og:title""", RegexOptions.IgnoreCase);
+            var ogT = Regex.Match(html, @"<meta[^>]+property=""og:title""[^>]+content=""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+            if (!ogT.Success) ogT = Regex.Match(html, @"<meta[^>]+content=""([^""]+)""[^>]+property=""og:title""", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (ogT.Success) title = ogT.Groups[1].Value.Trim();
         }
         if (string.IsNullOrWhiteSpace(title))
         {
-            title = Regex.Match(html, @"<title[^>]*>([^<|_–\-]+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            title = Regex.Match(html, @"<title[^>]*>([^<|_–\-]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         }
-        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读).*$", "").Trim();
+        title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读).*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
 
         // Extract Author
         string author = "Unknown";
-        var am = Regex.Match(html, @"作者[：:]\s*<a[^>]*>([^<]+)</a>", RegexOptions.IgnoreCase);
-        if (!am.Success) am = Regex.Match(html, @"作者[：:]\s*([^\s【\n】<&]+)", RegexOptions.IgnoreCase);
+        var am = Regex.Match(html, @"作者[：:]\s*<a[^>]*>([^<]+)</a>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (!am.Success) am = Regex.Match(html, @"作者[：:]\s*([^\s【\n】<&]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // Extract Chapters
@@ -64,7 +65,7 @@ public class SituuAdapter : ISiteAdapter
 
         var chapterMatches = Regex.Matches(listHtml,
             @"href=[""']([^""']*/" + Regex.Escape(bookId) + @"/\d+\.html)[""'][^>]*>([^<]*)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var chapters = chapterMatches
             .Cast<Match>()
@@ -78,7 +79,7 @@ public class SituuAdapter : ISiteAdapter
             // sites listing chapters newest-first don't download in reverse order.
             .OrderBy(x =>
             {
-                var nm = Regex.Match(x.Url, @"/(\d+)\.html$");
+                var nm = Regex.Match(x.Url, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 return nm.Success && int.TryParse(nm.Groups[1].Value, out int n) ? n : int.MaxValue;
             })
             .Select(x => new ChapterRef(
@@ -89,7 +90,7 @@ public class SituuAdapter : ISiteAdapter
 
         // Extract Cover
         string? cover = null;
-        var imgM = Regex.Match(html, @"<div class=""book-img"">[\s\S]*?<img[^>]+src=""([^""]+)""", RegexOptions.IgnoreCase);
+        var imgM = Regex.Match(html, @"<div class=""book-img"">[\s\S]*?<img[^>]+src=""([^""]+)""", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (imgM.Success) cover = imgM.Groups[1].Value.Trim();
         if (cover == null)
             cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
@@ -111,8 +112,8 @@ public class SituuAdapter : ISiteAdapter
 
     public List<string> ExtractChapterText(string html)
     {
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Body text is inside <div id="nr1"> or fallback to <div id="content">
         string? fragment = AdapterHelpers.ExtractBalancedTag(html, @"<div[^>]+id=[""']nr1[""'][^>]*>", "div");
@@ -121,9 +122,9 @@ public class SituuAdapter : ISiteAdapter
         if (string.IsNullOrWhiteSpace(fragment)) fragment = html;
 
         // Convert breaks/paragraphs to newlines
-        fragment = Regex.Replace(fragment, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        fragment = Regex.Replace(fragment, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        fragment = Regex.Replace(fragment, @"<[^>]+>", "");
+        fragment = Regex.Replace(fragment, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        fragment = Regex.Replace(fragment, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        fragment = Regex.Replace(fragment, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
         string text = System.Net.WebUtility.HtmlDecode(fragment);
 
@@ -148,7 +149,7 @@ public class SituuAdapter : ISiteAdapter
             }
 
             // Keep lines containing CJK characters
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             {
                 result.Add(trimmed);
             }

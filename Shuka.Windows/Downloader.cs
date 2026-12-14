@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Shuka.Core;
+using Shuka.Core.Adapters;
 
 namespace Shuka;
 
@@ -237,9 +238,10 @@ internal sealed class Downloader
     {
         if (outFile != null) return outFile;
         string safeName = Regex.Replace(book.TitleEn ?? book.Title,
-            @"[\\/:*?""<>|]", "_").Trim('_');
+            @"[\\/:*?""<>|]", "_",
+            RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
         if (string.IsNullOrWhiteSpace(safeName))
-            safeName = Regex.Match(book.IndexUrl, @"/([^/]+?)/?$").Groups[1].Value;
+            safeName = Regex.Match(book.IndexUrl, @"/([^/]+?)/?$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
         int startCh = book.ChapterFrom > 0 ? book.ChapterFrom : 1;
         int endCh   = startCh + book.Total - 1;
         string rangeSuffix = (book.ChapterFrom > 0 || book.ChapterLimit > 0) && book.Total > 0
@@ -266,7 +268,8 @@ internal sealed class Downloader
     {
         if (outFile != null) return outFile;
         string safeName = Regex.Replace(titleEn ?? title,
-            @"[\\/:*?""<>|]", "_").Trim('_');
+            @"[\\/:*?""<>|]", "_",
+            RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
         if (string.IsNullOrWhiteSpace(safeName))
             safeName = "unknown";
         string fileName = safeName[..Math.Min(safeName.Length, 50)] + $"_sample_ch1-{chapterCount}.epub";

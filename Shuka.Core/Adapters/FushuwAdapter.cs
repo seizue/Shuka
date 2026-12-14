@@ -29,45 +29,45 @@ public class FushuwAdapter : ISiteAdapter
 
         // Normalise to mobile subdomain — all fetches use m.fushuw.org
         url = Regex.Replace(url,
-            @"https?://(?:www\.)?fushuw\.org/",
+            @"^https?://(?:www\.)?fushuw\.org/",
             "https://m.fushuw.org/",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // If this is a chapter URL /{category}/{id}_{page}.html, strip the _{page} suffix
         // to get the canonical index URL /{category}/{id}.html
         // (_0 and .html are equivalent: both serve page 0)
         var chapterM = Regex.Match(url,
-            @"(https?://m\.fushuw\.org/[a-zA-Z0-9]+/\d+)_\d+\.html",
-            RegexOptions.IgnoreCase);
+            @"^(https?://m\.fushuw\.org/[a-zA-Z0-9]+/\d+)_\d+\.html(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (chapterM.Success)
             return chapterM.Groups[1].Value + ".html";
 
         // Strip query/fragment from index URL
         var indexM = Regex.Match(url,
-            @"(https?://m\.fushuw\.org/[a-zA-Z0-9]+/\d+\.html)",
-            RegexOptions.IgnoreCase);
+            @"^(https?://m\.fushuw\.org/[a-zA-Z0-9]+/\d+\.html)(?:[?#].*)?$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return indexM.Success ? indexM.Groups[1].Value : url;
     }
 
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
         // Extract the numeric book ID from the index URL
-        string bookId = Regex.Match(indexUrl, @"/([0-9]+)\.html$").Groups[1].Value;
+        string bookId = Regex.Match(indexUrl, @"/([0-9]+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
 
         // ── Title ─────────────────────────────────────────────────────────────
         string title = Regex.Match(html, @"<h1[^>]*>\s*([^<]+?)\s*</h1>",
-            RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
         if (string.IsNullOrWhiteSpace(title))
             title = Regex.Match(html, @"<title[^>]*>([^<|_–\-]+)",
-                RegexOptions.IgnoreCase).Groups[1].Value.Trim();
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Groups[1].Value.Trim();
 
         // ── Author ────────────────────────────────────────────────────────────
         string author = "Unknown";
         var am = Regex.Match(html,
             @"作者[：:]\s*<a[^>]*>([^<]+)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!am.Success)
-            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)");
+            am = Regex.Match(html, @"作者[：:]\s*([^\s<\n,，]+)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (am.Success) author = am.Groups[1].Value.Trim();
 
         // ── Chapter list ──────────────────────────────────────────────────────
@@ -76,7 +76,7 @@ public class FushuwAdapter : ISiteAdapter
         // Extract category and id from the index URL.
         var urlM = Regex.Match(indexUrl,
             @"(?:m\.|www\.)?fushuw\.org/([a-zA-Z0-9]+)/(\d+)\.html",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         string category = urlM.Success ? urlM.Groups[1].Value : "";
         string numericId = urlM.Success ? urlM.Groups[2].Value : bookId;
 
@@ -86,7 +86,7 @@ public class FushuwAdapter : ISiteAdapter
         // e.g. href="/wucpxiang/58365_203.html" → last page = 203 → total = 204
         var tailM = Regex.Match(html,
             @"href=[""']/[a-zA-Z0-9]+/\d+_(\d+)\.html[""'][^>]*>尾页",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (tailM.Success && int.TryParse(tailM.Groups[1].Value, out int lastPage))
         {
             // Pages go from _0 to _lastPage inclusive
@@ -97,10 +97,10 @@ public class FushuwAdapter : ISiteAdapter
             // Fallback: bold number inside pageLink paragraph — <b>204</b>
             var boldM = Regex.Match(html,
                 @"class=[""']pageLink[""'][^>]*>[\s\S]*?<[^>]*>\s*<b>(\d+)</b>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!boldM.Success)
                 boldM = Regex.Match(html, @"title=[""']总数[""'][^>]*>\s*&nbsp;<b>(\d+)</b>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (boldM.Success && int.TryParse(boldM.Groups[1].Value, out int t))
                 totalChapters = t;
         }
@@ -112,7 +112,7 @@ public class FushuwAdapter : ISiteAdapter
         //      <option value="/wucpxiang/58365_1.html">书名(2)</option>
         var optionMatches = Regex.Matches(html,
             @"<option[^>]+value=[""'](/[a-zA-Z0-9]+/\d+_\d+\.html)[""'][^>]*>([^<]*)</option>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         if (optionMatches.Count > 0)
         {
@@ -123,7 +123,7 @@ public class FushuwAdapter : ISiteAdapter
                     // Derive the chapter number from the page index embedded in the URL
                     // (/wucpxiang/58365_0.html → page 0 → 第1章); only fall back to the
                     // list position if the URL carries no page number.
-                    var pm = Regex.Match(m.Groups[1].Value, @"_(\d+)\.html");
+                    var pm = Regex.Match(m.Groups[1].Value, @"_(\d+)\.html", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                     int page = pm.Success && int.TryParse(pm.Groups[1].Value, out int n) ? n : i;
                     return new ChapterRef(
                         "https://m.fushuw.org" + m.Groups[1].Value,
@@ -154,11 +154,11 @@ public class FushuwAdapter : ISiteAdapter
         // Primary: fushuw cover pattern — d/file/p/...
         var coverM = Regex.Match(html,
             @"<img[^>]+src=[""'](https?://[^""']*fushuw\.org/d/file/[^""']+\.(?:jpg|jpeg|png|webp))[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (!coverM.Success)
             coverM = Regex.Match(html,
                 @"data-original=[""'](https?://[^""']*fushuw\.org/d/file/[^""']+\.(?:jpg|jpeg|png|webp))[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (coverM.Success)
         {
             cover = coverM.Groups[1].Value.Trim();
@@ -172,11 +172,11 @@ public class FushuwAdapter : ISiteAdapter
             // Fallback: og:image
             var ogM = Regex.Match(html,
                 @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (!ogM.Success)
                 ogM = Regex.Match(html,
                     @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (ogM.Success) cover = ogM.Groups[1].Value.Trim();
         }
 
@@ -192,11 +192,11 @@ public class FushuwAdapter : ISiteAdapter
         var (isConfirmedPageOne, isSubsequentPage) = DetectPagePosition(html);
 
         // Remove noise blocks
-        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.IgnoreCase);
-        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<nav[\s\S]*?</nav>",       "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<header[\s\S]*?</header>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        html = Regex.Replace(html, @"<footer[\s\S]*?</footer>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         // Try ECMS content containers in order of specificity
         string? content = TryExtractContent(html);
@@ -210,7 +210,7 @@ public class FushuwAdapter : ISiteAdapter
             if (trimmed.Length == 0 || IsFushuwNoiseLine(trimmed))
                 continue;
             // Keep lines containing CJK characters
-            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]"))
+            if (Regex.IsMatch(trimmed, @"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
                 result.Add(trimmed);
         }
 
@@ -219,10 +219,10 @@ public class FushuwAdapter : ISiteAdapter
         // so subsequent paginated pages preserve prose above mid-page chapter headings.
         if (!isSubsequentPage)
         {
-            int chapterStart = result.FindIndex(l => Regex.IsMatch(l, @"^第\d+章"));
+            int chapterStart = result.FindIndex(l => Regex.IsMatch(l, @"^第\d+章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout));
             if (chapterStart > 0 &&
                 (isConfirmedPageOne ||
-                 Regex.IsMatch(result[chapterStart], @"^第0*1章") ||
+                 Regex.IsMatch(result[chapterStart], @"^第0*1章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) ||
                  result.Take(chapterStart).Any(IsDescriptionHeaderLine)))
             {
                 result.RemoveRange(0, chapterStart);
@@ -236,7 +236,7 @@ public class FushuwAdapter : ISiteAdapter
     {
         var selectedOpt = Regex.Match(html,
             @"<option[^>]+value=[""'][^""']*?_(\d+)\.html[""'][^>]*\bselected\b|<option[^>]+selected[^>]*value=[""'][^""']*?_(\d+)\.html[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (selectedOpt.Success)
         {
             string pageStr = selectedOpt.Groups[1].Success
@@ -248,13 +248,13 @@ public class FushuwAdapter : ISiteAdapter
 
         bool hasPrevLink = Regex.IsMatch(html,
             @"<a[^>]+href=[""'][^""']*?_\d+\.html[""'][^>]*>\s*上一[页頁]",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         return (false, hasPrevLink);
     }
 
     private static bool IsDescriptionHeaderLine(string t) =>
-        Regex.IsMatch(t, @"^(作者|时间|時間|分类|分類|状态|狀態|字数|字數|内容简介|內容簡介|简介|簡介|文案|标签|標籤)[：:]") ||
-        (Regex.IsMatch(t, @"^[\(（\[【].*[\)）\]】]$") && t.Length < 60);
+        Regex.IsMatch(t, @"^(作者|时间|時間|分类|分類|状态|狀態|字数|字數|内容简介|內容簡介|简介|簡介|文案|标签|標籤)[：:]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) ||
+        (Regex.IsMatch(t, @"^[\(（\[【].*[\)）\]】]$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout) && t.Length < 60);
 
     /// <summary>
     /// Tries to isolate the chapter prose from known ECMS content containers.
@@ -267,7 +267,7 @@ public class FushuwAdapter : ISiteAdapter
         // Using a broad match since <td> content may span multiple nested tags.
         var idText = Regex.Match(html,
             @"<td[^>]+id=[""']text[""'][^>]*>([\s\S]+)",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (idText.Success && idText.Groups[1].Length > 100)
         {
             // Trim at the closing </td> if present, otherwise take all
@@ -281,18 +281,18 @@ public class FushuwAdapter : ISiteAdapter
         const string readDetailOpen = @"<div[^>]+class\s*=\s*[""'][^""']*\bread_chapterDetail\b[^""']*[""'][^>]*>";
         var anchored = Regex.Match(html,
             readDetailOpen + @"([\s\S]*?)</div>\s*<div[^>]+class\s*=\s*[""'][^""']*\b(?:pageNav|newpageNav)\b",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (anchored.Success && anchored.Groups[1].Length > 20)
             return anchored.Groups[1].Value;
 
-        var loose = Regex.Match(html, readDetailOpen + @"([\s\S]*?)</div>", RegexOptions.IgnoreCase);
+        var loose = Regex.Match(html, readDetailOpen + @"([\s\S]*?)</div>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (loose.Success && loose.Groups[1].Length > 20)
             return loose.Groups[1].Value;
 
         // id="content"
         var idContent = Regex.Match(html,
             @"<div[^>]+id=[""']content[""'][^>]*>([\s\S]*?)</div>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (idContent.Success && idContent.Groups[1].Length > 100)
             return idContent.Groups[1].Value;
 
@@ -304,7 +304,7 @@ public class FushuwAdapter : ISiteAdapter
             @"<article[^>]*>([\s\S]*?)</article>",
         })
         {
-            var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
+            var m = Regex.Match(html, pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success && m.Groups[1].Value.Length > 100)
                 return m.Groups[1].Value;
         }
@@ -318,14 +318,14 @@ public class FushuwAdapter : ISiteAdapter
     /// </summary>
     private static IEnumerable<string> SplitParagraphs(string htmlFragment)
     {
-        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.IgnoreCase);
+        var matches = Regex.Matches(htmlFragment, @"<p[^>]*>([\s\S]*?)</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (matches.Count > 0)
         {
             foreach (Match m in matches)
             {
                 string chunk = m.Groups[1].Value;
-                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-                chunk = Regex.Replace(chunk, @"<[^>]+>", "");
+                chunk = Regex.Replace(chunk, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+                chunk = Regex.Replace(chunk, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 chunk = System.Net.WebUtility.HtmlDecode(chunk);
                 foreach (var line in chunk.Split('\n'))
                 {
@@ -337,9 +337,9 @@ public class FushuwAdapter : ISiteAdapter
             yield break;
         }
 
-        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.IgnoreCase);
-        legacy = Regex.Replace(legacy, @"<[^>]+>", "");
+        string legacy = Regex.Replace(htmlFragment, @"<br\s*/?>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<p[^>]*>", "\n", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        legacy = Regex.Replace(legacy, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         legacy = System.Net.WebUtility.HtmlDecode(legacy);
         foreach (var line in legacy.Split('\n'))
         {
@@ -360,18 +360,18 @@ public class FushuwAdapter : ISiteAdapter
 
         if (Regex.IsMatch(t,
                 @"(返回目录|下一章|尾章|回目录|章节目录|推荐阅读|上一章|下一页|上一页)",
-                RegexOptions.IgnoreCase))
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             return true;
 
-        if (Regex.IsMatch(t, @"^\d+/\d+$"))
+        if (Regex.IsMatch(t, @"^\d+/\d+$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
 
         // Site watermark lines (e.g. www.fushuw.org, m.fushuw.org, www[.]fushuw[.]org)
-        if (Regex.IsMatch(t, @"fushuw", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(t, @"fushuw", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             return true;
 
         // Donation / server cost text
-        if (Regex.IsMatch(t, @"自愿捐助|捐助|服务器"))
+        if (Regex.IsMatch(t, @"自愿捐助|捐助|服务器", RegexOptions.Compiled, AdapterHelpers.RegexTimeout))
             return true;
 
         return false;

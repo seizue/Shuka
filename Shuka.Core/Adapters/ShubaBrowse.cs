@@ -51,12 +51,12 @@ public class ShubaBrowse : IBrowsableAdapter
 
         // Book links: /book/{id}.htm or /txt/{id}.htm or /book/{id}/
         // The popular/ranking pages wrap each entry in an <li> or <div> block with nested <div>s.
-        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);
-        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.IgnoreCase);
+        string cleanHtml = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        cleanHtml = Regex.Replace(cleanHtml, @"<style[\s\S]*?</style>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         var bookLinkRe = new Regex(
             @"href=[""'](?:https?://(?:www\.)?69shuba\.[a-z]+)?/(?:book|txt)/?(\d+)(?:\.html?|/)?[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         void CollectFromBlocks(IEnumerable<string> blocks)
         {
@@ -90,17 +90,17 @@ public class ShubaBrowse : IBrowsableAdapter
                 string title = "";
                 var titleM = Regex.Match(content,
                     @"<h[34][^>]*>([\s\S]*?)</h[34]>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (titleM.Success)
                 {
-                    string rawTitle = Regex.Replace(titleM.Groups[1].Value, @"<[^>]+>", "").Trim();
+                    string rawTitle = Regex.Replace(titleM.Groups[1].Value, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
                     title = System.Net.WebUtility.HtmlDecode(rawTitle);
                 }
                 if (string.IsNullOrWhiteSpace(title))
                 {
                     var aM = Regex.Match(content,
                         @"href=[""'][^""']*/(?:book|txt)/?" + Regex.Escape(bookId) + @"(?:\.html?|/)?[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                        RegexOptions.IgnoreCase);
+                        RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                     if (aM.Success) title = System.Net.WebUtility.HtmlDecode(aM.Groups[1].Value.Trim());
                 }
                 if (string.IsNullOrWhiteSpace(title)) continue;
@@ -109,23 +109,23 @@ public class ShubaBrowse : IBrowsableAdapter
                 string? cover = null;
                 var imgM = Regex.Match(content,
                     @"<img[^>]+src=[""'](https?://[^""']+)[""']",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (imgM.Success) cover = imgM.Groups[1].Value;
                 if (cover == null && int.TryParse(bookId, out int bid))
                     cover = $"https://cdn.cdnshu.com/files/article/image/{bid / 1000}/{bookId}/{bookId}s.jpg";
 
                 // Author
                 string? author = null;
-                var authM = Regex.Match(content, @"作者[：:]\s*([^\s<,，]{1,30})");
+                var authM = Regex.Match(content, @"作者[：:]\s*([^\s<,，]{1,30})", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 if (!authM.Success)
-                    authM = Regex.Match(content, @"<p[^>]*>\s*([^\s<]{2,20})\s*(?:连载|全本)");
+                    authM = Regex.Match(content, @"<p[^>]*>\s*([^\s<]{2,20})\s*(?:连载|全本)", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 if (authM.Success) author = authM.Groups[1].Value.Trim();
 
                 // Description
                 string? desc = null;
                 var descM = Regex.Match(content,
                     @"<p[^>]*class=""[^""]*(?:desc|intro|summary)[^""]*""[^>]*>([^<]{10,})</p>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                 if (descM.Success) desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
 
                 var chMeta = ExtractChapterMeta(content);
@@ -142,7 +142,7 @@ public class ShubaBrowse : IBrowsableAdapter
         {
             var linkPattern = new Regex(
                 @"href=[""'](?:https?://(?:www\.)?69shuba\.[a-z]+)?/(?:book|txt)/?(\d+)(?:\.html?|/)?[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             foreach (Match m in linkPattern.Matches(html))
             {
                 string bookId = m.Groups[1].Value;
@@ -162,13 +162,13 @@ public class ShubaBrowse : IBrowsableAdapter
         // number is greater than the current page as a "next page" signal — otherwise
         // the current page's own links are counted as evidence of a next page.
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"_(\d+)\.htm$");
+        var pageM = Regex.Match(pageUrl, @"_(\d+)\.htm$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         bool hasNext = html.Contains("下一页");
         if (!hasNext)
         {
-            foreach (Match nm in Regex.Matches(html, @"monthvisit_\d+_\d+_(\d+)\.htm", RegexOptions.IgnoreCase))
+            foreach (Match nm in Regex.Matches(html, @"monthvisit_\d+_\d+_(\d+)\.htm", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
             {
                 if (int.TryParse(nm.Groups[1].Value, out int np) && np > currentPage)
                 {
@@ -183,10 +183,10 @@ public class ShubaBrowse : IBrowsableAdapter
 
     private static (int? count, string? text) ExtractChapterMeta(string window)
     {
-        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章");
+        var cn = Regex.Match(window, @"(?:共|总)?\s*([0-9]{1,5})\s*章", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (cn.Success && int.TryParse(cn.Groups[1].Value, out int cnCount) && cnCount > 0)
             return (cnCount, $"{cnCount} ch");
-        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.IgnoreCase);
+        var en = Regex.Match(window, @"\b([0-9]{1,5})\s*chapters?\b", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (en.Success && int.TryParse(en.Groups[1].Value, out int enCount) && enCount > 0)
             return (enCount, $"{enCount} ch");
         return (null, null);

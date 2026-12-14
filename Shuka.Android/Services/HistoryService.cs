@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Shuka.Core;
 using Shuka.Core.Adapters;
 
@@ -849,7 +850,7 @@ public class HistoryService
                 int count = System.Text.RegularExpressions.Regex.Matches(
                     content,
                     @"<itemref\s+idref=""ch\d+""",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+                    System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout).Count;
 
                 return count;
             }
@@ -934,11 +935,11 @@ public class HistoryService
                             {
                                 using var reader = new StreamReader(opf.Open());
                                 string opfText = reader.ReadToEnd();
-                                var tMatch = System.Text.RegularExpressions.Regex.Match(opfText, @"<dc:title[^>]*>(.*?)</dc:title>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                var tMatch = System.Text.RegularExpressions.Regex.Match(opfText, @"<dc:title[^>]*>(.*?)</dc:title>", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                                 if (tMatch.Success && !string.IsNullOrWhiteSpace(tMatch.Groups[1].Value))
                                     title = System.Net.WebUtility.HtmlDecode(tMatch.Groups[1].Value.Trim());
 
-                                var aMatch = System.Text.RegularExpressions.Regex.Match(opfText, @"<dc:creator[^>]*>(.*?)</dc:creator>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                var aMatch = System.Text.RegularExpressions.Regex.Match(opfText, @"<dc:creator[^>]*>(.*?)</dc:creator>", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
                                 if (aMatch.Success && !string.IsNullOrWhiteSpace(aMatch.Groups[1].Value))
                                     author = System.Net.WebUtility.HtmlDecode(aMatch.Groups[1].Value.Trim());
                             }

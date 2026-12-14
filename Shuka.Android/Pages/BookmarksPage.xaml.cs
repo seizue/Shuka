@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using Shuka.Android.Behaviors;
 using Shuka.Android.Platforms.Android;
 using Shuka.Android.Services;
+using Shuka.Core.Adapters;
 
 namespace Shuka.Android.Pages;
 
@@ -939,7 +941,7 @@ public partial class BookmarksPage : ContentPage
         // Extract and decode Next.js proxy url query param (e.g. /_next/image?url=https%3A%2F%2Fmedia.noveldex.io...)
         if (url.Contains("/_next/image") && url.Contains("url="))
         {
-            var m = System.Text.RegularExpressions.Regex.Match(url, @"[?&]url=([^&]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var m = System.Text.RegularExpressions.Regex.Match(url, @"[?&]url=([^&]+)", System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (m.Success)
             {
                 string inner = Uri.UnescapeDataString(m.Groups[1].Value);

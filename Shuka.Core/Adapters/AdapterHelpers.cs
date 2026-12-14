@@ -5,6 +5,12 @@ namespace Shuka.Core.Adapters;
 
 internal static class AdapterHelpers
 {
+    /// <summary>
+    /// Shared match timeout for regexes that run against untrusted remote HTML/URLs.
+    /// Bounds worst-case backtracking (ReDoS) so a hostile page cannot hang a download thread.
+    /// </summary>
+    public static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
     static AdapterHelpers()
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
@@ -53,11 +59,11 @@ internal static class AdapterHelpers
         string p = Regex.Escape(property);
         var m = Regex.Match(html,
             $@"<meta[^>]+property=[""']{p}[""'][^>]+content=[""']([^""']+)[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.IgnoreCase, RegexTimeout);
         if (!m.Success)
             m = Regex.Match(html,
                 $@"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']{p}[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.IgnoreCase, RegexTimeout);
         return m.Success ? m.Groups[1].Value.Trim() : null;
     }
 
@@ -80,8 +86,8 @@ internal static class AdapterHelpers
     public static IEnumerable<string> ExtractAllBalancedTags(
         string html, string openTagPattern, string tagName, bool advancePastMatch = true)
     {
-        var openRe = new Regex(openTagPattern, RegexOptions.IgnoreCase);
-        var tagRe = new Regex($@"<(/?){Regex.Escape(tagName)}\b([^>]*)>", RegexOptions.IgnoreCase);
+        var openRe = new Regex(openTagPattern, RegexOptions.IgnoreCase, RegexTimeout);
+        var tagRe = new Regex($@"<(/?){Regex.Escape(tagName)}\b([^>]*)>", RegexOptions.IgnoreCase, RegexTimeout);
 
         int searchFrom = 0;
         while (searchFrom < html.Length)

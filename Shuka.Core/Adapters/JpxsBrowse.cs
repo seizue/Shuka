@@ -76,7 +76,7 @@ public class JpxsBrowse : IBrowsableAdapter
         // Anchor-level capture avoids nested-div truncation issues.
         var anchorPattern = new Regex(
             @"<a\s+href=[""']((?:https?://(?:www\.)?jpxs123\.com)?/([a-zA-Z0-9]+)/(\d+)\.html)[""'][^>]*>([\s\S]*?)</a>",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         foreach (Match m in anchorPattern.Matches(html))
         {
@@ -94,29 +94,29 @@ public class JpxsBrowse : IBrowsableAdapter
 
             // Title: <h3> — strip the (1-N) chapter-count suffix
             string title = "";
-            var titleM = Regex.Match(inner, @"<h3[^>]*>([^<]+)</h3>", RegexOptions.IgnoreCase);
+            var titleM = Regex.Match(inner, @"<h3[^>]*>([^<]+)</h3>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (titleM.Success) title = System.Net.WebUtility.HtmlDecode(titleM.Groups[1].Value.Trim());
             if (string.IsNullOrWhiteSpace(title))
-                title = Regex.Replace(inner, @"<[^>]+>", "").Trim();
-            title = Regex.Replace(title, @"\s*[\(（]\s*\d+\s*[-–]\s*\d+\s*[\)）]\s*$", "").Trim();
+                title = Regex.Replace(inner, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
+            title = Regex.Replace(title, @"\s*[\(（]\s*\d+\s*[-–]\s*\d+\s*[\)）]\s*$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim();
             if (title.Length < 2) continue;
 
             // Author: from <div class="booknews">作者:AuthorName
             string? author = null;
-            var authM = Regex.Match(inner, @"作者[：:]\s*([^\s<]{1,30})", RegexOptions.IgnoreCase);
+            var authM = Regex.Match(inner, @"作者[：:]\s*([^\s<]{1,30})", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (authM.Success) author = authM.Groups[1].Value.Trim();
 
             // Cover: /d/file/p/... (make absolute)
             string? cover = null;
             var imgM = Regex.Match(inner,
                 @"<img[^>]+src=[""'](/d/file/p/[^""']+\.(?:jpg|jpeg|png|webp|gif))[""']",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (imgM.Success)
                 cover = "https://jpxs123.com" + imgM.Groups[1].Value;
 
             // Description: first <p> inside .infos
             string? desc = null;
-            var descM = Regex.Match(inner, @"<p[^>]*>([^<]{10,})</p>", RegexOptions.IgnoreCase);
+            var descM = Regex.Match(inner, @"<p[^>]*>([^<]{10,})</p>", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (descM.Success) desc = System.Net.WebUtility.HtmlDecode(descM.Groups[1].Value.Trim());
 
             novels.Add(new NovelEntry(title, author, url, cover, desc, null));
@@ -127,7 +127,7 @@ public class JpxsBrowse : IBrowsableAdapter
         {
             var linkPattern = new Regex(
                 @"href=[""'](?:https?://(?:www\.)?jpxs123\.com)?/([a-zA-Z0-9]+)/(\d+)\.html[""'][^>]*>\s*([^<]{2,80})\s*</a>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             foreach (Match m in linkPattern.Matches(html))
             {
                 string bookId = m.Groups[2].Value;
@@ -141,9 +141,9 @@ public class JpxsBrowse : IBrowsableAdapter
 
         // Pagination: <div class="page"><b>1</b> <a href="/cyjk/index_2.html">2</a>… 下一页
         bool hasNext = html.Contains("下一页") || html.Contains("下一頁") ||
-                       Regex.IsMatch(html, @"index_\d+\.html", RegexOptions.IgnoreCase);
+                       Regex.IsMatch(html, @"index_\d+\.html", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$");
+        var pageM = Regex.Match(pageUrl, @"index_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);

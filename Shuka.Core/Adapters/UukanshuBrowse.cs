@@ -52,7 +52,8 @@ public class UukanshuBrowse : IBrowsableAdapter
         // Find all book links
         var linkPattern = new Regex(
             @"href=[""'](?:https?://(?:www\.)?uukanshu\.cc)?/book/(\d+)/?[""']",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
 
         // Exclude pagination / chapter links — only process the first occurrence of each bookId
         foreach (Match m in linkPattern.Matches(html))
@@ -70,13 +71,15 @@ public class UukanshuBrowse : IBrowsableAdapter
             // <h4><a href="/book/{bookId}/">Title</a></h4>
             var titleM = Regex.Match(window,
                 @"<h[34][^>]*>(?:<a[^>]+>)?\s*([^<]{2,120}?)\s*(?:</a>)?</h[34]>",
-                RegexOptions.IgnoreCase);
+                RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                AdapterHelpers.RegexTimeout);
             if (!titleM.Success)
             {
                 // Fallback: link text
                 titleM = Regex.Match(window,
                     @"/book/" + Regex.Escape(bookId) + @"/?[""'][^>]*>\s*([^<]{2,100}?)\s*</a>",
-                    RegexOptions.IgnoreCase);
+                    RegexOptions.Compiled | RegexOptions.IgnoreCase,
+                    AdapterHelpers.RegexTimeout);
             }
 
             if (!titleM.Success) continue;
@@ -85,17 +88,17 @@ public class UukanshuBrowse : IBrowsableAdapter
 
             // ── Author ────────────────────────────────────────────────────────
             string? author = null;
-            var authM = Regex.Match(window, @"作者[：:\s]*([^\s<,，\n]{1,30})");
+            var authM = Regex.Match(window, @"作者[：:\s]*([^\s<,，\n]{1,30})", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
             if (authM.Success) author = authM.Groups[1].Value.Trim();
 
             // ── Description ───────────────────────────────────────────────────
             string? desc = null;
-            var descM = Regex.Match(window, @"簡介[：:\s]*([^\n]{20,500})", RegexOptions.IgnoreCase);
+            var descM = Regex.Match(window, @"簡介[：:\s]*([^\n]{20,500})", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (descM.Success)
             {
                 // Strip any HTML tags that may be inside the description (e.g. <span class="noshow">)
                 string raw = descM.Groups[1].Value;
-                raw = Regex.Replace(raw, @"<[^>]+>", "");
+                raw = Regex.Replace(raw, @"<[^>]+>", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 desc = System.Net.WebUtility.HtmlDecode(raw).Trim();
                 if (string.IsNullOrWhiteSpace(desc)) desc = null;
             }
@@ -127,7 +130,8 @@ public class UukanshuBrowse : IBrowsableAdapter
         int currentPage = 1;
         var pageM = Regex.Match(pageUrl,
             @"(?:postdate_|quanben[/_])(\d+)(?:\.html)?",
-            RegexOptions.IgnoreCase);
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         int nextPage = currentPage + 1;
@@ -135,7 +139,8 @@ public class UukanshuBrowse : IBrowsableAdapter
         // Check if a link to the next page number exists in the HTML
         if (Regex.IsMatch(html,
             $@"postdate_{nextPage}\.html|quanben[/_]{nextPage}(?:\.html)?",
-            RegexOptions.IgnoreCase))
+            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            AdapterHelpers.RegexTimeout))
         {
             hasNext = true;
         }
