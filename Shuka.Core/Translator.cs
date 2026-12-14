@@ -99,7 +99,40 @@ public class Translator : ITextTranslator, IDisposable
         if (original.Length < 30)
             return AnyChineseRegex.IsMatch(result);
 
-        return ContainsUntranslatedChinese(result);
+        // Long body: a legitimate translation may keep a few Chinese proper nouns (short
+        // bursts, e.g. personal/place names). Flag as untranslated only when a substantial
+        // run of Chinese survives (an untouched clause/sentence) or the result is
+        // overwhelmingly Chinese. A handful of preserved names must not sink an otherwise
+        // good translation and force the chapter to fall back to the Chinese source.
+        return SignificantChineseRegex.IsMatch(result) || IsPredominantlyChinese(result);
+    }
+
+    /// <summary>
+    /// True when Han characters make up an overwhelming share of the text — the result is
+    /// effectively still Chinese rather than a translation that kept a few names.
+    /// </summary>
+    private static bool IsPredominantlyChinese(string text)
+    {
+        if (text.Length == 0) return false;
+        int han = CountHanCharacters(text);
+        return (double)han / text.Length > 0.30;
+    }
+
+    /// <summary>Counts Han ideographs across the standard CJK blocks.</summary>
+    private static int CountHanCharacters(string text)
+    {
+        int n = 0;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if ((c >= 0x4e00 && c <= 0x9fff) ||
+                (c >= 0x3400 && c <= 0x4dbf) ||
+                (c >= 0xf900 && c <= 0xfaff))
+            {
+                n++;
+            }
+        }
+        return n;
     }
 
     /// <summary>
@@ -110,18 +143,7 @@ public class Translator : ITextTranslator, IDisposable
     {
         if (string.IsNullOrWhiteSpace(text)) return false;
 
-        // Count Chinese characters in the text (including ideographs across standard CJK blocks)
-        int chineseCount = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            char c = text[i];
-            if ((c >= 0x4e00 && c <= 0x9fff) ||
-                (c >= 0x3400 && c <= 0x4dbf) ||
-                (c >= 0xf900 && c <= 0xfaff))
-            {
-                chineseCount++;
-            }
-        }
+        int chineseCount = CountHanCharacters(text);
 
         // If there are 5 or more Chinese characters, it definitely contains untranslated Chinese
         if (chineseCount >= 5)

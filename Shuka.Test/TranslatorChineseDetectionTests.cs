@@ -68,6 +68,34 @@ public class TranslatorChineseDetectionTests
         Assert.False(Translator.IsUntranslatedChinese(LongChineseOriginal, result));
     }
 
+    [Fact]
+    public void IsUntranslatedChinese_LongBodyWithFewChineseProperNouns_IsAccepted()
+    {
+        // 6 Han characters (>= the old 5-char cut-off) but only in 2-char bursts, so this is a
+        // real translation that merely kept a few names and must not be rejected.
+        Assert.False(Translator.IsUntranslatedChinese(
+            LongChineseOriginal,
+            "Li Ming (李明) met Zhang Wei (张伟) and Wang Fang (王芳) near the old temple."));
+    }
+
+    [Fact]
+    public void IsUntranslatedChinese_LongBodyWithUntranslatedClause_IsUntranslated()
+    {
+        Assert.True(Translator.IsUntranslatedChinese(
+            LongChineseOriginal,
+            "The chapter opens quietly 这是一整段完全没有翻译的中文正文 and then continues."));
+    }
+
+    [Fact]
+    public void IsUntranslatedChinese_LongBodyDominatedByChinese_IsUntranslated()
+    {
+        // Punctuation splits the text so no single run is long, but the result is still
+        // overwhelmingly Chinese and must be rejected.
+        Assert.True(Translator.IsUntranslatedChinese(
+            LongChineseOriginal,
+            "你好，世界。这是，测试，非常重要。"));
+    }
+
     // ── ContainsUntranslatedChinese ─────────────────────────────────────────
 
     [Theory]
