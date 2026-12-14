@@ -14,7 +14,9 @@ public class ShukuAdapter : ISiteAdapter
     public string NormalizeUrl(string url)
     {
         // Strip chapter suffix: bkd7d_2.html -> bkd7d.html
-        url = Regex.Replace(url, @"_\d+\.html$", ".html");
+        // Scoped to 52shuku book files (filename starts with "bk") so listing/category
+        // pages such as .../index_2.html and slugs ending in _123.html are left intact.
+        url = Regex.Replace(url, @"(/bk[^/]+)_\d+\.html$", "$1.html");
         if (url.StartsWith("http://")) url = "https://" + url[7..];
         if (!url.StartsWith("http")) url = "https://" + url;
         return url;

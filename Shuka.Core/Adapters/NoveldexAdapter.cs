@@ -128,7 +128,7 @@ public class NoveldexAdapter : ISiteAdapter
 
         // Strategy 1: Check __NEXT_DATA__ JSON
         var nextDataM = Regex.Match(html,
-            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*(\{[\s\S]*?\})\s*</script>",
+            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
             RegexOptions.IgnoreCase);
         if (nextDataM.Success)
         {
@@ -280,7 +280,7 @@ public class NoveldexAdapter : ISiteAdapter
         if (cover == null)
         {
             var coverNextDataM = Regex.Match(html,
-                @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*(\{[\s\S]*?\})\s*</script>",
+                @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
                 RegexOptions.IgnoreCase);
             if (coverNextDataM.Success)
             {
@@ -414,7 +414,7 @@ public class NoveldexAdapter : ISiteAdapter
 
         // ── Strategy 2: __NEXT_DATA__ JSON (reliable, present before hydration) ──
         var nextDataM = Regex.Match(cleanHtml,
-            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*(\{[\s\S]*?\})\s*</script>",
+            @"<script[^>]+id=[""']__NEXT_DATA__[""'][^>]*>\s*([\s\S]*?)\s*</script>",
             RegexOptions.IgnoreCase);
         if (nextDataM.Success)
         {

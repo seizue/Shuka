@@ -19,8 +19,12 @@ public class SituuAdapter : ISiteAdapter
         if (!url.StartsWith("http")) url = "https://" + url;
 
         // Strip chapter suffix: e.g. https://www.situu.cc/85_85861/22864833.html -> https://www.situu.cc/85_85861/
-        url = Regex.Replace(url, @"\d+\.html$", "");
-        if (!url.EndsWith("/")) url += "/";
+        // Scoped to situu book IDs (digits_digits) so listing pages such as /danmei/index_2.html are left intact.
+        url = Regex.Replace(url, @"/(\d+_\d+)/\d+\.html$", "/$1/");
+
+        // Ensure a trailing slash for directory-style book URLs, but never mutate file URLs.
+        if (!url.EndsWith("/") && !url.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+            url += "/";
         return url;
     }
 

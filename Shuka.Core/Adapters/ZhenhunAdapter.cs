@@ -24,10 +24,26 @@ public class ZhenhunAdapter : ISiteAdapter
         if (!url.StartsWith("http"))   url = "https://" + url;
 
         // Strip chapter suffix: /slug/1.html → /slug/
-        url = Regex.Replace(url, @"/\d+\.html$", "/");
-        if (!url.EndsWith("/")) url += "/";
+        // Only for the real book/chapter shape (<slug>/<number>.html).  The (?<!/) guard stops
+        // the host from being treated as a slug (https://host/123.html) and reserved listing
+        // segments (e.g. /paihangbang/2.html) are left intact.
+        url = Regex.Replace(url, @"(?<!/)/([^/]+)/\d+\.html$", m =>
+            ReservedPathSegments.Contains(m.Groups[1].Value) ? m.Value : $"/{m.Groups[1].Value}/");
+
+        // Ensure a trailing slash for directory-style book URLs, but never mutate file URLs.
+        if (!url.EndsWith("/") && !url.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+            url += "/";
         return url;
     }
+
+    /// <summary>Path segments used by zhenhunxiaoshuo.com for listing/navigation pages, never book slugs.</summary>
+    private static readonly HashSet<string> ReservedPathSegments = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "newbook", "paihangbang", "search", "tag", "author", "authors", "zuozhe",
+        "category", "categories", "list", "complete", "update", "img", "css", "js",
+        "about", "contact", "sitemap", "notice", "chunai", "yanqing", "baihe",
+        "danmei", "gl", "bl", "home", "index", "page"
+    };
 
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
