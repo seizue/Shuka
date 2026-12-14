@@ -73,11 +73,18 @@ public class SituuAdapter : ISiteAdapter
                 Url = m.Groups[1].Value.Trim(),
                 Title = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim())
             })
+            .DistinctBy(x => x.Url)
+            // Sort by the numeric chapter index in the URL (/{bookId}/{num}.html) so that
+            // sites listing chapters newest-first don't download in reverse order.
+            .OrderBy(x =>
+            {
+                var nm = Regex.Match(x.Url, @"/(\d+)\.html$");
+                return nm.Success && int.TryParse(nm.Groups[1].Value, out int n) ? n : int.MaxValue;
+            })
             .Select(x => new ChapterRef(
                 x.Url.StartsWith("http") ? x.Url : new Uri(new Uri(indexUrl), x.Url).ToString(),
                 string.IsNullOrWhiteSpace(x.Title) ? "Chapter" : x.Title
             ))
-            .DistinctBy(x => x.Url)
             .ToList();
 
         // Extract Cover
