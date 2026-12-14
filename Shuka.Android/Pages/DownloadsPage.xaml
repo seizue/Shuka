@@ -338,6 +338,31 @@
                             </Border.GestureRecognizers>
                         </Border>
 
+                        <!-- Regenerate EPUB from saved chapters (no re-download) -->
+                        <Border x:Name="OptionsSheetRegenerateBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12"
+                                IsVisible="False">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE863;"
+                                       FontFamily="MaterialSymbols"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource TextSecondary}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Regenerate EPUB"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetRegenerateTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
                         <!-- Redownload from Beginning Option -->
                         <Border x:Name="OptionsSheetRedownloadBtn"
                                 BackgroundColor="{DynamicResource BgInput}"

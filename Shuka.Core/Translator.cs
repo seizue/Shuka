@@ -6,32 +6,38 @@ using System.Text.RegularExpressions;
 
 namespace Shuka.Core;
 
-public class Translator : ITextTranslator
+/// <summary>
+/// Which translation backend to use. <see cref="Auto"/> prefers a user-supplied keyed
+/// provider when one is configured, otherwise falls back to the free scrapers.
+/// </summary>
+public enum TranslationEngine
+{
+    Auto,
+    DeepL,
+    Azure,
+    OpenAI,
+    Claude,
+    Gemini,
+    Free
+}
+
+public class Translator : ITextTranslator, IDisposable
 {
     private readonly HttpClient _http;
 
-    public bool IsRateLimited => IsGoogleRateLimited;
+    /// <summary>True only when the free scrapers are in use and Google is cooling down.
+    /// A user-configured keyed provider (DeepL / Azure) has its own quota, so Google's
+    /// cooldown must not throttle the pipeline while one is active.</summary>
+    public bool IsRateLimited => _state.ActiveEngine == TranslationEngine.Free && _state.IsGoogleRateLimited;
 
-    // ── Adaptive Concurrency ──────────────────────────────────────────────────
-    // Standard mode: 3 concurrent requests with 200ms delay.
-    // Throttled mode (rate-limited / error recovery): 1 request at a time with 1500ms delay.
-    private static readonly SemaphoreSlim _standardSem = new(3, 3);
-    private static readonly SemaphoreSlim _throttledSem = new(1, 1);
+    // The cross-chapter rate-limit/circuit-breaker state, BYOK configuration and cached
+    // Bing session live on this object. Every Translator shares TranslationState.Shared by
+    // default (preserving the previous process-wide static behaviour) but a caller can inject
+    // its own instance for isolation/testing.
+    private readonly TranslationState _state;
 
     // 800 chars — comfortable chunk size
     private const int ChunkSize = 800;
-
-    // ── Cross-chapter rate-limit & Circuit Breaker tracking ───────────────────
-    private static bool _googleRateLimited;
-    private static DateTime _googleRateLimitReset = DateTime.MinValue;
-    private static readonly object _rateLimitLock = new();
-    private static bool _isProbingGoogle = false;
-
-    // ── Bing session caching ──────────────────────────────────────────────────
-    private sealed record BingSession(string Ig, string Iid, string Key, string Token, DateTime Expiry);
-    private static BingSession? _bingSession;
-    private static readonly object _bingSessionLock = new();
-    private static readonly SemaphoreSlim _bingAuthLock = new(1, 1);
 
     private static readonly Regex SignificantChineseRegex =
         new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled);
@@ -39,36 +45,46 @@ public class Translator : ITextTranslator
     private static readonly Regex AnyChineseRegex =
         new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]", RegexOptions.Compiled);
 
-    public static bool IsGoogleRateLimited
-    {
-        get
-        {
-            lock (_rateLimitLock)
-            {
-                return _googleRateLimited && DateTime.UtcNow < _googleRateLimitReset;
-            }
-        }
-    }
+    // ── Process-wide state compatibility shims ────────────────────────────────
+    // The real logic lives on TranslationState (held per Translator in _state). These
+    // public static members are retained so external callers (Android / Windows) keep
+    // compiling and continue to drive the one shared TranslationState.Shared instance.
+
+    /// <summary>See <see cref="TranslationState.IsGoogleRateLimited"/>.</summary>
+    public static bool IsGoogleRateLimited => TranslationState.Shared.IsGoogleRateLimited;
 
     public static void MarkGoogleRateLimited(TimeSpan? duration = null)
-    {
-        lock (_rateLimitLock)
-        {
-            _googleRateLimited = true;
-            _googleRateLimitReset = DateTime.UtcNow + (duration ?? TimeSpan.FromMinutes(20));
-            _isProbingGoogle = false;
-        }
-    }
+        => TranslationState.Shared.MarkGoogleRateLimited(duration);
 
-    public static void ClearGoogleRateLimit()
-    {
-        lock (_rateLimitLock)
-        {
-            _googleRateLimited = false;
-            _googleRateLimitReset = DateTime.MinValue;
-            _isProbingGoogle = false;
-        }
-    }
+    public static void ClearGoogleRateLimit() => TranslationState.Shared.ClearGoogleRateLimit();
+
+    public static bool IsBingRateLimited => TranslationState.Shared.IsBingRateLimited;
+
+    public static void MarkBingRateLimited(TimeSpan? duration = null)
+        => TranslationState.Shared.MarkBingRateLimited(duration);
+
+    public static void ClearBingRateLimit() => TranslationState.Shared.ClearBingRateLimit();
+
+    public static bool IsMyMemoryExhausted => TranslationState.Shared.IsMyMemoryExhausted;
+
+    public static void MarkMyMemoryExhausted(TimeSpan? duration = null)
+        => TranslationState.Shared.MarkMyMemoryExhausted(duration);
+
+    public static void ClearMyMemoryExhausted() => TranslationState.Shared.ClearMyMemoryExhausted();
+
+    public static void ConfigureProviders(TranslationEngine engine,
+        IReadOnlyDictionary<TranslationEngine, string> keys, string? azureRegion)
+        => TranslationState.Shared.ConfigureProviders(engine, keys, azureRegion);
+
+    /// <summary>Exponential backoff with jitter: ~1s, ~2s, ... (+ up to 500ms) so parallel
+    /// chunks don't retry a rate-limited provider in lockstep.</summary>
+    private static TimeSpan BackoffDelay(int attempt)
+        => TimeSpan.FromSeconds(Math.Pow(2, attempt - 1) + Random.Shared.NextDouble() * 0.5);
+
+    /// <summary>See <see cref="TranslationState.ActiveEngine"/>.</summary>
+    public static TranslationEngine ActiveEngine => TranslationState.Shared.ActiveEngine;
+
+    internal static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     public static bool IsUntranslatedChinese(string original, string result)
     {
@@ -145,10 +161,24 @@ public class Translator : ITextTranslator
         return false;
     }
 
-    public Translator(HttpClient http)
+    /// <summary>Recognises rate-limit / quota errors from any provider's exception message.</summary>
+    private static bool IsRateLimitError(string message) =>
+        message.Contains("429") ||
+        message.Contains("403") ||
+        message.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+        message.Contains("quota", StringComparison.OrdinalIgnoreCase);
+
+    public Translator(HttpClient http) : this(http, TranslationState.Shared) { }
+
+    internal Translator(HttpClient http, TranslationState state)
     {
         _http = http;
+        _state = state;
     }
+
+    /// <summary>Releases the <see cref="HttpClient"/> this instance was constructed with. Only the
+    /// owner of that client should dispose the translator (e.g. <see cref="BookService"/>).</summary>
+    public void Dispose() => _http.Dispose();
 
     /// <summary>
     /// Translates a short string (title, author name) with MyMemory first,
@@ -160,37 +190,50 @@ public class Translator : ITextTranslator
         if (string.IsNullOrWhiteSpace(text)) return text;
         if (!AnyChineseRegex.IsMatch(text)) return text;
 
-        // ── 1. MyMemory — ideal for short strings ─────────────────────────────
-        try
-        {
-            string? mm = await CallMyMemory(text, ct);
-            if (mm != null && !IsUntranslatedChinese(text, mm))
-                return mm;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { /* fall through */ }
+        // ── 0. User-configured keyed provider (DeepL / Azure) — preferred when set ──
+        string? keyed = await TryKeyedProviderAsync(text, null, ct);
+        if (keyed != null) return keyed;
 
-        // ── 2. Google GTX ─────────────────────────────────────────────────────
-        try
+        // ── 1. MyMemory — ideal for short strings (skipped when its quota is exhausted) ──
+        if (!_state.IsMyMemoryExhausted)
         {
-            string? g = text.Length > 400
-                ? await CallGooglePost(text, ct)
-                : await CallGoogleGtx(text, ct);
-            if (g != null && !IsUntranslatedChinese(text, g))
-                return g;
+            try
+            {
+                string? mm = await CallMyMemory(text, ct);
+                if (mm != null && !IsUntranslatedChinese(text, mm))
+                    return mm;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* fall through */ }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { /* fall through */ }
 
-        // ── 3. Bing ───────────────────────────────────────────────────────────
-        try
+        // ── 2. Google GTX (skipped while Google is cooling down) ──────────────
+        if (!_state.IsGoogleRateLimited)
         {
-            string? b = await CallBingTranslator(text, ct, "auto-detect");
-            if (b != null && !IsUntranslatedChinese(text, b))
-                return b;
+            try
+            {
+                string? g = text.Length > 400
+                    ? await CallGooglePost(text, ct)
+                    : await CallGoogleGtx(text, ct);
+                if (g != null && !IsUntranslatedChinese(text, g))
+                    return g;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* fall through */ }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { /* fall through */ }
+
+        // ── 3. Bing (skipped while Bing is cooling down) ──────────────────────
+        if (!_state.IsBingRateLimited)
+        {
+            try
+            {
+                string? b = await CallBingTranslator(text, ct, "auto-detect");
+                if (b != null && !IsUntranslatedChinese(text, b))
+                    return b;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* fall through */ }
+        }
 
         // All failed — return original
         return text;
@@ -204,26 +247,17 @@ public class Translator : ITextTranslator
         if (!AnyChineseRegex.IsMatch(text)) return text;
 
         // ── Build chunks ──────────────────────────────────────────────────────
-        var chunks = new List<string>();
-        var cur    = new StringBuilder(ChunkSize + 200);
-
-        foreach (var line in text.Split('\n'))
-        {
-            if (cur.Length + line.Length + 1 > ChunkSize && cur.Length > 0)
-            {
-                chunks.Add(cur.ToString());
-                cur.Clear();
-            }
-            if (cur.Length > 0) cur.Append('\n');
-            cur.Append(line);
-        }
-        if (cur.Length > 0) chunks.Add(cur.ToString());
+        var chunks = BuildChunks(text);
 
         // ── Translate chunks with adaptive throttling ─────────────────────────
+        // A keyed provider (DeepL / Azure) has its own quota, so Google's cooldown
+        // must not force the whole pipeline into the 1-at-a-time throttled mode.
+        bool throttled = _state.ActiveEngine == TranslationEngine.Free && _state.IsGoogleRateLimited;
+
         var tasks = chunks.Select(async (chunk, i) =>
         {
             // Pick semaphore based on rate-limit status (1 at a time when throttled, 3 when normal)
-            var sem = IsGoogleRateLimited ? _throttledSem : _standardSem;
+            var sem = throttled ? _state._throttledSem : _state._standardSem;
             await sem.WaitAsync(ct);
             try
             {
@@ -235,7 +269,7 @@ public class Translator : ITextTranslator
                 {
                     if (!ct.IsCancellationRequested)
                     {
-                        int delayMs = IsGoogleRateLimited ? 1500 : 200;
+                        int delayMs = throttled ? 1500 : 200;
                         await Task.Delay(delayMs, CancellationToken.None).ConfigureAwait(false);
                     }
                 }
@@ -252,6 +286,47 @@ public class Translator : ITextTranslator
     }
 
     /// <summary>
+    /// Splits <paramref name="text"/> into chunks of at most <paramref name="chunkSize"/>
+    /// characters, packing whole lines where possible. A single line longer than the limit
+    /// (a chapter that arrived with no paragraph breaks) is hard-split, so no chunk is ever
+    /// sent to a provider above its payload limit.
+    /// </summary>
+    internal static List<string> BuildChunks(string text, int chunkSize = ChunkSize)
+    {
+        var chunks = new List<string>();
+        var cur    = new StringBuilder(chunkSize + 200);
+
+        foreach (var line in text.Split('\n'))
+        {
+            // Line-boundary packing cannot break a line bigger than the limit on its own,
+            // so flush what is pending and hard-split the over-long line by character count.
+            if (line.Length > chunkSize)
+            {
+                if (cur.Length > 0)
+                {
+                    chunks.Add(cur.ToString());
+                    cur.Clear();
+                }
+
+                for (int pos = 0; pos < line.Length; pos += chunkSize)
+                    chunks.Add(line.Substring(pos, Math.Min(chunkSize, line.Length - pos)));
+
+                continue;
+            }
+
+            if (cur.Length + line.Length + 1 > chunkSize && cur.Length > 0)
+            {
+                chunks.Add(cur.ToString());
+                cur.Clear();
+            }
+            if (cur.Length > 0) cur.Append('\n');
+            cur.Append(line);
+        }
+        if (cur.Length > 0) chunks.Add(cur.ToString());
+        return chunks;
+    }
+
+    /// <summary>
     /// Translates a single chunk through multi-layer fallbacks:
     /// 1. Google GTX API (GET/POST) — fastest when not rate-limited
     /// 2. Bing Translator — reliable independent Microsoft backend
@@ -265,25 +340,29 @@ public class Translator : ITextTranslator
         if (string.IsNullOrWhiteSpace(chunk)) return chunk;
         if (!AnyChineseRegex.IsMatch(chunk)) return chunk;
 
+        // ── 0. User-configured keyed provider (DeepL / Azure) — tried first when set ──
+        string? keyed = await TryKeyedProviderAsync(chunk, log, ct);
+        if (keyed != null) return keyed;
+
         // ── 1. Google GTX Circuit Breaker & Single-Probe Recovery ────────────
         bool canTryGoogle = false;
         bool isProbe = false;
         bool probeInProgress = false;
         TimeSpan remainingCooldown = TimeSpan.Zero;
 
-        lock (_rateLimitLock)
+        lock (_state._rateLimitLock)
         {
-            if (!_googleRateLimited)
+            if (!_state._googleRateLimited)
             {
                 canTryGoogle = true;
             }
-            else if (DateTime.UtcNow >= _googleRateLimitReset)
+            else if (DateTime.UtcNow >= _state._googleRateLimitReset)
             {
                 // Cooldown period expired (20 mins).
                 // Use a single-probe pattern so we test Google with only 1 request rather than a burst of parallel chunks.
-                if (!_isProbingGoogle)
+                if (!_state._isProbingGoogle)
                 {
-                    _isProbingGoogle = true;
+                    _state._isProbingGoogle = true;
                     isProbe = true;
                     canTryGoogle = true;
                 }
@@ -294,7 +373,7 @@ public class Translator : ITextTranslator
             }
             else
             {
-                remainingCooldown = _googleRateLimitReset - DateTime.UtcNow;
+                remainingCooldown = _state._googleRateLimitReset - DateTime.UtcNow;
             }
         }
 
@@ -325,13 +404,13 @@ public class Translator : ITextTranslator
                                 {
                                     log?.Invoke("[Google recovery probe succeeded! Google Translate is primary again]");
                                     probeSucceeded = true;
-                                    ClearGoogleRateLimit();
+                                    _state.ClearGoogleRateLimit();
                                 }
                                 return result;
                             }
 
                             log?.Invoke("[Google GTX returned untranslated text — rate limit active, switching to Bing (20m cooldown)]");
-                            MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
+                            _state.MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
                             break;
                         }
                     }
@@ -351,7 +430,7 @@ public class Translator : ITextTranslator
                         if (ex.Message.Contains("429") || ex.Message.Contains("rate limit") || ex.Message.Contains("HTML"))
                         {
                             log?.Invoke("[Google rate limit detected (429/blocked) — switching to Bing (20m cooldown)]");
-                            MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
+                            _state.MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
                             break;
                         }
                         if (attempt < 2) await Task.Delay(400 * attempt, ct);
@@ -362,13 +441,13 @@ public class Translator : ITextTranslator
             {
                 if (isProbe)
                 {
-                    lock (_rateLimitLock)
+                    lock (_state._rateLimitLock)
                     {
-                        _isProbingGoogle = false;
+                        _state._isProbingGoogle = false;
                         // If probe failed or returned untranslated, re-extend cooldown for 20 minutes from now
-                        if (!probeSucceeded && _googleRateLimited)
+                        if (!probeSucceeded && _state._googleRateLimited)
                         {
-                            _googleRateLimitReset = DateTime.UtcNow + TimeSpan.FromMinutes(20);
+                            _state._googleRateLimitReset = DateTime.UtcNow + TimeSpan.FromMinutes(20);
                             log?.Invoke("[Google recovery probe did not succeed — remaining on Bing for another 20 minutes]");
                         }
                     }
@@ -389,66 +468,423 @@ public class Translator : ITextTranslator
         }
 
         // ── 2. Bing Translator (independent high-quality fallback) ───────────
-        try
+        if (!_state.IsBingRateLimited)
         {
-            string? bingRes = await CallBingTranslator(chunk, ct, "auto-detect");
-            if (bingRes == null || IsUntranslatedChinese(chunk, bingRes))
+            try
             {
-                // If auto-detect returned untranslated Chinese, retry once explicitly with zh-Hans
-                if (AnyChineseRegex.IsMatch(chunk))
+                string? bingRes = await CallBingTranslator(chunk, ct, "auto-detect");
+                if (bingRes == null || IsUntranslatedChinese(chunk, bingRes))
                 {
-                    bingRes = await CallBingTranslator(chunk, ct, "zh-Hans");
+                    // If auto-detect returned untranslated Chinese, retry once explicitly with zh-Hans
+                    if (AnyChineseRegex.IsMatch(chunk))
+                    {
+                        bingRes = await CallBingTranslator(chunk, ct, "zh-Hans");
+                    }
+                }
+
+                if (bingRes != null && !IsUntranslatedChinese(chunk, bingRes))
+                {
+                    _state.ClearBingRateLimit();
+                    log?.Invoke("[Bing Translator fallback ok]");
+                    return bingRes;
                 }
             }
-
-            if (bingRes != null && !IsUntranslatedChinese(chunk, bingRes))
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
             {
-                log?.Invoke("[Bing Translator fallback ok]");
-                return bingRes;
+                if (IsRateLimitError(ex.Message))
+                {
+                    _state.MarkBingRateLimited();
+                    log?.Invoke("[Bing rate limit detected — cooling down Bing for 10m]");
+                }
+                else if (IsConnectionAbortedByOs(ex))
+                    log?.Invoke($"[Bing failed: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted' in phone settings]");
+                else
+                    log?.Invoke($"[Bing failed: {ex.Message}]");
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
+        else
         {
-            if (IsConnectionAbortedByOs(ex))
-                log?.Invoke($"[Bing failed: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted' in phone settings]");
-            else
-                log?.Invoke($"[Bing failed: {ex.Message}]");
+            log?.Invoke("[Bing cooling down — skipping]");
         }
 
         // ── 3. MyMemory API ───────────────────────────────────────────────────
-        try
+        if (!_state.IsMyMemoryExhausted)
         {
-            string? mm = await CallMyMemory(chunk, ct);
-            if (mm != null && !IsUntranslatedChinese(chunk, mm))
+            try
             {
-                log?.Invoke("[MyMemory fallback ok]");
-                return mm;
+                string? mm = await CallMyMemory(chunk, ct);
+                if (mm != null && !IsUntranslatedChinese(chunk, mm))
+                {
+                    log?.Invoke("[MyMemory fallback ok]");
+                    return mm;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                if (IsRateLimitError(ex.Message))
+                {
+                    _state.MarkMyMemoryExhausted();
+                    log?.Invoke("[MyMemory quota/limit reached — cooling down until UTC midnight]");
+                }
+                else if (IsConnectionAbortedByOs(ex))
+                    log?.Invoke($"[MyMemory failed: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
+                else
+                    log?.Invoke($"[MyMemory failed: {ex.Message}]");
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            if (IsConnectionAbortedByOs(ex))
-                log?.Invoke($"[MyMemory failed: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
-            else
-                log?.Invoke($"[MyMemory failed: {ex.Message}]");
-        }
 
-        // ── 4. Google Mobile Web scraper ─────────────────────────────────────
-        try
+        // ── 4. Google Mobile Web scraper (last resort) ────────────────────────
+        // The mobile endpoint silently truncates long input, so only use it when the whole
+        // chunk fits — otherwise we would accept a partial translation and drop the tail of
+        // the text without any error.
+        if (chunk.Length <= 600)
         {
-            string truncated = chunk.Length > 600 ? chunk[..600] : chunk;
-            string? result = await CallGoogleMobileWeb(truncated, ct);
-            if (result != null && !IsUntranslatedChinese(chunk, result))
-                return result;
+            try
+            {
+                string? result = await CallGoogleMobileWeb(chunk, ct);
+                if (result != null && !IsUntranslatedChinese(chunk, result))
+                    return result;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* ignored as mobile endpoint is usually 429 when GTX is */ }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { /* ignored as mobile endpoint is usually 429 when GTX is */ }
 
         // ── All endpoints failed: throw so caller can record failure ──────────
         log?.Invoke("[all translation endpoints failed for chunk]");
         throw new TranslationFailedException("All translation endpoints failed or were rate-limited.");
+    }
+
+    /// <summary>
+    /// Tries the user's configured keyed provider (DeepL or Azure). Returns the translation,
+    /// or null when none is configured / the provider failed — so the caller falls through to
+    /// the free scrapers. Successful calls to a keyed engine never touch the scraper breakers.
+    /// </summary>
+    private async Task<string?> TryKeyedProviderAsync(string text, Action<string>? log, CancellationToken ct)
+    {
+        var provider = _state.ActiveEngine;
+        if (provider == TranslationEngine.Free) return null;
+
+        // Keyed providers rate-limit by request rate (DeepL and friends return HTTP 429 when
+        // you send too many requests in a short window). Retry such a 429 a couple of times
+        // with exponential backoff + jitter — honoring Retry-After when the server sends one —
+        // then cool the provider down so later chunks use the free engines for a short while.
+        const int maxAttempts = 3;   // 1 initial try + 2 retries
+
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            try
+            {
+                string? result = provider switch
+                {
+                    TranslationEngine.DeepL  => await CallDeepL(text, ct),
+                    TranslationEngine.Azure  => await CallAzure(text, ct),
+                    TranslationEngine.OpenAI => await CallOpenAI(text, ct),
+                    TranslationEngine.Claude => await CallClaude(text, ct),
+                    TranslationEngine.Gemini => await CallGemini(text, ct),
+                    _ => null
+                };
+
+                if (result != null && !IsUntranslatedChinese(text, result))
+                {
+                    log?.Invoke($"[{ProviderLabel(provider)} (your API key) ok]");
+                    return result;
+                }
+                return null;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                // Only a rate-limit response is worth retrying; everything else (bad key,
+                // quota, generic failure) is terminal for this chunk.
+                if (ex is not ProviderHttpException pex || !pex.IsRateLimit)
+                {
+                    HandleKeyedFailure(ex, provider, log);
+                    return null;
+                }
+
+                if (attempt < maxAttempts)
+                {
+                    var wait = pex.RetryAfter ?? BackoffDelay(attempt);
+                    log?.Invoke($"[{ProviderLabel(provider)} rate limited (HTTP {pex.StatusCode}) — retry {attempt}/{maxAttempts - 1} in {wait.TotalSeconds:0.#}s]");
+                    await Task.Delay(wait, ct);
+                    continue;
+                }
+
+                _state.MarkProviderRateLimited(provider);
+                log?.Invoke($"[{ProviderLabel(provider)} still rate limited — cooling down {TranslationState.ProviderCooldownSeconds}s; using the free engines meanwhile]");
+                return null;
+            }
+        }
+        return null;
+    }
+
+    internal static string ProviderLabel(TranslationEngine engine) => engine switch
+    {
+        TranslationEngine.DeepL  => "DeepL",
+        TranslationEngine.Azure  => "Azure Translator",
+        TranslationEngine.OpenAI => "OpenAI (ChatGPT)",
+        TranslationEngine.Claude => "Claude",
+        TranslationEngine.Gemini => "Gemini",
+        TranslationEngine.Free   => "Free (Google / Bing / MyMemory)",
+        _                        => "Auto"
+    };
+
+    private void HandleKeyedFailure(Exception ex, TranslationEngine provider, Action<string>? log)
+    {
+        string name = ProviderLabel(provider);
+        string msg = ex.Message;
+
+        if (msg.Contains("401") || msg.Contains("403"))
+        {
+            lock (_state._rateLimitLock) _state._rejected.Add(provider);
+            log?.Invoke($"[{name} rejected the API key (401/403) — disabling it for this session; check your key in Settings]");
+        }
+        else if (msg.Contains("456"))
+        {
+            // DeepL returns 456 when a plan's character quota is used up.
+            log?.Invoke($"[{name} character quota exceeded — falling back to the free engines]");
+        }
+        else if (IsRateLimitError(msg))
+        {
+            log?.Invoke($"[{name} rate limited — falling back to the free engines]");
+        }
+        else if (IsConnectionAbortedByOs(ex))
+        {
+            log?.Invoke($"[{name} failed: Connection aborted by OS power saving when switching apps]");
+        }
+        else
+        {
+            log?.Invoke($"[{name} failed: {msg}]");
+        }
+    }
+
+    /// <summary>Non-success HTTP response from a keyed provider. Carries the status code and,
+    /// for a 429, whatever Retry-After hint the server sent so the caller can back off well.</summary>
+    private sealed class ProviderHttpException(string label, int statusCode, TimeSpan? retryAfter)
+        : Exception($"{label} HTTP {statusCode}")
+    {
+        public int StatusCode { get; } = statusCode;
+        public TimeSpan? RetryAfter { get; } = retryAfter;
+        public bool IsRateLimit => StatusCode == 429;
+    }
+
+    /// <summary>Builds a <see cref="ProviderHttpException"/> from a failed response, parsing the
+    /// Retry-After header (delta-seconds or HTTP-date) when present.</summary>
+    private static ProviderHttpException HttpError(string label, HttpResponseMessage resp)
+    {
+        TimeSpan? retryAfter = null;
+        var ra = resp.Headers.RetryAfter;
+        if (ra?.Delta is { } delta && delta > TimeSpan.Zero) retryAfter = delta;
+        else if (ra?.Date is { } date)
+        {
+            var d = date - DateTimeOffset.UtcNow;
+            if (d > TimeSpan.Zero) retryAfter = d;
+        }
+        return new ProviderHttpException(label, (int)resp.StatusCode, retryAfter);
+    }
+
+    /// <summary>DeepL REST API. Free keys (ending in ":fx") use api-free.deepl.com.</summary>
+    private async Task<string?> CallDeepL(string text, CancellationToken ct)
+    {
+        string key = _state.GetKey(TranslationEngine.DeepL);
+
+        string host = key.EndsWith(":fx", StringComparison.OrdinalIgnoreCase)
+            ? "api-free.deepl.com" : "api.deepl.com";
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"https://{host}/v2/translate");
+        req.Headers.TryAddWithoutValidation("Authorization", $"DeepL-Auth-Key {key}");
+        req.Headers.TryAddWithoutValidation("User-Agent", "Shuka/1.0");
+        req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            { "text", text },
+            { "target_lang", "EN" },
+            { "source_lang", "ZH" }
+        });
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        using var resp = await _http.SendAsync(req, cts.Token);
+        if (!resp.IsSuccessStatusCode)
+            throw HttpError("DeepL", resp);
+
+        string json = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var jdoc = JsonDocument.Parse(json);
+        if (!jdoc.RootElement.TryGetProperty("translations", out var arr) || arr.GetArrayLength() == 0)
+            return null;
+
+        string? result = arr[0].TryGetProperty("text", out var t) ? t.GetString() : null;
+        return string.IsNullOrWhiteSpace(result) ? null : result.Trim();
+    }
+
+    /// <summary>Azure Cognitive Services Translator (v3 REST API).</summary>
+    private async Task<string?> CallAzure(string text, CancellationToken ct)
+    {
+        string key = _state.GetKey(TranslationEngine.Azure);
+        string? region;
+        lock (_state._rateLimitLock) region = _state._azureRegion;
+
+        const string url = "https://api.cognitive.microsofttranslator.com/translate" +
+            "?api-version=3.0&from=zh-Hans&to=en";
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        req.Headers.TryAddWithoutValidation("Ocp-Apim-Subscription-Key", key);
+        if (!string.IsNullOrEmpty(region))
+            req.Headers.TryAddWithoutValidation("Ocp-Apim-Subscription-Region", region);
+        req.Headers.TryAddWithoutValidation("X-ClientTraceId", Guid.NewGuid().ToString());
+        req.Content = new StringContent(
+            $"[{{\"Text\":{JsonSerializer.Serialize(text)}}}]", Encoding.UTF8, "application/json");
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        using var resp = await _http.SendAsync(req, cts.Token);
+        if (!resp.IsSuccessStatusCode)
+            throw HttpError("Azure", resp);
+
+        string json = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var jdoc = JsonDocument.Parse(json);
+        if (jdoc.RootElement.ValueKind != JsonValueKind.Array || jdoc.RootElement.GetArrayLength() == 0)
+            return null;
+
+        if (!jdoc.RootElement[0].TryGetProperty("translations", out var arr) || arr.GetArrayLength() == 0)
+            return null;
+
+        string? result = arr[0].TryGetProperty("text", out var t) ? t.GetString() : null;
+        return string.IsNullOrWhiteSpace(result) ? null : result.Trim();
+    }
+
+    // ── LLM providers (OpenAI / Claude / Gemini) ──────────────────────────────
+    // These are chat-completion APIs used as translators. The model defaults below are
+    // used when the user has not set a model in Settings; model names change over time
+    // as vendors ship new versions, so they are user-overridable.
+
+    internal const string DefaultOpenAiModel = "gpt-4o-mini";
+    internal const string DefaultClaudeModel = "claude-3-5-haiku-latest";
+    internal const string DefaultGeminiModel = "gemini-2.0-flash";
+
+    /// <summary>See <see cref="TranslationState.ConfigureModels"/>.</summary>
+    public static void ConfigureModels(IReadOnlyDictionary<TranslationEngine, string> models)
+        => TranslationState.Shared.ConfigureModels(models);
+
+    private const string TranslateSystemPrompt =
+        "You are a professional literary translator. Translate the user's text from Chinese " +
+        "into natural, fluent English. Preserve the original meaning and tone. " +
+        "Output ONLY the English translation — no notes, explanations, or quotation marks.";
+
+    /// <summary>Removes stray wrapping quotes/surrounding whitespace an LLM may add.</summary>
+    private static string? CleanLlm(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        string r = s.Trim();
+        if (r.Length > 1 && r[0] == '"' && r[^1] == '"') r = r[1..^1].Trim();
+        return r.Length == 0 ? null : r;
+    }
+
+    private static HttpRequestMessage JsonPost(string url, object payload, Action<HttpRequestMessage>? headers = null)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+        };
+        headers?.Invoke(req);
+        return req;
+    }
+
+    private async Task<string?> CallOpenAI(string text, CancellationToken ct)
+    {
+        string key = _state.GetKey(TranslationEngine.OpenAI);
+        var payload = new
+        {
+            model = _state.ModelFor(TranslationEngine.OpenAI),
+            temperature = 0,
+            messages = new object[]
+            {
+                new { role = "system", content = TranslateSystemPrompt },
+                new { role = "user",   content = text }
+            }
+        };
+        using var req = JsonPost("https://api.openai.com/v1/chat/completions", payload,
+            r => r.Headers.TryAddWithoutValidation("Authorization", $"Bearer {key}"));
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(45));
+
+        using var resp = await _http.SendAsync(req, cts.Token);
+        if (!resp.IsSuccessStatusCode)
+            throw HttpError("OpenAI", resp);
+
+        string json = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var jdoc = JsonDocument.Parse(json);
+        if (!jdoc.RootElement.TryGetProperty("choices", out var ch) || ch.GetArrayLength() == 0)
+            return null;
+        return ch[0].TryGetProperty("message", out var m) && m.TryGetProperty("content", out var c)
+            ? CleanLlm(c.GetString()) : null;
+    }
+
+    private async Task<string?> CallClaude(string text, CancellationToken ct)
+    {
+        string key = _state.GetKey(TranslationEngine.Claude);
+        var payload = new
+        {
+            model = _state.ModelFor(TranslationEngine.Claude),
+            max_tokens = 4096,
+            temperature = 0,
+            system = TranslateSystemPrompt,
+            messages = new object[] { new { role = "user", content = text } }
+        };
+        using var req = JsonPost("https://api.anthropic.com/v1/messages", payload, r =>
+        {
+            r.Headers.TryAddWithoutValidation("x-api-key", key);
+            r.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+        });
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(45));
+
+        using var resp = await _http.SendAsync(req, cts.Token);
+        if (!resp.IsSuccessStatusCode)
+            throw HttpError("Claude", resp);
+
+        string json = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var jdoc = JsonDocument.Parse(json);
+        if (!jdoc.RootElement.TryGetProperty("content", out var arr) || arr.GetArrayLength() == 0)
+            return null;
+        return arr[0].TryGetProperty("text", out var t) ? CleanLlm(t.GetString()) : null;
+    }
+
+    private async Task<string?> CallGemini(string text, CancellationToken ct)
+    {
+        string key = _state.GetKey(TranslationEngine.Gemini);
+        var payload = new
+        {
+            systemInstruction = new { parts = new object[] { new { text = TranslateSystemPrompt } } },
+            contents = new object[] { new { parts = new object[] { new { text } } } },
+            generationConfig = new { temperature = 0 }
+        };
+        string model = _state.ModelFor(TranslationEngine.Gemini);
+        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent" +
+            $"?key={Uri.EscapeDataString(key)}";
+        using var req = JsonPost(url, payload);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(45));
+
+        using var resp = await _http.SendAsync(req, cts.Token);
+        if (!resp.IsSuccessStatusCode)
+            throw HttpError("Gemini", resp);
+
+        string json = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var jdoc = JsonDocument.Parse(json);
+        if (!jdoc.RootElement.TryGetProperty("candidates", out var cand) || cand.GetArrayLength() == 0)
+            return null;
+        if (!cand[0].TryGetProperty("content", out var content) ||
+            !content.TryGetProperty("parts", out var parts) || parts.GetArrayLength() == 0 ||
+            !parts[0].TryGetProperty("text", out var t))
+            return null;
+        return CleanLlm(t.GetString());
     }
 
     /// <summary>Google Translate unofficial GET endpoint (gtx client).</summary>
@@ -511,7 +947,7 @@ public class Translator : ITextTranslator
         for (int attempt = 1; attempt <= 2; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            BingSession? session = null;
+            TranslationState.BingSession? session = null;
             try
             {
                 session = await EnsureBingSessionAsync(ct, forceRefresh: attempt > 1);
@@ -588,34 +1024,34 @@ public class Translator : ITextTranslator
         return null;
     }
 
-    private static void InvalidateBingSession(BingSession failedSession)
+    private void InvalidateBingSession(TranslationState.BingSession failedSession)
     {
-        lock (_bingSessionLock)
+        lock (_state._bingSessionLock)
         {
-            if (ReferenceEquals(_bingSession, failedSession))
-                _bingSession = null;
+            if (ReferenceEquals(_state._bingSession, failedSession))
+                _state._bingSession = null;
         }
     }
 
-    private async Task<BingSession?> EnsureBingSessionAsync(CancellationToken ct, bool forceRefresh = false)
+    private async Task<TranslationState.BingSession?> EnsureBingSessionAsync(CancellationToken ct, bool forceRefresh = false)
     {
         if (!forceRefresh)
         {
-            lock (_bingSessionLock)
+            lock (_state._bingSessionLock)
             {
-                if (_bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
+                if (_state._bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
                     return cached;
             }
         }
 
-        await _bingAuthLock.WaitAsync(ct);
+        await _state._bingAuthLock.WaitAsync(ct);
         try
         {
             if (!forceRefresh)
             {
-                lock (_bingSessionLock)
+                lock (_state._bingSessionLock)
                 {
-                    if (_bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
+                    if (_state._bingSession is { } cached && DateTime.UtcNow < cached.Expiry)
                         return cached;
                 }
             }
@@ -639,20 +1075,20 @@ public class Translator : ITextTranslator
             string iid = iidMatch.Success ? iidMatch.Groups[1].Value : "translator.5026";
 
             var helperMatch = Regex.Match(html, @"params_AbusePreventionHelper\s*=\s*\[\s*(\d+)\s*,\s*""([^""]+)""");
-            BingSession? refreshed = helperMatch.Success
-                ? new BingSession(ig, iid, helperMatch.Groups[1].Value, helperMatch.Groups[2].Value, DateTime.UtcNow + TimeSpan.FromMinutes(10))
+            TranslationState.BingSession? refreshed = helperMatch.Success
+                ? new TranslationState.BingSession(ig, iid, helperMatch.Groups[1].Value, helperMatch.Groups[2].Value, DateTime.UtcNow + TimeSpan.FromMinutes(10))
                 : null;
 
-            lock (_bingSessionLock)
+            lock (_state._bingSessionLock)
             {
-                _bingSession = refreshed;
+                _state._bingSession = refreshed;
             }
 
             return refreshed;
         }
         finally
         {
-            _bingAuthLock.Release();
+            _state._bingAuthLock.Release();
         }
     }
 
@@ -720,7 +1156,10 @@ public class Translator : ITextTranslator
         for (int i = 0; i < parts.Count; i++)
         {
             string? r = await CallMyMemoryChunk(parts[i].Text, ct);
-            if (r == null) return null;
+            // A single unmatched/echoed segment must not discard the whole chunk.
+            // Keep the original segment; the caller still validates the combined
+            // result for leftover Chinese before accepting it.
+            r ??= parts[i].Text;
 
             if (i > 0)
             {
@@ -869,22 +1308,56 @@ public class Translator : ITextTranslator
 
         string json = await resp.Content.ReadAsStringAsync(cts.Token);
         using var jdoc = JsonDocument.Parse(json);
+        var root = jdoc.RootElement;
 
-        int responseStatus = jdoc.RootElement
-            .GetProperty("responseStatus")
-            .GetInt32();
+        // MyMemory returns responseStatus as a JSON number on success (e.g. 200),
+        // but as a JSON *string* on errors (e.g. "403"/"429"). Parse both shapes.
+        int responseStatus = ReadMyMemoryStatus(root);
 
         if (responseStatus != 200)
-            throw new Exception($"MyMemory status {responseStatus}");
+            throw new Exception($"MyMemory status {responseStatus}{ReadMyMemoryDetail(root)}");
 
-        string? result = jdoc.RootElement
-            .GetProperty("responseData")
+        string? result = root.GetProperty("responseData")
             .GetProperty("translatedText")
             .GetString();
+
+        // Guard against quota/limit notices that sometimes arrive with status 200.
+        if (result != null && result.StartsWith("MYMEMORY WARNING", StringComparison.OrdinalIgnoreCase))
+            throw new Exception("MyMemory daily quota exceeded");
 
         return !string.IsNullOrWhiteSpace(result) &&
                !string.Equals(result.Trim(), chunk.Trim(), StringComparison.Ordinal)
             ? result
             : null;
+    }
+
+    /// <summary>
+    /// Reads MyMemory's <c>responseStatus</c>, which is a JSON number on success but a
+    /// JSON string on error responses. Returns -1 when it cannot be parsed.
+    /// </summary>
+    private static int ReadMyMemoryStatus(JsonElement root)
+    {
+        if (!root.TryGetProperty("responseStatus", out var status))
+            return -1;
+
+        return status.ValueKind switch
+        {
+            JsonValueKind.Number => status.TryGetInt32(out int n) ? n : -1,
+            JsonValueKind.String => int.TryParse(status.GetString(), out int s) ? s : -1,
+            _ => -1
+        };
+    }
+
+    /// <summary>Returns MyMemory's human-readable <c>responseDetails</c> (or translatedText) for a failed request.</summary>
+    private static string ReadMyMemoryDetail(JsonElement root)
+    {
+        string? detail = null;
+        if (root.TryGetProperty("responseDetails", out var rd) && rd.ValueKind == JsonValueKind.String)
+            detail = rd.GetString();
+        if (string.IsNullOrWhiteSpace(detail) &&
+            root.TryGetProperty("responseData", out var rdata) &&
+            rdata.TryGetProperty("translatedText", out var tt) && tt.ValueKind == JsonValueKind.String)
+            detail = tt.GetString();
+        return string.IsNullOrWhiteSpace(detail) ? "" : $": {detail}";
     }
 }

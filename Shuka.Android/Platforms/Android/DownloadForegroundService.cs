@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Android.App;
 using Android.Content;
 using Android.OS;
@@ -30,10 +31,12 @@ public class DownloadForegroundService : Service
     // sleep mode while downloads run in the background with other apps open.
     private global::Android.Net.Wifi.WifiManager.WifiLock? _wifiLock;
 
-    // Track active notification state for live updates
-    private static int    _currentTotal   = 0;
-    private static int    _currentChapter = 0;
-    private static string _currentTitle   = "Downloading novel\u2026";
+    // Live progress for every in-flight download, keyed by item id. The ongoing notification
+    // is rendered from the whole set rather than one shared title/progress, so two concurrent
+    // downloads no longer overwrite each other and make the notification flicker.
+    private static readonly ConcurrentDictionary<Guid, DownloadProgress> _progress = new();
+
+    private readonly record struct DownloadProgress(string Title, int Current, int Total);
 
     public static void Start()
     {
@@ -51,28 +54,41 @@ public class DownloadForegroundService : Service
     {
         var ctx = global::Android.App.Application.Context;
         ctx.StopService(new Intent(ctx, typeof(DownloadForegroundService)));
-        _currentTotal   = 0;
-        _currentChapter = 0;
-        _currentTitle   = "Downloading novel\u2026";
+        _progress.Clear();
+    }
+
+    /// <summary>Removes a finished download from the live set so the shared notification stops
+    /// reporting it. Call once for every item that reported progress via <see cref="UpdateProgress"/>.</summary>
+    public static void CompleteProgress(Guid id)
+    {
+        _progress.TryRemove(id, out _);
+        RefreshNotification();
     }
 
     private static long _lastNotificationMs = 0;
 
     /// <summary>
-    /// Updates the ongoing download notification with live chapter progress.
+    /// Records live chapter progress for one download and refreshes the ongoing notification.
     /// Call this from the download progress callback. Throttled to at most once per second.
     /// </summary>
-    public static void UpdateProgress(string title, int current, int total)
+    public static void UpdateProgress(Guid id, string title, int current, int total)
     {
-        _currentTitle   = title;
-        _currentChapter = current;
-        _currentTotal   = total;
+        _progress[id] = new DownloadProgress(title, current, total);
 
         long now = System.Environment.TickCount64;
-        if (current < total && (now - _lastNotificationMs) < 1000)
+        bool isDone = total > 0 && current >= total;
+        if (!isDone && (now - _lastNotificationMs) < 1000)
             return;
         _lastNotificationMs = now;
 
+        RefreshNotification();
+    }
+
+    /// <summary>Builds the single ongoing notification from the live set of downloads and posts it.
+    /// One download shows that book's title and chapter; several show an aggregate, so the
+    /// notification stays stable instead of flickering between books.</summary>
+    private static void RefreshNotification()
+    {
         var ctx = global::Android.App.Application.Context;
         EnsureProgressChannel(ctx);
 
@@ -90,9 +106,7 @@ public class DownloadForegroundService : Service
 
         var pendingIntent = PendingIntent.GetActivity(ctx, 0, launchIntent, pendingFlags);
 
-        string contentText = total > 0
-            ? $"Chapter {current} of {total}"
-            : "Preparing\u2026";
+        var (title, contentText, progress, max) = Summarize();
 
         var builder = new NotificationCompat.Builder(ctx, ChannelId)
             .SetContentTitle(title)
@@ -103,14 +117,10 @@ public class DownloadForegroundService : Service
             .SetContentIntent(pendingIntent)
             .SetPriority(NotificationCompat.PriorityLow);
 
-        if (total > 0)
-        {
-            builder.SetProgress(total, current, false);
-        }
+        if (max > 0)
+            builder.SetProgress(max, progress, false);
         else
-        {
             builder.SetProgress(0, 0, true); // indeterminate
-        }
 
         try
         {
@@ -118,6 +128,28 @@ public class DownloadForegroundService : Service
             mgr?.Notify(NotificationId, builder.Build()!);
         }
         catch { }
+    }
+
+    /// <summary>Collapses the live downloads into a title / detail line / progress pair.</summary>
+    private static (string Title, string Text, int Progress, int Max) Summarize()
+    {
+        var active = _progress.Values.ToList();
+        if (active.Count == 0)
+            return ("Downloading novel\u2026", "Preparing\u2026", 0, 0);
+
+        if (active.Count == 1)
+        {
+            var p = active[0];
+            return p.Total > 0
+                ? (p.Title, $"Chapter {p.Current} of {p.Total}", p.Current, p.Total)
+                : (p.Title, "Preparing\u2026", 0, 0);
+        }
+
+        int current = active.Sum(p => Math.Max(p.Current, 0));
+        int total   = active.Sum(p => Math.Max(p.Total, 0));
+        string detail = string.Join(" \u00b7 ",
+            active.Select(p => p.Total > 0 ? $"{p.Current}/{p.Total}" : "\u2026"));
+        return ($"Downloading {active.Count} novels", detail, current, total);
     }
 
     /// <summary>
@@ -356,12 +388,10 @@ public class DownloadForegroundService : Service
 
         var pendingIntent = PendingIntent.GetActivity(ctx, 0, launchIntent, pendingFlags);
 
-        string contentText = _currentTotal > 0
-            ? $"Chapter {_currentChapter} of {_currentTotal}"
-            : "Preparing\u2026";
+        var (title, contentText, progress, max) = Summarize();
 
         var builder = new NotificationCompat.Builder(ctx, ChannelId)
-            .SetContentTitle(_currentTitle)
+            .SetContentTitle(title)
             .SetContentText(contentText)
             .SetSmallIcon(global::Android.Resource.Drawable.StatSysDownload)
             .SetOngoing(true)
@@ -369,8 +399,8 @@ public class DownloadForegroundService : Service
             .SetContentIntent(pendingIntent)
             .SetPriority(NotificationCompat.PriorityLow);
 
-        if (_currentTotal > 0)
-            builder.SetProgress(_currentTotal, _currentChapter, false);
+        if (max > 0)
+            builder.SetProgress(max, progress, false);
         else
             builder.SetProgress(0, 0, true);
 

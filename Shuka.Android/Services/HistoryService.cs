@@ -18,24 +18,110 @@ public class HistoryService
     private static readonly Dictionary<string, ImageSource> _coverImageCache = new();
     private static readonly object _coverImageLock = new();
 
+    // Covers are stored at full resolution (often 100 KB – 1 MB) and MAUI decodes the bitmap on
+    // every cell bind. A 4-column grid realizes far more cells per screen than the list, so those
+    // full-size decodes stall scrolling. We keep small downsampled thumbnails next to the
+    // originals and bind those; the full-size file is only used if no thumbnail exists yet.
+    private const int CoverThumbnailMaxEdge = 320;
+
+    // The directory is keyed by the target size so changing CoverThumbnailMaxEdge transparently
+    // regenerates thumbnails at the new size instead of reusing stale, larger ones.
+    private static string CoversThumbnailDir =>
+        Path.Combine(FileSystem.AppDataDirectory, $"covers_thumbs_{CoverThumbnailMaxEdge}");
+
     /// <summary>
-    /// Returns a cached ImageSource for the local cover path, or the default cover.
+    /// Returns a cached ImageSource for the local cover path, or the default cover. Prefers the
+    /// downsampled thumbnail when one has been generated.
     /// </summary>
     public static ImageSource GetCoverImageSource(string? localPath)
     {
         if (string.IsNullOrWhiteSpace(localPath))
             return ImageSource.FromFile("lily.png");
 
+        string path = ThumbnailPathFor(localPath);
+        if (!File.Exists(path))
+            path = localPath;
+
         lock (_coverImageLock)
         {
-            if (_coverImageCache.TryGetValue(localPath, out var source))
+            if (_coverImageCache.TryGetValue(path, out var source))
                 return source;
 
-            source = ImageSource.FromFile(localPath);
-            _coverImageCache[localPath] = source;
+            source = ImageSource.FromFile(path);
+            _coverImageCache[path] = source;
             return source;
         }
     }
+
+    /// <summary>
+    /// Generates any missing cover thumbnails off the UI thread so grid cells bind small bitmaps.
+    /// Safe to call repeatedly — existing thumbnails are skipped.
+    /// </summary>
+    public static Task WarmCoverThumbnailsAsync(IEnumerable<string?> coverPaths)
+        => Task.Run(() =>
+        {
+            foreach (string? coverPath in coverPaths)
+            {
+                try { EnsureCoverThumbnail(coverPath); }
+                catch { /* best effort — fall back to the original cover */ }
+            }
+        });
+
+    private static void EnsureCoverThumbnail(string? coverPath)
+    {
+        if (string.IsNullOrWhiteSpace(coverPath) || !File.Exists(coverPath))
+            return;
+
+        string thumbnailPath = ThumbnailPathFor(coverPath);
+        if (File.Exists(thumbnailPath))
+            return;
+
+        // First pass reads only the dimensions so we can pick a power-of-two downsample factor.
+        var bounds = new global::Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
+        global::Android.Graphics.BitmapFactory.DecodeFile(coverPath, bounds);
+        int width  = bounds.OutWidth;
+        int height = bounds.OutHeight;
+        if (width <= 0 || height <= 0)
+            return;
+
+        // Coarse power-of-two downsample first — cheap, and it avoids ever decoding the full-size
+        // bitmap for large covers.
+        int sample = 1;
+        int longestEdge = Math.Max(width, height);
+        while (longestEdge / (sample * 2) >= CoverThumbnailMaxEdge)
+            sample *= 2;
+
+        var options = new global::Android.Graphics.BitmapFactory.Options { InSampleSize = sample };
+        using var decoded = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath, options);
+        if (decoded == null)
+            return;
+
+        // Then scale the remainder precisely. InSampleSize can only halve, so it typically leaves
+        // the bitmap well above the target edge (a 400×600 cover decodes at full size, sample 1),
+        // which is what makes 4-column grid cells upload oversized textures.
+        int decodedLongest = Math.Max(decoded.Width, decoded.Height);
+        using global::Android.Graphics.Bitmap? scaled = decodedLongest > CoverThumbnailMaxEdge
+            ? global::Android.Graphics.Bitmap.CreateScaledBitmap(
+                decoded,
+                Math.Max(1, (int)Math.Round(decoded.Width  * (double)CoverThumbnailMaxEdge / decodedLongest)),
+                Math.Max(1, (int)Math.Round(decoded.Height * (double)CoverThumbnailMaxEdge / decodedLongest)),
+                filter: true)
+            : null;
+
+        global::Android.Graphics.Bitmap bitmap = scaled ?? decoded;
+
+        Directory.CreateDirectory(CoversThumbnailDir);
+
+        // Write to a temp file first so GetCoverImageSource never observes a half-written image.
+        string tempPath = $"{thumbnailPath}.{Guid.NewGuid():N}.tmp";
+        using (var stream = File.Create(tempPath))
+            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 82, stream);
+
+        File.Move(tempPath, thumbnailPath, overwrite: true);
+    }
+
+    private static string ThumbnailPathFor(string coverPath)
+        => Path.Combine(CoversThumbnailDir, Path.GetFileName(coverPath) + ".jpg");
 
     private static bool IsEpubAccessible(string? path)
     {
@@ -447,35 +533,40 @@ public class HistoryService
     {
         try
         {
-            string? json = null;
-            if (File.Exists(DismissedFile))
+            // Filesystem work runs off the UI thread: enumerating the external backup dirs goes
+            // through Android's FUSE layer and can block for seconds while MediaProvider rescans.
+            var state = await Task.Run(() =>
             {
-                json = await File.ReadAllTextAsync(DismissedFile);
-            }
-            else
-            {
-                foreach (string dir in GetExternalBackupDirs())
+                string? json = null;
+                if (File.Exists(DismissedFile))
                 {
-                    try
+                    json = File.ReadAllText(DismissedFile);
+                }
+                else
+                {
+                    foreach (string dir in GetExternalBackupDirs())
                     {
-                        string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
-                        if (File.Exists(backupPath))
+                        try
                         {
-                            json = await File.ReadAllTextAsync(backupPath);
-                            if (!string.IsNullOrWhiteSpace(json))
+                            string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
+                            if (File.Exists(backupPath))
                             {
-                                await File.WriteAllTextAsync(DismissedFile, json);
-                                break;
+                                json = File.ReadAllText(backupPath);
+                                if (!string.IsNullOrWhiteSpace(json))
+                                {
+                                    File.WriteAllText(DismissedFile, json);
+                                    break;
+                                }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
-            }
 
-            if (string.IsNullOrWhiteSpace(json)) return;
+                if (string.IsNullOrWhiteSpace(json)) return null;
+                try { return JsonSerializer.Deserialize<DismissedHistoryState>(json); } catch { return null; }
+            });
 
-            var state = JsonSerializer.Deserialize<DismissedHistoryState>(json);
             if (state == null) return;
 
             lock (_dismissedMemLock)
@@ -547,55 +638,92 @@ public class HistoryService
     {
         try
         {
-            Directory.CreateDirectory(CoversDir);
             await LoadDismissedAsync();
 
-            bool historyFileExisted = File.Exists(HistoryFile);
-            string? json = null;
-            if (historyFileExisted)
+            // Everything here reads/writes external storage: history.json, the external backups,
+            // directory enumeration, File.Exists and EPUB ZIP reads all go through Android's FUSE
+            // layer, which blocks for many seconds while MediaProvider rescans the same folders.
+            // LoadAsync is first invoked on the UI thread (HistoryService is touched from App()'s
+            // constructor), so run the whole load on a background thread to avoid stalling the UI
+            // thread and triggering an ANR.
+            var (list, needsSave) = await Task.Run(() =>
             {
-                json = await File.ReadAllTextAsync(HistoryFile);
-            }
-            else if (!_clearedAll)
-            {
-                // Restore from external backup across any known download directory (custom or default)
-                foreach (string dir in GetExternalBackupDirs())
+                Directory.CreateDirectory(CoversDir);
+
+                bool historyFileExisted = File.Exists(HistoryFile);
+                string? json = null;
+                if (historyFileExisted)
                 {
-                    try
+                    json = File.ReadAllText(HistoryFile);
+                }
+                else if (!_clearedAll)
+                {
+                    // Restore from external backup across any known download directory (custom or default)
+                    foreach (string dir in GetExternalBackupDirs())
                     {
-                        string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
-                        if (File.Exists(backupPath))
+                        try
                         {
-                            json = await File.ReadAllTextAsync(backupPath);
-                            if (!string.IsNullOrWhiteSpace(json))
+                            string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
+                            if (File.Exists(backupPath))
                             {
-                                await File.WriteAllTextAsync(HistoryFile, json);
-                                break;
+                                json = File.ReadAllText(backupPath);
+                                if (!string.IsNullOrWhiteSpace(json))
+                                {
+                                    File.WriteAllText(HistoryFile, json);
+                                    break;
+                                }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
-            }
 
-            List<HistoryEntry>? list = null;
-            if (!string.IsNullOrWhiteSpace(json))
-            {
-                try { list = JsonSerializer.Deserialize<List<HistoryEntry>>(json); } catch { }
-            }
+                List<HistoryEntry>? loaded = null;
+                if (!string.IsNullOrWhiteSpace(json))
+                {
+                    try { loaded = JsonSerializer.Deserialize<List<HistoryEntry>>(json); } catch { }
+                }
 
-            bool needsSave = false;
+                bool changed = false;
 
-            // Fallback: On a true fresh install (no history.json yet and not cleared by user),
-            // scan download directories for existing EPUBs to auto-reconstruct history.
-            if (!historyFileExisted && !_clearedAll && (list == null || list.Count == 0))
-            {
-                list = ReconstructHistoryFromEpubFiles()
-                    .Where(e => !IsDismissed(e.Url, e.EpubPath))
-                    .ToList();
-                if (list.Count > 0)
-                    needsSave = true;
-            }
+                // Fallback: On a true fresh install (no history.json yet and not cleared by user),
+                // scan download directories for existing EPUBs to auto-reconstruct history.
+                if (!historyFileExisted && !_clearedAll && (loaded == null || loaded.Count == 0))
+                {
+                    loaded = ReconstructHistoryFromEpubFiles()
+                        .Where(e => !IsDismissed(e.Url, e.EpubPath))
+                        .ToList();
+                    if (loaded.Count > 0)
+                        changed = true;
+                }
+
+                if (loaded == null || loaded.Count == 0)
+                    return ((List<HistoryEntry>?)null, changed);
+
+                // ── Fast pass: set file/cover availability (no ZIP reads) ──────────
+                foreach (var entry in loaded)
+                {
+                    string? resolved = Shuka.Android.Platforms.Android.EpubOpener
+                        .ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
+                    if (resolved != null)
+                    {
+                        if (entry.EpubPath != resolved)
+                        {
+                            entry.EpubPath = resolved;
+                            changed = true;
+                        }
+                        entry.IsFileAvailable = true;
+                    }
+                    else
+                    {
+                        entry.IsFileAvailable = false;
+                    }
+                    entry.IsCoverAvailable = !string.IsNullOrWhiteSpace(entry.CoverLocalPath)
+                        && File.Exists(entry.CoverLocalPath);
+                }
+
+                return (loaded, changed);
+            });
 
             if (list == null || list.Count == 0)
             {
@@ -603,58 +731,42 @@ public class HistoryService
                 return;
             }
 
-            // ── Fast pass: set file/cover availability (no ZIP reads) ──────────
-            foreach (var entry in list)
-            {
-                string? resolved = Shuka.Android.Platforms.Android.EpubOpener
-                    .ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
-                if (resolved != null)
-                {
-                    if (entry.EpubPath != resolved)
-                    {
-                        entry.EpubPath = resolved;
-                        needsSave = true;
-                    }
-                    entry.IsFileAvailable = true;
-                }
-                else
-                {
-                    entry.IsFileAvailable = false;
-                }
-                entry.IsCoverAvailable = !string.IsNullOrWhiteSpace(entry.CoverLocalPath)
-                    && File.Exists(entry.CoverLocalPath);
-            }
-
             // ── Populate collection then signal — RunAsync can now proceed ─────
             await MainThread.InvokeOnMainThreadAsync(() => Entries.AddRange(list));
             _loadedTcs.TrySetResult(); // signal BEFORE slow chapter migration
 
             // ── Slow pass: count chapters & extract missing covers from EPUB (migration) ─
-            foreach (var entry in list)
+            // Runs off the UI thread too — each pass opens the EPUB ZIP from external storage.
+            bool slowNeedsSave = await Task.Run(() =>
             {
-                if (entry.ChapterCount == 0)
+                bool changed = false;
+                foreach (var entry in list)
                 {
-                    int count = TryCountChaptersFromEpub(entry.EpubPath);
-                    if (count > 0)
+                    if (entry.ChapterCount == 0)
                     {
-                        entry.ChapterCount = count;
-                        needsSave = true;
+                        int count = TryCountChaptersFromEpub(entry.EpubPath);
+                        if (count > 0)
+                        {
+                            entry.ChapterCount = count;
+                            changed = true;
+                        }
+                    }
+
+                    if (!entry.IsCoverAvailable || string.IsNullOrWhiteSpace(entry.CoverLocalPath) || !File.Exists(entry.CoverLocalPath))
+                    {
+                        string? extracted = TryExtractCoverFromEpub(entry.EpubPath, entry.Id);
+                        if (!string.IsNullOrWhiteSpace(extracted) && File.Exists(extracted))
+                        {
+                            entry.CoverLocalPath = extracted;
+                            entry.IsCoverAvailable = true;
+                            changed = true;
+                        }
                     }
                 }
+                return changed;
+            });
 
-                if (!entry.IsCoverAvailable || string.IsNullOrWhiteSpace(entry.CoverLocalPath) || !File.Exists(entry.CoverLocalPath))
-                {
-                    string? extracted = TryExtractCoverFromEpub(entry.EpubPath, entry.Id);
-                    if (!string.IsNullOrWhiteSpace(extracted) && File.Exists(extracted))
-                    {
-                        entry.CoverLocalPath = extracted;
-                        entry.IsCoverAvailable = true;
-                        needsSave = true;
-                    }
-                }
-            }
-
-            if (needsSave)
+            if (needsSave || slowNeedsSave)
                 await SaveAsync();
         }
         catch { /* corrupt file — start fresh */ }
@@ -718,28 +830,40 @@ public class HistoryService
         await _saveLock.WaitAsync();
         try
         {
-            var list = Entries.ToList();
+            // Entries is an ObservableCollection owned by the UI thread — snapshot it there
+            // to avoid "Collection was modified" when the UI mutates it mid-enumeration.
+            var list = MainThread.IsMainThread
+                ? Entries.ToList()
+                : await MainThread.InvokeOnMainThreadAsync(() => Entries.ToList());
             string json = JsonSerializer.Serialize(list,
                 new JsonSerializerOptions { WriteIndented = false });
-            await File.WriteAllTextAsync(HistoryFile, json);
 
-            // Also mirror backup across all known download directories (custom and default) so history survives app uninstalls / updates
-            try
+            // All file I/O runs off the UI thread. Enumerating/creating the external backup
+            // directories (GetExternalBackupDirs) goes through Android's FUSE layer for
+            // external storage, which blocks for many seconds while MediaProvider rescans the
+            // same folders — doing it on the UI thread caused an ANR during History "Scan".
+            await Task.Run(async () =>
             {
-                foreach (string dir in GetExternalBackupDirs())
+                await File.WriteAllTextAsync(HistoryFile, json);
+
+                // Also mirror backup across all known download directories (custom and default) so history survives app uninstalls / updates
+                try
                 {
-                    try
+                    foreach (string dir in GetExternalBackupDirs())
                     {
-                        string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
-                        if (list.Count > 0)
-                            await File.WriteAllTextAsync(backupPath, json);
-                        else if (File.Exists(backupPath))
-                            File.Delete(backupPath);
+                        try
+                        {
+                            string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
+                            if (list.Count > 0)
+                                await File.WriteAllTextAsync(backupPath, json);
+                            else if (File.Exists(backupPath))
+                                File.Delete(backupPath);
+                        }
+                        catch { }
                     }
-                    catch { }
                 }
-            }
-            catch { }
+                catch { }
+            });
         }
         catch { }
         finally { _saveLock.Release(); }

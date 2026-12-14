@@ -17,9 +17,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            9.0.x
-            10.0.x
+          dotnet-version: "10.0.x"
 
       - name: Install workloads
         run: dotnet workload restore
@@ -32,3 +30,6 @@ jobs:
 
       - name: Build Core
         run: dotnet build Shuka.Core/Shuka.Core.csproj -c Release --no-restore
+
+      - name: Test Core
+        run: dotnet test Shuka.Test/Shuka.Test.csproj -c Release

@@ -473,6 +473,14 @@ public partial class DownloadsPage : ContentPage
 
         OptionsSheetRedownloadBtn.IsVisible = isCompleted;
 
+        // Regenerate EPUB: offer it when the download/translation finished (or failed) but the
+        // EPUB is missing, and the chapter checkpoint is still on disk. This lets the user
+        // rebuild the EPUB — e.g. after a storage-permission error — without re-downloading.
+        bool hasSavedChapters = DownloadManager.Instance.HasRegeneratableCheckpoint(item);
+        OptionsSheetRegenerateBtn.IsVisible = hasSavedChapters &&
+            (item.Status is DownloadStatus.Failed or DownloadStatus.Cancelled
+             || (isCompleted && !item.HasEpub));
+
         OptionsSheetDismissBtn.IsVisible = isCompleted || item.Status == DownloadStatus.Failed || item.Status == DownloadStatus.Cancelled;
 
         // Cancel should only be visible for active, pending, or paused items — not already completed, failed, or cancelled
@@ -553,6 +561,14 @@ public partial class DownloadsPage : ContentPage
         var item = _activeOptionsItem;
         await HideOptionsSheetAsync();
         DownloadManager.Instance.RetranslateFailedChapters(item);
+    }
+
+    private async void OnOptionsSheetRegenerateTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsItem == null) return;
+        var item = _activeOptionsItem;
+        await HideOptionsSheetAsync();
+        DownloadManager.Instance.RegenerateEpub(item);
     }
 
     private async void OnOptionsSheetRedownloadTapped(object sender, TappedEventArgs e)

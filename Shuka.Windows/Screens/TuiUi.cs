@@ -17,7 +17,7 @@ internal readonly record struct NovelPromptInput(
 /// </summary>
 internal static class TuiUi
 {
-    public static string CacheDir => Path.Combine(Path.GetTempPath(), "ShukaCache");
+    public static string CheckpointDir => ShukaPaths.CheckpointDir;
 
     public static string GetCheckpointPath(BookInfo book, bool translate = true) =>
         GetCheckpointPath(book.IndexUrl, translate, book.ChapterFrom, book.ChapterLimit);
@@ -27,7 +27,7 @@ internal static class TuiUi
         bool translate = true,
         int chapterFrom = 0,
         int chapterLimit = 0) =>
-        CheckpointService.GetCheckpointPath(CacheDir, indexUrl, translate, chapterFrom, chapterLimit);
+        CheckpointService.GetCheckpointPath(CheckpointDir, indexUrl, translate, chapterFrom, chapterLimit);
 
     public static int GetCheckpointSavedCount(BookInfo book, bool translate = true) =>
         CheckpointService.CountSaved(GetCheckpointPath(book, translate));
@@ -115,11 +115,11 @@ internal static class TuiUi
         string chapterInput = AnsiConsole.Prompt(
             new TextPrompt<string>("[grey]Chapters[/] [dim](0 = all, e.g. 50 or 243-244)[/]:")
                 .DefaultValue(defaultValue)
-                .Validate(input => Downloader.TryParseChapterRange(input, out _, out _)
+                .Validate(input => ChapterRange.TryParseChapterRange(input, out _, out _)
                     ? ValidationResult.Success()
                     : ValidationResult.Error("[red]Invalid format. Enter 0 for all, a count (e.g. 50), or a range (e.g. 243-244).[/]")));
 
-        Downloader.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
+        ChapterRange.TryParseChapterRange(chapterInput, out int chapterFrom, out int chapterLimit);
         return (chapterFrom, chapterLimit);
     }
 

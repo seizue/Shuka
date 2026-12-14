@@ -74,6 +74,7 @@ public partial class BookmarksPage : ContentPage
     public BookmarksPage(string? filterSiteName = null)
     {
         InitializeComponent();
+
         _filterSiteName = filterSiteName;
 
         if (!string.IsNullOrEmpty(filterSiteName))

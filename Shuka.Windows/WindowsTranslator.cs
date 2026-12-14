@@ -44,7 +44,11 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         _google   = googleFallback;
     }
 
-    public bool IsRateLimited => IsGoogleRateLimited;
+    /// <summary>Only the Google free-scraper engine is subject to the scraper rate limit.
+    /// Browser Translate (Playwright) and Local AI map to the core <c>Free</c> provider but do
+    /// not use the Google scraper, so Google's cooldown must not throttle them.</summary>
+    public bool IsRateLimited =>
+        _settings.Engine == TranslatorEngine.Google && IsGoogleRateLimited;
 
     public bool IsGoogleRateLimited
     {
@@ -114,9 +118,56 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             case TranslatorEngine.PlaywrightTranslate:
                 return await TranslateViaPlaywrightWithFallbacks(text, log, ct);
 
+            case TranslatorEngine.Auto:
+            case TranslatorEngine.DeepL:
+            case TranslatorEngine.Azure:
+            case TranslatorEngine.OpenAI:
+            case TranslatorEngine.Claude:
+            case TranslatorEngine.Gemini:
+                return await TranslateViaCoreWithFallbacks(text, log, ct);
+
             default: // Google
                 return await TranslateViaGoogleWithFallbacks(text, log, ct);
         }
+    }
+
+    /// <summary>
+    /// BYOK path: routes through the core <see cref="Shuka.Core.Translator"/>, which tries the
+    /// user-configured keyed provider first and only falls back to the free scrapers when the
+    /// key is absent, rejected, or rate-limited. Keyed providers rate-limit by request rate
+    /// (they return HTTP 429 under burst), so this call is never gated behind the Windows-level
+    /// Google circuit breaker — the core owns the keyed retry/backoff/cooldown logic.
+    /// </summary>
+    private async Task<string> TranslateViaCoreWithFallbacks(string text, Action<string>? log, CancellationToken ct)
+    {
+        try
+        {
+            string res = await _google.Translate(text, log, ct);
+            if (!IsUntranslatedChinese(text, res))
+                return res;
+            log?.Invoke("[Keyed provider / free scrapers returned untranslated text — falling back to Browser Translate]");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[Keyed translation failed: {ex.Message} — falling back to Browser Translate]");
+        }
+
+        // Fallback to Browser Translate (Playwright)
+        try
+        {
+            string pwRes = await PwTranslate.Translate(text, log, ct);
+            if (!IsUntranslatedChinese(text, pwRes))
+                return pwRes;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[Browser Translate failed: {ex.Message}]");
+        }
+
+        // Last-resort fallback: Local AI (Qwen2.5)
+        return await TranslateViaLocalLlamaOrThrow(text, log, ct);
     }
 
     private async Task<string> TranslateViaGoogleWithFallbacks(string text, Action<string>? log, CancellationToken ct)

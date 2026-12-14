@@ -336,7 +336,8 @@ internal static class SingleDownloadScreen
 
         using var localCheck = new LocalLlamaTranslator();
         bool canResume = localCheck.IsModelDownloaded() ||
-                         settings.Engine == TranslatorEngine.PlaywrightTranslate;
+                         settings.Engine == TranslatorEngine.PlaywrightTranslate ||
+                         settings.UsesConfiguredKey;
 
         if (!canResume) return false;
 

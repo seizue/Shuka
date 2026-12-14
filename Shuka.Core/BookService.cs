@@ -7,11 +7,18 @@ namespace Shuka.Core;
 /// Orchestrates gathering book info, downloading chapters, translating, and building the EPUB.
 /// Platform-agnostic — used by both the Windows CLI and the Android app.
 /// </summary>
-public class BookService
+public class BookService : IDisposable
 {
     private readonly IBrowserFetcher _fetcher;
     private readonly ITextTranslator _translator;
     private readonly HttpClient _coverClient; // dedicated, isolated from the translator's client
+
+    // Which of the above this instance created itself, and must therefore dispose. Dependencies
+    // injected through the (fetcher, translator, coverClient) constructor belong to the caller.
+    private readonly bool _ownsFetcher;
+    private readonly bool _ownsTranslator;
+    private readonly bool _ownsCoverClient;
+    private bool _disposed;
 
     /// <summary>Chapter numbers (1-based) that could not be translated due to rate limits or network errors.</summary>
     public List<int> LastTranslationFailures { get; } = new();
@@ -54,15 +61,41 @@ public class BookService
     }
 
     public BookService(ICloudflareBypass? cfBypass = null)
-        : this(new HttpFetcher(cfBypass), CreateDefaultTranslator(), CreateCoverClient())
+        : this(new HttpFetcher(cfBypass), CreateDefaultTranslator(), CreateCoverClient(),
+               ownsFetcher: true, ownsTranslator: true, ownsCoverClient: true)
     {
     }
 
     public BookService(IBrowserFetcher fetcher, ITextTranslator translator, HttpClient? coverClient = null)
+        : this(fetcher ?? throw new ArgumentNullException(nameof(fetcher)),
+               translator ?? throw new ArgumentNullException(nameof(translator)),
+               coverClient ?? CreateCoverClient(),
+               ownsFetcher: false, ownsTranslator: false, ownsCoverClient: coverClient is null)
     {
-        _fetcher = fetcher ?? throw new ArgumentNullException(nameof(fetcher));
-        _translator = translator ?? throw new ArgumentNullException(nameof(translator));
-        _coverClient = coverClient ?? CreateCoverClient();
+    }
+
+    private BookService(IBrowserFetcher fetcher, ITextTranslator translator, HttpClient coverClient,
+        bool ownsFetcher, bool ownsTranslator, bool ownsCoverClient)
+    {
+        _fetcher = fetcher;
+        _translator = translator;
+        _coverClient = coverClient;
+        _ownsFetcher = ownsFetcher;
+        _ownsTranslator = ownsTranslator;
+        _ownsCoverClient = ownsCoverClient;
+    }
+
+    /// <summary>Disposes the HTTP clients and fetcher this instance created itself. Injected
+    /// dependencies (the <c>fetcher</c>/<c>translator</c>/<c>coverClient</c> constructor overload)
+    /// are owned by the caller and are left untouched.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        if (_ownsFetcher && _fetcher is IDisposable fetcher) fetcher.Dispose();
+        if (_ownsTranslator && _translator is IDisposable translator) translator.Dispose();
+        if (_ownsCoverClient) _coverClient.Dispose();
     }
 
     private static Translator CreateDefaultTranslator()
@@ -169,6 +202,7 @@ public class BookService
                 coverUrl = TryExtractCoverFromHint(hintHtml)
                         ?? TryExtractCover(hintHtml, info.CoverHintUrl);
             }
+            catch (OperationCanceledException) { throw; }
             catch { /* cover is optional — silently ignore */ }
         }
 
@@ -182,12 +216,14 @@ public class BookService
 
     public Task<string> ProcessBook(BookInfo book, string outputPath,
         IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
-        CancellationToken ct = default, string? checkpointPath = null, bool translate = true) =>
-        ProcessBook(book, _ => outputPath, progress, log, ct, checkpointPath, translate);
+        CancellationToken ct = default, string? checkpointPath = null, bool translate = true,
+        bool keepCheckpointOnSuccess = false) =>
+        ProcessBook(book, _ => outputPath, progress, log, ct, checkpointPath, translate, keepCheckpointOnSuccess);
 
     public async Task<string> ProcessBook(BookInfo book, Func<BookInfo, string> resolveOutputPath,
         IProgress<ProgressEventArgs>? progress = null, Action<string>? log = null,
-        CancellationToken ct = default, string? checkpointPath = null, bool translate = true)
+        CancellationToken ct = default, string? checkpointPath = null, bool translate = true,
+        bool keepCheckpointOnSuccess = false)
     {
         translate = ShouldTranslate(book.IndexUrl, translate);
         ct.ThrowIfCancellationRequested();
@@ -272,8 +308,11 @@ public class BookService
         BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
             chapters, coverBytes, coverMime, translate, lockedFromChapter, log);
 
-        // Delete checkpoint on full success — keep it if chapters failed so user can retranslate
-        if (checkpointPath != null && LastTranslationFailures.Count == 0)
+        // Delete checkpoint on full success — keep it if chapters failed so user can retranslate.
+        // Callers that copy the built EPUB to a separate (possibly permission-restricted) location
+        // pass keepCheckpointOnSuccess:true and delete it themselves once the copy has succeeded,
+        // so a failed save can still be regenerated without re-downloading.
+        if (!keepCheckpointOnSuccess && checkpointPath != null && LastTranslationFailures.Count == 0)
             CheckpointService.Delete(checkpointPath);
 
         return outputPath;
@@ -377,7 +416,8 @@ public class BookService
         string? checkpointPath = null,
         IProgress<ProgressEventArgs>? progress = null,
         Action<string>? log = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool keepCheckpointOnSuccess = false)
     {
         book ??= LastBook;
         chapters ??= LastChapters;
@@ -477,7 +517,7 @@ public class BookService
             BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
                 chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", true, LastLockedFromChapter, log);
 
-            if (LastTranslationFailures.Count == 0 && checkpointPath != null)
+            if (LastTranslationFailures.Count == 0 && checkpointPath != null && !keepCheckpointOnSuccess)
             {
                 CheckpointService.Delete(checkpointPath);
             }
@@ -528,6 +568,12 @@ public class BookService
 
         int consecutiveLockedCount = 0;
         int firstLockedChapterNumber = 0;
+
+        // Prefetch pipeline: the next chapter's HTML is fetched while the current chapter is
+        // being translated, so the network round-trip overlaps the (slower) translation.
+        // Fetches stay single-flight and translation remains strictly serialized, so the
+        // request rate to the site and to the translator is unchanged.
+        Task<string>? prefetch = null;
 
         for (int i = 0; i < total; i++)
         {
@@ -587,63 +633,42 @@ public class BookService
 
             var ch = chapterList[i];
 
-            // Fetch with per-chapter retry
-            string html = "";
-            for (int fetchAttempt = 1; fetchAttempt <= 5; fetchAttempt++)
+            // Consume the HTML prefetched during the previous chapter's translation, or
+            // fetch now when nothing was prefetched (e.g. the first chapter).
+            string html = prefetch != null
+                ? await prefetch
+                : await FetchChapterHtmlAsync(ch, i, book.Adapter.RequiresCfBypass, log, ct);
+            prefetch = null;
+
+            // Start fetching the next not-yet-saved chapter now so its network round-trip
+            // overlaps this chapter's translation below.
+            int nextToFetch = i + 1;
+            while (nextToFetch < total && saved[nextToFetch] != null) nextToFetch++;
+            if (nextToFetch < total)
             {
-                try
-                {
-                    html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
-                    break;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (CloudflareExpiredException)
-                {
-                    // CF challenge cannot be auto-solved — propagate immediately so the
-                    // download is paused (not retried 5× for 100s and then mis-counted
-                    // as locked/paywalled chapters).
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    if (fetchAttempt == 5)
-                    {
-                        if (Translator.IsConnectionAbortedByOs(ex))
-                            log?.Invoke($"[fetch failed ch{i + 1} after 5 attempts: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
-                        else
-                            log?.Invoke($"[fetch failed ch{i + 1} after 5 attempts] {ex.Message}");
-                        html = "";
-                    }
-                    else
-                    {
-                        int delaySec = Math.Min(fetchAttempt * 2, 10);
-                        if (Translator.IsConnectionAbortedByOs(ex))
-                            log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{i + 1}] Connection severed by OS background power saving — waiting {delaySec}s");
-                        else
-                            log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{i + 1}] {ex.Message} — waiting {delaySec}s");
-                        await Task.Delay(delaySec * 1000, ct);
-                    }
-                }
+                prefetch = FetchChapterHtmlAsync(chapterList[nextToFetch], nextToFetch, book.Adapter.RequiresCfBypass, log, ct);
+                Observe(prefetch);
             }
 
             var paras = book.Adapter.ExtractChapterText(html);
 
-            // Track consecutive empty (locked) chapters — only stop after 3 in a row
-            // to guard against transient fetch failures aborting the whole download.
-            bool isLocked = paras.Count == 0;
+            // An empty document means every fetch attempt failed (network/power issue).
+            // That is NOT a locked/paywalled chapter, so it must not feed the paywall
+            // detector — otherwise a run of network failures aborts the download as
+            // "locked" (Noveldex) or is silently dropped (other adapters).
+            bool fetchFailed = string.IsNullOrWhiteSpace(html);
+
+            // A chapter is locked/paywalled when the page fetched successfully but yielded
+            // no readable text. Track consecutive locks — only stop after 3 in a row to
+            // guard against a transient extraction glitch aborting the whole download.
+            bool isLocked = paras.Count == 0 && !fetchFailed;
             if (isLocked)
             {
                 consecutiveLockedCount++;
                 if (consecutiveLockedCount == 1) firstLockedChapterNumber = i + 1;
 
-                if (string.IsNullOrWhiteSpace(html))
-                {
-                    log?.Invoke($"[Warning] Chapter {i + 1} HTML was empty — skipping...");
-                }
-                else if (!book.Adapter.StopOnFirstLockedChapter)
-                {
+                if (!book.Adapter.StopOnFirstLockedChapter)
                     log?.Invoke($"[Notice] Chapter {i + 1} had no readable content ({html.Length}b HTML) — skipping...");
-                }
             }
             else
             {
@@ -668,6 +693,23 @@ public class BookService
             }
 
             if (isLocked) continue;
+
+            if (fetchFailed)
+            {
+                // Never silently drop a chapter: keep it as a visible placeholder so the
+                // EPUB is not missing pages, and tell the reader to re-download. The
+                // chapter is deliberately NOT checkpointed so a retry re-fetches it.
+                log?.Invoke($"[Warning] Chapter {i + 1} could not be downloaded after 5 attempts — inserting placeholder.");
+                results.Add((i + 1, ch.Title,
+                    "[This chapter could not be downloaded due to repeated network errors. Re-download to try again.]"));
+                progress?.Report(new ProgressEventArgs
+                {
+                    Current = i + 1,
+                    Total   = total,
+                    Message = $"Chapter {i + 1} unavailable (network error) — continuing..."
+                });
+                continue;
+            }
 
             string chapterTitle = ch.Title;
             string text = "";
@@ -758,13 +800,69 @@ public class BookService
             }
         }
 
-        if (lockedFromChapter == null && consecutiveLockedCount > 0 && book.Adapter.StopOnFirstLockedChapter)
-        {
-            lockedFromChapter = firstLockedChapterNumber;
-        }
+        // Lock detection requires the same ≥3-consecutive run the in-loop guard enforces.
+        // A short 1–2 chapter tail is not reliable evidence of a paywall — the old check
+        // here fired on any trailing run (>0) and fabricated a bogus "locked" notice page
+        // for downloads that merely ended with a couple of empty/failed chapters.
 
         return (results, lockedFromChapter);
     }
+
+    /// <summary>
+    /// Fetches one chapter's HTML with the existing per-chapter retry policy. Extracted so the
+    /// same fetch can be run ahead of translation by the prefetch pipeline in
+    /// <see cref="DownloadChapters"/>.
+    /// </summary>
+    private async Task<string> FetchChapterHtmlAsync(
+        ChapterRef ch, int index, bool forceBypass, Action<string>? log, CancellationToken ct)
+    {
+        string html = "";
+        for (int fetchAttempt = 1; fetchAttempt <= 5; fetchAttempt++)
+        {
+            try
+            {
+                html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: forceBypass);
+                break;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (CloudflareExpiredException)
+            {
+                // CF challenge cannot be auto-solved — propagate immediately so the
+                // download is paused (not retried 5× for 100s and then mis-counted
+                // as locked/paywalled chapters).
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (fetchAttempt == 5)
+                {
+                    if (Translator.IsConnectionAbortedByOs(ex))
+                        log?.Invoke($"[fetch failed ch{index + 1} after 5 attempts: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted']");
+                    else
+                        log?.Invoke($"[fetch failed ch{index + 1} after 5 attempts] {ex.Message}");
+                    html = "";
+                }
+                else
+                {
+                    int delaySec = Math.Min(fetchAttempt * 2, 10);
+                    if (Translator.IsConnectionAbortedByOs(ex))
+                        log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{index + 1}] Connection severed by OS background power saving — waiting {delaySec}s");
+                    else
+                        log?.Invoke($"[fetch retry {fetchAttempt}/5 ch{index + 1}] {ex.Message} — waiting {delaySec}s");
+                    await Task.Delay(delaySec * 1000, ct);
+                }
+            }
+        }
+        return html;
+    }
+
+    /// <summary>
+    /// Marks a fire-and-forget prefetch task as observed so an early loop exit (a detected lock,
+    /// or cancellation) never surfaces an unobserved task exception.
+    /// </summary>
+    private static void Observe(Task task) =>
+        _ = task.ContinueWith(static t => { _ = t.Exception; },
+            CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     private static readonly Regex TitleDelimiterRegex =
         new(@"===\s*TITLE\s*===", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -923,6 +1021,11 @@ public class BookService
     /// Builds an EPUB and verifies it is a well-formed, readable ZIP archive.
     /// Retries the build once on validation failure, then throws <see cref="InvalidOperationException"/>
     /// so callers keep the checkpoint intact for retry.
+    ///
+    /// The archive is built to a sibling ".tmp" file and only moved onto
+    /// <paramref name="outputPath"/> once validation passes, so an interruption (crash,
+    /// disk full, Ctrl+C) can never leave a truncated EPUB at the final path that
+    /// <c>IsEpubAlreadyDownloaded</c> would later mistake for a completed download.
     /// </summary>
     private static void BuildAndValidateEpub(
         string outputPath,
@@ -937,24 +1040,38 @@ public class BookService
         int? lockedFromChapter,
         Action<string>? log)
     {
-        if (File.Exists(outputPath)) File.Delete(outputPath);
-        EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
-            chapters, coverBytes, coverMime, translate, lockedFromChapter);
-
-        log?.Invoke("Validating EPUB...");
-        var validation = EpubValidator.Validate(outputPath);
-        if (!validation.IsValid)
+        string tempPath = outputPath + ".tmp";
+        try
         {
-            if (File.Exists(outputPath)) File.Delete(outputPath);
-            EpubBuilder.Build(outputPath, title, titleEn, author, authorEn,
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            EpubBuilder.Build(tempPath, title, titleEn, author, authorEn,
                 chapters, coverBytes, coverMime, translate, lockedFromChapter);
-            validation = EpubValidator.Validate(outputPath);
-        }
 
-        if (!validation.IsValid)
-            throw new InvalidOperationException(
-                "The generated EPUB failed validation: " +
-                string.Join(" | ", validation.Errors));
+            log?.Invoke("Validating EPUB...");
+            var validation = EpubValidator.Validate(tempPath);
+            if (!validation.IsValid)
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+                EpubBuilder.Build(tempPath, title, titleEn, author, authorEn,
+                    chapters, coverBytes, coverMime, translate, lockedFromChapter);
+                validation = EpubValidator.Validate(tempPath);
+            }
+
+            if (!validation.IsValid)
+                throw new InvalidOperationException(
+                    "The generated EPUB failed validation: " +
+                    string.Join(" | ", validation.Errors));
+
+            // Publish only a complete archive: the destination never holds a partial file.
+            File.Move(tempPath, outputPath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* best effort */ }
+            }
+        }
     }
 
     public static ISiteAdapter DetectAdapter(string url) =>

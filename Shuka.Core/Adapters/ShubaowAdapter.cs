@@ -83,8 +83,12 @@ public class ShubaowAdapter : ISiteAdapter
         if (string.IsNullOrWhiteSpace(title))
             title = Regex.Match(cleanHtml, @"<title[^>]*>([^<|_–\-]+)", RegexOptions.IgnoreCase).Groups[1].Value.Trim();
 
-        // Strip common site suffixes
-        title = Regex.Replace(title, @"\s*[,，/_–\-]\s*.*$", "").Trim();
+        // Strip common site suffixes. Only separator characters that never
+        // appear inside a legitimate title are used here — notably NOT the
+        // comma (，/, ): Chinese titles routinely contain it, and cutting at
+        // the first comma would truncate the real name. Known Chinese suffix
+        // words are handled by the next line instead.
+        title = Regex.Replace(title, @"\s*[/_–\-]\s*.*$", "").Trim();
         title = Regex.Replace(title, @"\s*(最新章节|无弹窗|全文阅读|免费阅读|书宝网).*$", "").Trim();
 
         // ── Author ────────────────────────────────────────────────────────────
@@ -149,9 +153,12 @@ public class ShubaowAdapter : ISiteAdapter
         foreach (var pattern in new[]
         {
             @"<div[^>]+id=""htmlContent""[^>]*>([\s\S]+?)</div>\s*</div>",
-            @"<div[^>]+id=""htmlContent""[^>]*>([\s\S]+)",
+            // Bounded fallbacks: capture only up to the container's closing
+            // </div>. An unbounded ([\s\S]+) would swallow the rest of the
+            // document — related-book links, comments and footer boilerplate —
+            // which the CJK filter below cannot reject.
+            @"<div[^>]+id=""htmlContent""[^>]*>([\s\S]+?)</div>",
             @"<div[^>]+class=""[^""]*read-content-body[^""]*""[^>]*>([\s\S]+?)</div>",
-            @"<div[^>]+class=""[^""]*read-content-body[^""]*""[^>]*>([\s\S]+)",
         })
         {
             var m = Regex.Match(html, pattern, RegexOptions.IgnoreCase);

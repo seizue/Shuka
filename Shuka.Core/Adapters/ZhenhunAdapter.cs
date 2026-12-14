@@ -57,7 +57,7 @@ public class ZhenhunAdapter : ISiteAdapter
                 string dumpPath = Path.Combine(Path.GetTempPath(), "zhenhun_index.html");
                 File.WriteAllText(dumpPath, html, System.Text.Encoding.UTF8);
             }
-            catch { /* ignore */ }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Zhenhun.IndexDebugDump", ex); }
         }
 
         // ── Title ────────────────────────────────────────────────────────────
@@ -247,7 +247,7 @@ public class ZhenhunAdapter : ISiteAdapter
                 string dumpPath = Path.Combine(Path.GetTempPath(), "zhenhun_chapter.html");
                 File.WriteAllText(dumpPath, html, System.Text.Encoding.UTF8);
             }
-            catch { /* ignore */ }
+            catch (Exception ex) { ShukaDiagnostics.Swallowed("Zhenhun.ChapterDebugDump", ex); }
         }
 
         html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.IgnoreCase);

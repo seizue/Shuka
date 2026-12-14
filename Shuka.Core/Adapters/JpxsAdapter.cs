@@ -121,16 +121,9 @@ public class JpxsAdapter : ISiteAdapter
         if (cover == null)
         {
             // Fallback: og:image
-            var ogM = Regex.Match(html,
-                @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
-            if (!ogM.Success)
-                ogM = Regex.Match(html,
-                    @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                    RegexOptions.IgnoreCase);
-            if (ogM.Success)
+            cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
+            if (cover != null)
             {
-                cover = ogM.Groups[1].Value.Trim();
                 if (cover.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                     cover = "https://" + cover[7..];
                 if (cover.StartsWith("/"))

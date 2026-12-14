@@ -168,7 +168,7 @@ public partial class WebBrowsePage : ContentPage
             {
                 if (ct.IsCancellationRequested) return;
 
-                var bookService = new BookService(new WebViewCloudflareBypass());
+                using var bookService = new BookService(new WebViewCloudflareBypass());
                 var bookInfo = await bookService.GatherBookInfo(url, 0, null, ct: ct);
                 if (ct.IsCancellationRequested || bookInfo == null) return;
 

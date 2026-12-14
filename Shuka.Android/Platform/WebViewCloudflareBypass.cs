@@ -15,7 +15,7 @@ namespace Shuka.Android.Platform;
 ///   1. Cookie-first HTTP path: if Android CookieManager already has CF clearance
 ///      cookies from a prior user session, make a direct HttpClient fetch with those
 ///      cookies — fast, no WebView spin-up needed.
-///   2. Silent WebView auto-verify: spin up a hidden WebView and wait up to ~9 s for
+///   2. Silent WebView auto-verify: spin up a hidden WebView and wait up to ~20 s for
 ///      the CF JS challenge to auto-resolve invisibly without interrupting the UI.
 ///   3. Fail-fast or Interactive: in background/silent mode, throw
 ///      CloudflareExpiredException as soon as the silent window expires so callers
@@ -29,7 +29,10 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     // Max time to wait in interactive mode while the user solves the CF challenge.
     private const int MaxWaitMs            = 120000;
     // Silent off-screen grace window before giving up on automatic JS resolution.
-    private const int SilentAutoVerifyMs   = 9000;
+    // CF's managed challenge routinely needs >9 s on a WebView; a too-short window
+    // made the app declare "verification needed" while the challenge was still about
+    // to resolve, producing spurious, repeated verify prompts on 69shuba downloads.
+    private const int SilentAutoVerifyMs   = 20000;
     private const int PollMs               = 1000;
 
     private readonly bool _interactiveOnChallenge;
@@ -369,8 +372,25 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     }
 
     /// <summary>
+    /// True when <paramref name="host"/> belongs to the same site as
+    /// <paramref name="originHost"/> — identical, or differing only by a leading
+    /// "www." — so the origin's cookies may be replayed. Any other host is treated
+    /// as a third party and must not receive those cookies.
+    /// </summary>
+    private static bool IsSameCookieHost(string host, string originHost)
+    {
+        if (string.Equals(host, originHost, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        static string StripWww(string h) =>
+            h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h[4..] : h;
+
+        return string.Equals(StripWww(host), StripWww(originHost), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Makes an HttpClient GET with the given cookie header.
-    /// Handles redirects up to 4 hops while preserving the Cookie header.
+    /// Handles redirects up to 4 hops, replaying the Cookie header only to same-site hops.
     /// Returns null on any error or if the response is still a CF challenge.
     /// </summary>
     private static async Task<string?> TryHttpWithCookiesAsync(
@@ -379,6 +399,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         try
         {
             string currentUrl = url;
+            string originHost = new Uri(url).Host;
             HttpResponseMessage? resp = null;
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -387,7 +408,11 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, currentUrl);
                 var uri = new Uri(currentUrl);
-                req.Headers.TryAddWithoutValidation("Cookie", cookies);
+                // Only replay the session/CF cookies while the request stays on the
+                // original site. Sending them to a redirect target on a different host
+                // would leak cf_clearance and session cookies to a third party.
+                if (IsSameCookieHost(uri.Host, originHost))
+                    req.Headers.TryAddWithoutValidation("Cookie", cookies);
                 req.Headers.TryAddWithoutValidation("User-Agent",
                     "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 " +
                     "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
@@ -431,65 +456,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             using (resp)
             {
                 byte[] bytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
-                string latin1 = Encoding.Latin1.GetString(bytes);
-
-                // Detect charset: prioritize HTML meta tag for CJK encodings (Cloudflare often injects false UTF-8 header)
-                string head = latin1[..Math.Min(latin1.Length, 4096)];
-                var cm = System.Text.RegularExpressions.Regex.Match(
-                    head, @"charset\s*=\s*[""']?\s*([\w-]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-                string charset;
-                if (cm.Success && (cm.Groups[1].Value.Equals("gbk", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("gb2312", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("big5", StringComparison.OrdinalIgnoreCase) ||
-                                   cm.Groups[1].Value.Equals("gb18030", StringComparison.OrdinalIgnoreCase)))
-                {
-                    charset = cm.Groups[1].Value.Trim();
-                }
-                else if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase))
-                {
-                    charset = "gbk";
-                }
-                else if (!string.IsNullOrWhiteSpace(resp.Content.Headers.ContentType?.CharSet))
-                {
-                    charset = resp.Content.Headers.ContentType.CharSet.Trim().Trim('"');
-                }
-                else if (cm.Success)
-                {
-                    charset = cm.Groups[1].Value.Trim();
-                }
-                else
-                {
-                    charset = "utf-8";
-                }
-
-                charset = charset.ToLowerInvariant() switch
-                {
-                    "gb2312" or "gb_2312" or "csgb2312" or "x-gbk" or "chinese" => "gbk",
-                    "big5"   or "csbig5"  or "x-x-big5"                         => "big5",
-                    _                                                             => charset
-                };
-
-                Encoding enc;
-                try   { enc = Encoding.GetEncoding(charset); }
-                catch { enc = Encoding.UTF8; }
-
-                string decoded = enc.GetString(bytes);
-
-                // If decoded as UTF-8 but contains replacement characters, retry with GBK
-                if (enc == Encoding.UTF8 && decoded.Contains('\uFFFD'))
-                {
-                    try
-                    {
-                        var gbkEnc = Encoding.GetEncoding("gbk");
-                        string gbkDecoded = gbkEnc.GetString(bytes);
-                        if (!gbkDecoded.Contains('\uFFFD'))
-                            decoded = gbkDecoded;
-                    }
-                    catch { }
-                }
-
-                return decoded;
+                return HtmlCharset.Decode(bytes, url, resp.Content.Headers.ContentType?.CharSet);
             }
         }
         catch (OperationCanceledException) { throw; }

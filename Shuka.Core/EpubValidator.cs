@@ -72,6 +72,8 @@ public static class EpubValidator
 
             // Fully read every entry — the ZIP reader verifies each entry's
             // CRC32 as the stream is consumed, so any corrupted entry fails here.
+            // Drain into Stream.Null: the bytes are discarded, so a large entry
+            // (e.g. a 500MB EPUB) is never buffered in memory just to be checked.
             foreach (var e in zip.Entries)
             {
                 try
@@ -79,8 +81,7 @@ public static class EpubValidator
                     if (e.Length == 0 && string.IsNullOrEmpty(e.Name))
                         continue; // directory entry
                     using var s = e.Open();
-                    using var sink = new MemoryStream();
-                    s.CopyTo(sink);
+                    s.CopyTo(Stream.Null);
                 }
                 catch (InvalidDataException ex)
                 {

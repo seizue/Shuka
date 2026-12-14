@@ -191,6 +191,17 @@ internal static class SettingsScreens
 
     // ── Translation Engine ────────────────────────────────────────────────────
 
+    private const string EngineLabelAuto   = "Use Auto (prefer my API key, else free scrapers)";
+    private const string EngineLabelByok   = "Use BYOK API key (DeepL / Azure / OpenAI / Claude / Gemini)";
+    private const string EngineLabelDeepL  = "DeepL";
+    private const string EngineLabelAzure  = "Azure Translator";
+    private const string EngineLabelOpenAI = "OpenAI / ChatGPT";
+    private const string EngineLabelClaude = "Claude";
+    private const string EngineLabelGemini = "Gemini";
+    private const string EngineLabelKeys   = "Manage API keys";
+    private const string EngineLabelPw     = "Use Browser Translate (Playwright — immune to rate limits)";
+    private const string EngineLabelLlama  = "Use Local AI · Qwen2.5 (on-device translation, no API key)";
+
     public static async Task RunTranslationEngineAsync(TranslatorSettings settings)
     {
         using var localLlama = new LocalLlamaTranslator();
@@ -199,41 +210,46 @@ internal static class SettingsScreens
         {
             TuiUi.RenderScreenHeader("Translation Engine");
 
-            string activeEngine = settings.Engine switch
-            {
-                TranslatorEngine.Google              => "[green]Google (scraper)[/]",
-                TranslatorEngine.LocalLlama          => "[magenta1]Local AI · Qwen2.5 (offline)[/]",
-                TranslatorEngine.PlaywrightTranslate => "[yellow]Browser Translate (Playwright)[/]",
-                _                                    => settings.Engine.ToString()
-            };
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine  [/]  {activeEngine}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine  [/]  {DescribeEngine(settings.Engine)}");
 
             string llamaStatus = localLlama.IsModelDownloaded()
                 ? "[green]✓ Downloaded[/]"
                 : "[yellow]✗ Not downloaded (~468MB)[/]";
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Local AI model [/]  {llamaStatus}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]API keys       [/]  {DescribeKeys(settings)}");
             AnsiConsole.WriteLine();
 
             var choice = AnsiConsole.Prompt(
                 TuiUi.CreateSelectionPrompt<string>("[grey]Select an action:[/]")
                     .AddChoices(
-                        "Use Google (scraper — default)",
-                        "Use Browser Translate (Playwright — immune to rate limits)",
-                        "Use Local AI · Qwen2.5 (on-device translation, no API key)",
+                        EngineLabelAuto,
+                        EngineLabelPw,
+                        EngineLabelLlama,
+                        EngineLabelByok,
                         "Back"));
 
             if (choice == "Back") return;
 
-            if (choice.StartsWith("Use Google"))
+            if (choice == EngineLabelAuto)
             {
-                settings.Engine = TranslatorEngine.Google;
+                settings.Engine = TranslatorEngine.Auto;
                 settings.Save();
-                AnsiConsole.MarkupLine("\n[green]✓ Google set as active engine.[/]");
-                await Task.Delay(800);
+                AnsiConsole.MarkupLine("\n[green]✓ Auto set as active engine.[/]");
+                if (TranslatorSettings.KeyedProviders.Any(settings.HasKey))
+                    AnsiConsole.MarkupLine("[dim]  Your configured API key is used first; the free scrapers are the fallback.[/]");
+                else
+                    AnsiConsole.MarkupLine("[dim]  No API key configured yet — the free scrapers are used. Add a key under 'Use BYOK API key'.[/]");
+                await Task.Delay(1500);
                 continue;
             }
 
-            if (choice.StartsWith("Use Browser Translate"))
+            if (choice == EngineLabelByok)
+            {
+                await RunByokEngineAsync(settings);
+                continue;
+            }
+
+            if (choice == EngineLabelPw)
             {
                 settings.Engine = TranslatorEngine.PlaywrightTranslate;
                 settings.Save();
@@ -244,7 +260,7 @@ internal static class SettingsScreens
                 continue;
             }
 
-            if (choice.StartsWith("Use Local AI"))
+            if (choice == EngineLabelLlama)
             {
                 if (!localLlama.IsModelDownloaded())
                 {
@@ -258,6 +274,272 @@ internal static class SettingsScreens
                 AnsiConsole.MarkupLine("[dim]  Runs 100% offline on CPU. First load takes a moment.[/]");
                 await Task.Delay(1200);
             }
+        }
+    }
+
+    /// <summary>Sub-menu for the BYOK providers so the top-level engine menu stays short.</summary>
+    private static async Task RunByokEngineAsync(TranslatorSettings settings)
+    {
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("BYOK API Key");
+
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine[/]  {DescribeEngine(settings.Engine)}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]API keys     [/]  {DescribeKeys(settings)}");
+            AnsiConsole.MarkupLine("[grey]Your key is used first; the free scrapers are the automatic fallback when it is rate-limited.[/]");
+            AnsiConsole.WriteLine();
+
+            var action = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a provider:[/]")
+                    .AddChoices(
+                        EngineLabelDeepL,
+                        EngineLabelAzure,
+                        EngineLabelOpenAI,
+                        EngineLabelClaude,
+                        EngineLabelGemini,
+                        EngineLabelKeys,
+                        "Back"));
+
+            if (action == "Back") return;
+
+            if (action == EngineLabelKeys)
+            {
+                ManageApiKeys(settings);
+                continue;
+            }
+
+            var provider = ProviderFromChoice(action);
+
+            // Ask for the key inline the first time this provider is selected.
+            if (!settings.HasKey(provider) && !PromptForKey(settings, provider))
+                continue;
+
+            settings.Engine = EngineFromProvider(provider);
+            settings.Save();
+            AnsiConsole.MarkupLine($"\n[green]✓ {ProviderName(provider)} set as active engine.[/]");
+            AnsiConsole.MarkupLine("[dim]  Your API key is used first; the free scrapers are the fallback if it is rate-limited.[/]");
+            if (provider == TranslationEngine.Azure && string.IsNullOrWhiteSpace(settings.AzureRegion))
+                AnsiConsole.MarkupLine("[yellow]  Tip: Azure resources usually need a region — set it under 'Manage API keys'.[/]");
+            await Task.Delay(1500);
+        }
+    }
+
+    private static string DescribeEngine(TranslatorEngine engine) => engine switch
+    {
+        TranslatorEngine.Google              => "[green]Google (scraper)[/]",
+        TranslatorEngine.LocalLlama          => "[magenta1]Local AI · Qwen2.5 (offline)[/]",
+        TranslatorEngine.PlaywrightTranslate => "[yellow]Browser Translate (Playwright)[/]",
+        TranslatorEngine.Auto                => "[cyan]Auto (prefer your API key)[/]",
+        TranslatorEngine.DeepL               => "[cyan]DeepL (BYOK)[/]",
+        TranslatorEngine.Azure               => "[cyan]Azure Translator (BYOK)[/]",
+        TranslatorEngine.OpenAI              => "[cyan]OpenAI / ChatGPT (BYOK)[/]",
+        TranslatorEngine.Claude              => "[cyan]Claude (BYOK)[/]",
+        TranslatorEngine.Gemini              => "[cyan]Gemini (BYOK)[/]",
+        _                                    => engine.ToString()
+    };
+
+    private static string DescribeKeys(TranslatorSettings settings)
+    {
+        var configured = TranslatorSettings.KeyedProviders.Where(settings.HasKey).ToList();
+        return configured.Count == 0
+            ? "[yellow]none configured (free scrapers)[/]"
+            : string.Join(", ", configured.Select(p => $"[green]{ProviderName(p)}[/]"));
+    }
+
+    private static string ProviderName(TranslationEngine provider) => provider switch
+    {
+        TranslationEngine.DeepL  => "DeepL",
+        TranslationEngine.Azure  => "Azure Translator",
+        TranslationEngine.OpenAI => "OpenAI / ChatGPT",
+        TranslationEngine.Claude => "Claude",
+        TranslationEngine.Gemini => "Gemini",
+        _                        => provider.ToString()
+    };
+
+    private static TranslationEngine ProviderFromChoice(string choice) => choice switch
+    {
+        EngineLabelDeepL  => TranslationEngine.DeepL,
+        EngineLabelAzure  => TranslationEngine.Azure,
+        EngineLabelOpenAI => TranslationEngine.OpenAI,
+        EngineLabelClaude => TranslationEngine.Claude,
+        EngineLabelGemini => TranslationEngine.Gemini,
+        _                 => TranslationEngine.Free
+    };
+
+    private static TranslatorEngine EngineFromProvider(TranslationEngine provider) => provider switch
+    {
+        TranslationEngine.DeepL  => TranslatorEngine.DeepL,
+        TranslationEngine.Azure  => TranslatorEngine.Azure,
+        TranslationEngine.OpenAI => TranslatorEngine.OpenAI,
+        TranslationEngine.Claude => TranslatorEngine.Claude,
+        TranslationEngine.Gemini => TranslatorEngine.Gemini,
+        _                        => TranslatorEngine.Auto
+    };
+
+    private static string MaskKey(string key)
+    {
+        string k = key.Trim();
+        return k.Length <= 4 ? new string('•', 6) : "••••" + k[^4..];
+    }
+
+    // ── API key management (BYOK) ─────────────────────────────────────────────
+
+    private static void ManageApiKeys(TranslatorSettings settings)
+    {
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("API Keys (BYOK)");
+
+            AnsiConsole.MarkupLine("[grey]Keys are stored locally and sent only to the matching provider.[/]");
+            AnsiConsole.MarkupLine("[grey]When a key is rate-limited the free scrapers take over automatically.[/]\n");
+
+            var table = new Table()
+                .Border(TableBorder.Rounded)
+                .BorderColor(Color.Grey)
+                .AddColumn(new TableColumn("[grey]Provider[/]"))
+                .AddColumn(new TableColumn("[grey]Status[/]"));
+
+            foreach (var provider in TranslatorSettings.KeyedProviders)
+            {
+                string status = settings.HasKey(provider)
+                    ? $"[green]{MaskKey(settings.Keys[provider])}[/]"
+                    : "[yellow]not set[/]";
+
+                if (TranslatorSettings.LlmProviders.Contains(provider))
+                {
+                    string model = settings.Models.GetValueOrDefault(provider) ?? "";
+                    status += $"  [dim]model: {(model.Length > 0 ? Markup.Escape(model) : "(default)")}[/]";
+                }
+
+                table.AddRow($"[cyan]{ProviderName(provider)}[/]", status);
+            }
+
+            table.AddRow("[cyan]Azure region[/]",
+                string.IsNullOrWhiteSpace(settings.AzureRegion)
+                    ? "[yellow]not set[/]"
+                    : $"[green]{Markup.Escape(settings.AzureRegion)}[/]");
+
+            AnsiConsole.Write(table);
+            AnsiConsole.WriteLine();
+
+            var options = new List<string>();
+            foreach (var provider in TranslatorSettings.KeyedProviders)
+                options.Add(KeyOptionLabel(provider, settings));
+            options.Add("Set Azure region");
+            options.Add("Model overrides (OpenAI / Claude / Gemini)");
+            options.Add("Back");
+
+            var action = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select an action:[/]")
+                    .AddChoices(options));
+
+            if (action == "Back") return;
+
+            if (action == "Set Azure region")
+            {
+                string region = AnsiConsole.Prompt(
+                    new TextPrompt<string>("[cyan]Azure region[/] [dim](e.g. eastus; blank = clear)[/]:")
+                        .AllowEmpty()).Trim();
+                settings.AzureRegion = region;
+                settings.Save();
+                AnsiConsole.MarkupLine("[green]✓ Azure region updated.[/]");
+                Thread.Sleep(700);
+                continue;
+            }
+
+            if (action == "Model overrides (OpenAI / Claude / Gemini)")
+            {
+                ManageModels(settings);
+                continue;
+            }
+
+            foreach (var provider in TranslatorSettings.KeyedProviders)
+            {
+                if (action == KeyOptionLabel(provider, settings))
+                {
+                    PromptForKey(settings, provider);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static string KeyOptionLabel(TranslationEngine provider, TranslatorSettings settings) =>
+        $"{(settings.HasKey(provider) ? "Update" : "Set")} {ProviderName(provider)} key";
+
+    /// <summary>Prompts for a provider's API key. Returns true when a key is stored after the
+    /// prompt; a blank entry clears any existing key.</summary>
+    private static bool PromptForKey(TranslatorSettings settings, TranslationEngine provider)
+    {
+        string current = settings.Keys.GetValueOrDefault(provider) ?? "";
+        string hint = current.Length > 0
+            ? $"[dim](current: {MaskKey(current)}; blank = clear)[/]"
+            : "[dim](blank = cancel)[/]";
+
+        string entered = AnsiConsole.Prompt(
+            new TextPrompt<string>($"[cyan]{ProviderName(provider)} API key[/] {hint}:")
+                .AllowEmpty()
+                .Secret()).Trim();
+
+        if (entered.Length == 0)
+        {
+            if (current.Length > 0)
+            {
+                settings.Keys[provider] = "";
+                settings.Save();
+                AnsiConsole.MarkupLine($"\n[green]✓ {ProviderName(provider)} key cleared.[/]");
+            }
+            else
+            {
+                AnsiConsole.MarkupLine("\n[grey]No key entered.[/]");
+            }
+            Thread.Sleep(700);
+            return false;
+        }
+
+        settings.Keys[provider] = entered;
+        settings.Save();
+        AnsiConsole.MarkupLine($"\n[green]✓ {ProviderName(provider)} key saved.[/]");
+        AnsiConsole.MarkupLine("[dim]  Select this provider (or Auto) as the active engine to use it.[/]");
+        Thread.Sleep(900);
+        return true;
+    }
+
+    private static void ManageModels(TranslatorSettings settings)
+    {
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Model Overrides");
+
+            AnsiConsole.MarkupLine("[grey]Blank keeps the built-in default model for each provider.[/]\n");
+
+            var options = new List<string>();
+            foreach (var provider in TranslatorSettings.LlmProviders)
+            {
+                string current = settings.Models.GetValueOrDefault(provider) ?? "";
+                options.Add($"{ProviderName(provider)} — {(current.Length > 0 ? current : "(default)")}");
+            }
+            options.Add("Back");
+
+            var action = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a provider to override its model:[/]")
+                    .AddChoices(options));
+
+            if (action == "Back") return;
+
+            var target = TranslatorSettings.LlmProviders
+                .FirstOrDefault(p => action.StartsWith(ProviderName(p) + " "));
+
+            string currentModel = settings.Models.GetValueOrDefault(target) ?? "";
+            string entered = AnsiConsole.Prompt(
+                new TextPrompt<string>($"[cyan]{ProviderName(target)} model[/] [dim](blank = default)[/]:")
+                    .AllowEmpty()
+                    .DefaultValue(currentModel)).Trim();
+
+            settings.Models[target] = entered;
+            settings.Save();
+            AnsiConsole.MarkupLine("[green]✓ Model override updated.[/]");
+            Thread.Sleep(700);
         }
     }
 

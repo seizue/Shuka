@@ -89,15 +89,9 @@ public static class EpubOpener
             System.Diagnostics.Debug.WriteLine(
                 $"[EpubOpener.SafContentUriToRealPath] contentUri='{contentUri}' docId='{docId}'");
 
-            if (docId != null && docId.StartsWith("primary:", StringComparison.OrdinalIgnoreCase))
+            string? realPath = DecodeDocumentIdToRealPath(docId);
+            if (realPath != null)
             {
-                string rel = docId["primary:".Length..];
-#pragma warning disable CA1422
-                var extDir = global::Android.OS.Environment.ExternalStorageDirectory;
-                if (extDir == null || string.IsNullOrWhiteSpace(extDir.AbsolutePath)) return null;
-                string root = extDir.AbsolutePath;
-#pragma warning restore CA1422
-                string realPath = Path.Combine(root, rel);
                 System.Diagnostics.Debug.WriteLine(
                     $"[EpubOpener.SafContentUriToRealPath] realPath='{realPath}' exists={File.Exists(realPath)}");
                 return realPath;
@@ -109,6 +103,21 @@ public static class EpubOpener
                 $"[EpubOpener.SafContentUriToRealPath] failed for '{contentUri}': {ex.Message}");
         }
         return null;
+    }
+
+    /// <summary>
+    /// Decodes a SAF document id to a real filesystem path. Handles both the internal primary
+    /// volume (<c>primary:rel/path</c>) and removable volumes such as SD cards
+    /// (<c>1A2B-3C4D:rel/path</c>, mounted at <c>/storage/&lt;volume-id&gt;</c>).
+    /// Returns <c>null</c> when the volume cannot be mapped.
+    /// </summary>
+    private static string? DecodeDocumentIdToRealPath(string? docId)
+    {
+        string? primaryRoot;
+#pragma warning disable CA1422
+        primaryRoot = global::Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
+#pragma warning restore CA1422
+        return Shuka.Core.EpubPathHelpers.DecodeDocumentId(docId, primaryRoot);
     }
 
     /// <summary>
@@ -317,6 +326,21 @@ public static class EpubOpener
     /// </summary>
     public static string? ResolveAccessiblePath(string? storedPath, string? title, string? url = null)
     {
+        string? resolved = ResolveAccessiblePathCore(storedPath, title, url);
+        if (resolved == null) return null;
+
+        // The stored path was unusable and we healed to another path. If that healed copy sits in
+        // the SAME folder as the stale stored path, prefer a copy the user moved to a different
+        // folder — so History/Scan relink to the book's new location instead of a leftover
+        // duplicate the app once regenerated in the old folder.
+        if (!string.Equals(resolved, storedPath, StringComparison.Ordinal))
+            resolved = PreferCopyInDifferentFolder(resolved, storedPath);
+
+        return resolved;
+    }
+
+    private static string? ResolveAccessiblePathCore(string? storedPath, string? title, string? url = null)
+    {
         System.Diagnostics.Debug.WriteLine(
             $"[EpubOpener.ResolveAccessiblePath] storedPath='{storedPath ?? "null"}' " +
             $"title='{title ?? "null"}' url='{url ?? "null"}'");
@@ -361,6 +385,56 @@ public static class EpubOpener
     }
 
     /// <summary>
+    /// When the healed path sits in the same folder as the stale stored path, look for an
+    /// accessible copy of the same file in a different folder (e.g. the user's category folder)
+    /// and prefer that. Returns <paramref name="resolved"/> unchanged when no such copy exists.
+    /// </summary>
+    private static string PreferCopyInDifferentFolder(string resolved, string? storedPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(storedPath)) return resolved;
+
+            string? storedReal = storedPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
+                ? SafContentUriToRealPath(storedPath)
+                : storedPath;
+            if (string.IsNullOrWhiteSpace(storedReal)) return resolved;
+
+            string? resolvedReal = resolved.StartsWith("content://", StringComparison.OrdinalIgnoreCase)
+                ? SafContentUriToRealPath(resolved)
+                : resolved;
+            if (string.IsNullOrWhiteSpace(resolvedReal)) return resolved;
+
+            string storedDir   = Path.GetDirectoryName(Path.GetFullPath(storedReal))   ?? "";
+            string resolvedDir = Path.GetDirectoryName(Path.GetFullPath(resolvedReal)) ?? "";
+            if (!string.Equals(storedDir, resolvedDir, StringComparison.OrdinalIgnoreCase))
+                return resolved; // already relinked to a different folder
+
+            string fileName = Path.GetFileName(resolvedReal);
+            if (string.IsNullOrWhiteSpace(fileName)) return resolved;
+
+            foreach (string other in FindAllExistingPaths(fileName))
+            {
+                try
+                {
+                    string otherDir = Path.GetDirectoryName(Path.GetFullPath(other)) ?? "";
+                    if (string.Equals(otherDir, storedDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!IsAccessible(other)) continue;
+
+                    string preferred = PreferFilesystemPath(other);
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[EpubOpener.PreferCopyInDifferentFolder] '{resolved}' \u2192 '{preferred}'");
+                    return preferred;
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return resolved;
+    }
+
+    /// <summary>
     /// Prefer a real filesystem path over a SAF content URI for opening/sharing.
     /// </summary>
     public static string PreferFilesystemPath(string path)
@@ -385,7 +459,7 @@ public static class EpubOpener
     /// </summary>
     public static string? FindExistingEpub(string title, string? storedPath = null)
     {
-        string fileName = SanitizeFileName(title) + ".epub";
+        string fileName = Shuka.Core.EpubPathHelpers.SanitizeFileName(title) + ".epub";
         System.Diagnostics.Debug.WriteLine(
             $"[EpubOpener.FindExistingEpub] title='{title}' fileName='{fileName}' storedPath='{storedPath ?? "null"}'");
 
@@ -395,6 +469,48 @@ public static class EpubOpener
         System.Diagnostics.Debug.WriteLine(
             $"[EpubOpener.FindExistingEpub] No EPUB found for '{title}'");
         return null;
+    }
+
+    /// <summary>
+    /// Returns every accessible on-disk path (real filesystem paths) whose file name matches
+    /// <paramref name="fileName"/> exactly, across the shallow download directories and the
+    /// recursive EPUB index. Used by the download pipeline to reuse or overwrite an existing
+    /// copy that the user moved into a category folder (possibly on an SD card) instead of
+    /// writing a duplicate next to it.
+    /// </summary>
+    public static IEnumerable<string> FindAllExistingPaths(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return Array.Empty<string>();
+
+        var seen   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+
+        foreach (string dir in EnumerateDownloadDirectories())
+        {
+            try
+            {
+                string candidate = Path.Combine(dir, fileName);
+                if (File.Exists(candidate) && seen.Add(candidate))
+                    result.Add(candidate);
+            }
+            catch { }
+        }
+
+        var index = TryGetCachedEpubIndexByName();
+        if (index != null && index.TryGetValue(fileName, out var matches))
+        {
+            foreach (string candidate in matches)
+            {
+                try
+                {
+                    if (File.Exists(candidate) && seen.Add(candidate))
+                        result.Add(candidate);
+                }
+                catch { }
+            }
+        }
+
+        return result;
     }
 
     private static bool TryResolveSinglePath(string? path, string source, out string? resolved)
@@ -458,6 +574,18 @@ public static class EpubOpener
                 $"[EpubOpener.TryFindByFileName] checking '{candidate}'");
             if (TryResolveSinglePath(candidate, "scan", out resolved))
                 return true;
+        }
+
+        // Recursive index — finds EPUBs moved into user category folders (incl. SD card) that
+        // the shallow directory list above cannot reach. Only consulted when already warmed.
+        var index = TryGetCachedEpubIndexByName();
+        if (index != null && index.TryGetValue(fileName, out var indexedMatches))
+        {
+            foreach (string candidate in indexedMatches)
+            {
+                if (TryResolveSinglePath(candidate, "index", out resolved))
+                    return true;
+            }
         }
 
         return false;
@@ -600,16 +728,7 @@ public static class EpubOpener
             if (treeUri == null) return null;
 
             string? docId = global::Android.Provider.DocumentsContract.GetTreeDocumentId(treeUri);
-            if (docId == null || !docId.StartsWith("primary:", StringComparison.OrdinalIgnoreCase))
-                return null;
-
-            string rel = docId["primary:".Length..];
-#pragma warning disable CA1422
-            var extDir = global::Android.OS.Environment.ExternalStorageDirectory;
-            if (extDir == null || string.IsNullOrWhiteSpace(extDir.AbsolutePath)) return null;
-            string root = extDir.AbsolutePath;
-#pragma warning restore CA1422
-            return Path.Combine(root, rel);
+            return DecodeDocumentIdToRealPath(docId);
         }
         catch (Exception ex)
         {
@@ -663,7 +782,7 @@ public static class EpubOpener
 
         string[] candidates =
         [
-            SanitizeFileName(slug) + ".epub",
+            Shuka.Core.EpubPathHelpers.SanitizeFileName(slug) + ".epub",
             slug + ".epub",
         ];
 
@@ -682,9 +801,9 @@ public static class EpubOpener
     private static string? ScanDownloadFolders(string? hintPath, string? title, string? url)
     {
         string? slug = ExtractBookSlug(url);
-        string? slugKey = slug != null ? SanitizeFileName(slug).ToLowerInvariant() : null;
+        string? slugKey = slug != null ? Shuka.Core.EpubPathHelpers.SanitizeFileName(slug).ToLowerInvariant() : null;
         string? titleKey = !string.IsNullOrWhiteSpace(title)
-            ? SanitizeFileName(title).ToLowerInvariant()
+            ? Shuka.Core.EpubPathHelpers.SanitizeFileName(title).ToLowerInvariant()
             : null;
         string? storedKey = GetEpubFileName(hintPath)?.ToLowerInvariant();
 
@@ -697,46 +816,53 @@ public static class EpubOpener
         string? bestPath = null;
         int bestScore = 0;
 
-        foreach (string dir in EnumerateDownloadDirectories(hintPath))
-        {
-            if (!Directory.Exists(dir)) continue;
+        // Prefer the cached recursive index (covers SD card + nested user folders). Fall back to
+        // a shallow per-directory scan when the index has not been warmed yet.
+        IEnumerable<string> candidateFiles =
+            TryGetCachedEpubIndexFiles() ?? EnumerateEpubFilesInDownloadDirs(hintPath);
 
+        foreach (string file in candidateFiles)
+        {
             try
             {
-                foreach (string file in Directory.EnumerateFiles(dir, "*.epub"))
+                string name = Path.GetFileName(file);
+                string nameKey = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
+                int score = Shuka.Core.EpubPathHelpers.ScoreEpubName(nameKey, slugKey, titleKey, storedKey);
+                if (score > bestScore && TryResolveSinglePath(file, "folder-scan", out _))
                 {
-                    string name = Path.GetFileName(file);
-                    string nameKey = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
-                    int score = ScoreEpubName(nameKey, slugKey, titleKey, storedKey);
-                    if (score > bestScore && TryResolveSinglePath(file, "folder-scan", out _))
-                    {
-                        bestScore = score;
-                        bestPath = PreferFilesystemPath(file);
-                        System.Diagnostics.Debug.WriteLine(
-                            $"[EpubOpener.ScanDownloadFolders] candidate '{file}' score={score}");
-                    }
-                }
-
-                // If filename didn't match with high confidence, inspect EPUB metadata in this directory
-                if (bestScore < 75 && !string.IsNullOrWhiteSpace(title))
-                {
-                    foreach (string file in Directory.EnumerateFiles(dir, "*.epub"))
-                    {
-                        if (IsEpubTitleMatch(file, title) && TryResolveSinglePath(file, "metadata-scan", out _))
-                        {
-                            bestScore = 90;
-                            bestPath = PreferFilesystemPath(file);
-                            System.Diagnostics.Debug.WriteLine(
-                                $"[EpubOpener.ScanDownloadFolders] OPF metadata matched '{file}' for title '{title}'");
-                            break;
-                        }
-                    }
+                    bestScore = score;
+                    bestPath = PreferFilesystemPath(file);
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[EpubOpener.ScanDownloadFolders] candidate '{file}' score={score}");
                 }
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine(
-                    $"[EpubOpener.ScanDownloadFolders] error in '{dir}': {ex.Message}");
+                    $"[EpubOpener.ScanDownloadFolders] error for '{file}': {ex.Message}");
+            }
+        }
+
+        // If filename didn't match with high confidence, inspect EPUB metadata as a last resort.
+        // Bounded so a stale index with many files cannot stall path resolution.
+        if (bestScore < 75 && !string.IsNullOrWhiteSpace(title))
+        {
+            int metadataChecks = 0;
+            foreach (string file in candidateFiles)
+            {
+                if (metadataChecks++ >= 40) break;
+                try
+                {
+                    if (IsEpubTitleMatch(file, title) && TryResolveSinglePath(file, "metadata-scan", out _))
+                    {
+                        bestScore = 90;
+                        bestPath = PreferFilesystemPath(file);
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[EpubOpener.ScanDownloadFolders] OPF metadata matched '{file}' for title '{title}'");
+                        break;
+                    }
+                }
+                catch { }
             }
         }
 
@@ -745,6 +871,21 @@ public static class EpubOpener
                 $"[EpubOpener.ScanDownloadFolders] best match: '{bestPath}' score={bestScore}");
 
         return bestScore >= 75 ? bestPath : null;
+    }
+
+    /// <summary>
+    /// Shallow fallback used when the recursive EPUB index has not been warmed: lists .epub files
+    /// directly inside every known download directory.
+    /// </summary>
+    private static List<string> EnumerateEpubFilesInDownloadDirs(string? hintPath)
+    {
+        var files = new List<string>();
+        foreach (string dir in EnumerateDownloadDirectories(hintPath))
+        {
+            if (!Directory.Exists(dir)) continue;
+            try { files.AddRange(Directory.EnumerateFiles(dir, "*.epub")); } catch { }
+        }
+        return files;
     }
 
     private static bool IsEpubTitleMatch(string filePath, string targetTitle)
@@ -771,22 +912,6 @@ public static class EpubOpener
         }
         catch { }
         return false;
-    }
-
-    private static int ScoreEpubName(string nameKey, string? slugKey, string? titleKey, string? storedKey)
-    {
-        string? storedStem = storedKey != null
-            ? Path.GetFileNameWithoutExtension(storedKey).ToLowerInvariant()
-            : null;
-
-        if (storedStem != null && nameKey == storedStem) return 100;
-        if (slugKey != null && nameKey == slugKey) return 95;
-        if (titleKey != null && nameKey == titleKey) return 90;
-        if (slugKey != null && nameKey.StartsWith(slugKey, StringComparison.Ordinal)) return 85;
-        if (titleKey != null && nameKey.StartsWith(titleKey, StringComparison.Ordinal)) return 82;
-        if (slugKey != null && nameKey.Contains(slugKey, StringComparison.Ordinal)) return 80;
-        if (titleKey != null && nameKey.Contains(titleKey, StringComparison.Ordinal)) return 78;
-        return 0;
     }
 
     /// <summary>
@@ -844,10 +969,261 @@ public static class EpubOpener
         return !candidates.Any(IsAccessible);
     }
 
-    private static string SanitizeFileName(string name)
+    // ── Recursive EPUB index ─────────────────────────────────────────────────
+    //
+    // History entries store the path an EPUB had when it was downloaded. Users often move the
+    // file into their own category folders afterwards — frequently on a removable SD card. The
+    // shallow EnumerateDownloadDirectories list cannot reach those, and walking every candidate
+    // folder on every resolution would be far too slow. Instead we build a filename → paths map
+    // of every EPUB under the known storage roots once, cache it briefly, and consult it during
+    // path resolution. The index is only ever built off the UI thread (via WarmEpubIndexAsync).
+
+    // Directories never worth descending into while indexing.
+    private static readonly HashSet<string> EpubIndexSkipDirs = new(StringComparer.OrdinalIgnoreCase)
     {
-        foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-        name = System.Text.RegularExpressions.Regex.Replace(name, @"_+", "_").Trim('_');
-        return name.Length > 80 ? name[..80] : name;
+        "Android", ".android_secure", "$RECYCLE.BIN", "System Volume Information",
+        "LOST.DIR", ".thumbnails", "cache", ".trash",
+    };
+
+    private const int EpubIndexTtlMs    = 60_000;
+    private const int EpubIndexMaxDepth = 4;
+    private const int EpubIndexMaxDirs  = 4000;
+
+    private static readonly object _epubIndexLock      = new();
+    private static readonly object _epubIndexBuildGate = new();
+    private static List<string>? _epubIndexFiles;
+    private static Dictionary<string, List<string>>? _epubIndexByName;
+    private static long _epubIndexBuiltTick = long.MinValue;
+
+    /// <summary>
+    /// Rebuilds the recursive EPUB index on a background thread when it is missing or stale.
+    /// Safe to call frequently — the scan is skipped while the index is still fresh.
+    /// </summary>
+    public static Task WarmEpubIndexAsync() => Task.Run(() =>
+    {
+        try { EnsureEpubIndex(); } catch { /* index is best-effort */ }
+    });
+
+    /// <summary>
+    /// Forces a fresh rebuild of the recursive EPUB index on a background thread, ignoring the TTL.
+    /// Used by the History "Scan" action so a manual scan always reflects the current filesystem.
+    /// </summary>
+    public static Task ForceRebuildEpubIndexAsync() => Task.Run(() =>
+    {
+        try
+        {
+            lock (_epubIndexLock) { _epubIndexFiles = null; _epubIndexBuiltTick = long.MinValue; }
+            EnsureEpubIndex();
+        }
+        catch { /* index is best-effort */ }
+    });
+
+    private static void EnsureEpubIndex()
+    {
+        lock (_epubIndexLock)
+        {
+            if (_epubIndexFiles != null && System.Environment.TickCount64 - _epubIndexBuiltTick < EpubIndexTtlMs)
+                return;
+        }
+
+        // Serialize concurrent builds so two warm calls do not scan in parallel.
+        lock (_epubIndexBuildGate)
+        {
+            lock (_epubIndexLock)
+            {
+                if (_epubIndexFiles != null && System.Environment.TickCount64 - _epubIndexBuiltTick < EpubIndexTtlMs)
+                    return;
+            }
+
+            var files  = new List<string>();
+            var byName = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            int dirBudget = EpubIndexMaxDirs;
+
+            foreach (string root in GetEpubScanRoots())
+                CollectEpubFiles(root, files, byName, ref dirBudget);
+
+            lock (_epubIndexLock)
+            {
+                _epubIndexFiles     = files;
+                _epubIndexByName    = byName;
+                _epubIndexBuiltTick = System.Environment.TickCount64;
+            }
+
+            System.Diagnostics.Debug.WriteLine(
+                $"[EpubOpener] EPUB index built: {files.Count} file(s)");
+        }
+    }
+
+    private static List<string>? TryGetCachedEpubIndexFiles()
+    {
+        lock (_epubIndexLock) { return _epubIndexFiles; }
+    }
+
+    private static Dictionary<string, List<string>>? TryGetCachedEpubIndexByName()
+    {
+        lock (_epubIndexLock) { return _epubIndexByName; }
+    }
+
+    /// <summary>
+    /// Roots to walk when building the EPUB index. Removable volumes (SD cards) are walked in
+    /// full (bounded depth) because users categorise books anywhere on them; the internal primary
+    /// volume is only walked in the usual book folders to keep the scan cheap. Deliberately does
+    /// not reuse <see cref="EnumerateDownloadDirectories"/> — that list is also used for writing
+    /// history/dismissed backups and must not gain raw SD-card roots.
+    /// </summary>
+    private static IEnumerable<string> GetEpubScanRoots()
+    {
+        var seen  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots = new List<string>();
+
+        void Add(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            try
+            {
+                string full = Path.GetFullPath(dir);
+                if (seen.Add(full)) roots.Add(full);
+            }
+            catch { }
+        }
+
+        // Removable volumes (SD cards) — user category folders typically live here.
+        foreach (string vol in GetSecondaryStorageRoots())
+            Add(vol);
+
+        // Internal primary volume — only the usual locations.
+        try
+        {
+            var dl = global::Android.OS.Environment.GetExternalStoragePublicDirectory(
+                global::Android.OS.Environment.DirectoryDownloads);
+            if (dl != null) Add(dl.AbsolutePath);
+
+            var doc = global::Android.OS.Environment.GetExternalStoragePublicDirectory(
+                global::Android.OS.Environment.DirectoryDocuments);
+            if (doc != null) Add(doc.AbsolutePath);
+        }
+        catch { }
+
+#pragma warning disable CA1422
+        var extDir = global::Android.OS.Environment.ExternalStorageDirectory;
+#pragma warning restore CA1422
+        if (extDir != null && !string.IsNullOrWhiteSpace(extDir.AbsolutePath))
+        {
+            string root = extDir.AbsolutePath;
+            Add(Path.Combine(root, "Books"));
+            Add(Path.Combine(root, "eBooks"));
+            Add(Path.Combine(root, "Novels"));
+            Add(Path.Combine(root, "Shuka"));
+        }
+
+        // Configured download folder and the parents of existing history entries.
+        try
+        {
+            Add(Preferences.Default.Get("download_output_path", ""));
+            Add(DecodeSafTreeDirectory());
+
+            foreach (var h in Services.HistoryService.Instance.Entries)
+            {
+                if (!string.IsNullOrWhiteSpace(h.EpubPath) &&
+                    !h.EpubPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { Add(Path.GetDirectoryName(h.EpubPath)); } catch { }
+                }
+            }
+        }
+        catch { }
+
+        return roots;
+    }
+
+    /// <summary>
+    /// Mount roots of removable storage volumes (SD cards), excluding the internal primary volume
+    /// (which <see cref="GetEpubScanRoots"/> scans selectively instead).
+    /// </summary>
+    private static IEnumerable<string> GetSecondaryStorageRoots()
+    {
+        var roots = new List<string>();
+        try
+        {
+            var ctx  = global::Android.App.Application.Context;
+            var dirs = ctx.GetExternalFilesDirs(null); // <volume>/Android/data/<pkg>/files per volume
+            if (dirs != null)
+            {
+                foreach (var dir in dirs)
+                {
+                    if (dir == null || string.IsNullOrWhiteSpace(dir.AbsolutePath)) continue;
+                    string path = dir.AbsolutePath;
+                    int idx = path.IndexOf("/Android/", StringComparison.OrdinalIgnoreCase);
+                    string root = idx > 0 ? path[..idx] : path;
+                    if (!string.IsNullOrWhiteSpace(root)) roots.Add(root);
+                }
+            }
+        }
+        catch { }
+
+        string? primary = null;
+        try
+        {
+#pragma warning disable CA1422
+            primary = global::Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
+#pragma warning restore CA1422
+        }
+        catch { }
+
+        return roots
+            .Where(r => string.IsNullOrWhiteSpace(primary)
+                        || !string.Equals(r.TrimEnd('/'), primary!.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Depth- and count-bounded recursive walk collecting every <c>.epub</c> file under
+    /// <paramref name="root"/> into <paramref name="files"/> and <paramref name="byName"/>.
+    /// </summary>
+    private static void CollectEpubFiles(
+        string root, List<string> files, Dictionary<string, List<string>> byName, ref int dirBudget)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
+
+        var stack = new Stack<(string Dir, int Depth)>();
+        stack.Push((root, 0));
+
+        while (stack.Count > 0 && dirBudget > 0)
+        {
+            var (dir, depth) = stack.Pop();
+            dirBudget--;
+
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir))
+                {
+                    if (!file.EndsWith(".epub", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    files.Add(file);
+                    string key = Path.GetFileName(file);
+                    if (!byName.TryGetValue(key, out var list))
+                    {
+                        list = new List<string>();
+                        byName[key] = list;
+                    }
+                    list.Add(file);
+                }
+            }
+            catch { }
+
+            if (depth >= EpubIndexMaxDepth) continue;
+
+            try
+            {
+                foreach (string sub in Directory.EnumerateDirectories(dir))
+                {
+                    string name = Path.GetFileName(sub);
+                    if (string.IsNullOrEmpty(name) || name.StartsWith('.')) continue;
+                    if (EpubIndexSkipDirs.Contains(name)) continue;
+                    stack.Push((sub, depth + 1));
+                }
+            }
+            catch { }
+        }
     }
 }

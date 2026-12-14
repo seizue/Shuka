@@ -531,6 +531,255 @@
                     </VerticalStackLayout>
                 </Border>
 
+                <!-- ── TRANSLATION ─────────────────────────── -->
+                <Label Text="TRANSLATION"
+                       FontSize="11"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource AccentLight}"
+                       CharacterSpacing="1.5"
+                       Margin="4,16,0,6" />
+
+                <Border BackgroundColor="{DynamicResource BgCard}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 20"
+                        Padding="0">
+                    <VerticalStackLayout>
+
+                        <!-- Header -->
+                        <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,12">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 12"
+                                    WidthRequest="40" HeightRequest="40"
+                                    VerticalOptions="Start"
+                                    Margin="0,0,14,0">
+                                <Label Text="{DynamicResource IconTranslate}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
+                                <Label Text="Translation Engine"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Text="Choose an engine, or add your own API key to translate faster and avoid rate limits"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}" />
+                                <Label x:Name="TranslationStatusLabel"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       Margin="0,4,0,0" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                        <!-- Engine selector (opens a dropdown sheet) -->
+                        <Grid x:Name="EngineRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 10"
+                                    WidthRequest="36" HeightRequest="36"
+                                    VerticalOptions="Center">
+                                <Label Text="{DynamicResource IconTranslate}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                <Label Text="Preferred engine"
+                                       FontSize="14"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label x:Name="SelectedEngineLabel"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource AccentLight}" />
+                            </VerticalStackLayout>
+                            <Label Grid.Column="2"
+                                   Text="{DynamicResource IconChevronRight}"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineRowTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                        <!-- API keys (expandable) -->
+                        <Grid x:Name="KeysHeaderRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 10"
+                                    WidthRequest="36" HeightRequest="36"
+                                    VerticalOptions="Center">
+                                <Label Text="&#xE0DA;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                <Label Text="API keys"
+                                       FontSize="14"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Text="Optional — bring your own provider key"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </VerticalStackLayout>
+                            <Label x:Name="KeysChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnToggleKeysTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                        <VerticalStackLayout x:Name="KeysSection" IsVisible="False" Spacing="0">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <VerticalStackLayout Padding="16,10" Spacing="4">
+                                <Label Text="DeepL"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                                <Entry x:Name="DeepLKeyEntry"
+                                       IsPassword="True"
+                                       Placeholder="xxxxxxxx-…:fx  (free key) or a paid key"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                            </VerticalStackLayout>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <VerticalStackLayout Padding="16,10" Spacing="4">
+                                <Label Text="Azure Translator"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                                <Entry x:Name="AzureKeyEntry"
+                                       IsPassword="True"
+                                       Placeholder="Subscription key"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                                <Entry x:Name="AzureRegionEntry"
+                                       Placeholder="Region (e.g. eastasia)"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                            </VerticalStackLayout>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <VerticalStackLayout Padding="16,10" Spacing="4">
+                                <Label Text="OpenAI (ChatGPT)"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                                <Entry x:Name="OpenAiKeyEntry"
+                                       IsPassword="True"
+                                       Placeholder="sk-..."
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                                <Entry x:Name="OpenAiModelEntry"
+                                       Placeholder="Model (default: gpt-4o-mini)"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                            </VerticalStackLayout>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <VerticalStackLayout Padding="16,10" Spacing="4">
+                                <Label Text="Anthropic Claude"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                                <Entry x:Name="ClaudeKeyEntry"
+                                       IsPassword="True"
+                                       Placeholder="sk-ant-..."
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                                <Entry x:Name="ClaudeModelEntry"
+                                       Placeholder="Model (default: claude-3-5-haiku-latest)"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                            </VerticalStackLayout>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <VerticalStackLayout Padding="16,10" Spacing="4">
+                                <Label Text="Google Gemini"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                                <Entry x:Name="GeminiKeyEntry"
+                                       IsPassword="True"
+                                       Placeholder="AIza..."
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                                <Entry x:Name="GeminiModelEntry"
+                                       Placeholder="Model (default: gemini-2.0-flash)"
+                                       PlaceholderColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       BackgroundColor="Transparent" />
+                            </VerticalStackLayout>
+
+                        </VerticalStackLayout>
+
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                        <!-- Save -->
+                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 12"
+                                    WidthRequest="40" HeightRequest="40"
+                                    VerticalOptions="Center"
+                                    Margin="0,0,14,0">
+                                <Label Text="&#xE161;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Save settings"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Text="Applied to your next translation"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </VerticalStackLayout>
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSaveTranslationApiTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                    </VerticalStackLayout>
+                </Border>
+
                 <!-- ── BOOKMARKS ───────────────────────────── -->
                 <Label Text="BOOKMARKS"
                        FontSize="11"
@@ -1142,6 +1391,268 @@
                         </Border>
 
                     </VerticalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- ── Translation Engine dropdown sheet ────────────────────────────── -->
+        <Grid x:Name="EngineSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="2">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnEngineSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="EngineSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,12"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnEngineSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="10">
+
+                    <!-- Header -->
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Border Grid.Column="0"
+                                BackgroundColor="{DynamicResource AccentContainer}"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 10"
+                                WidthRequest="36" HeightRequest="36"
+                                VerticalOptions="Center">
+                            <Label Text="{DynamicResource IconTranslate}"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                        </Border>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                            <Label Text="Translation engine"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label Text="Choose the backend used to translate"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="2"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}"
+                               VerticalOptions="Start">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineSheetCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <!-- Options -->
+                    <ScrollView x:Name="EngineSheetScroll"
+                                MaximumHeightRequest="380"
+                                VerticalScrollBarVisibility="Never">
+                    <VerticalStackLayout Spacing="6">
+
+                        <Border ClassId="Auto"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Auto"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="First provider with a key, else free engines"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioAuto"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="DeepL"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="DeepL"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="High-quality dedicated translation API"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioDeepL"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="Azure"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Azure Translator"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Microsoft Cognitive Services translator"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioAzure"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="OpenAI"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="OpenAI (ChatGPT)"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Translate with a GPT chat model"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioOpenAI"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="Claude"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Anthropic Claude"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Translate with a Claude model"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioClaude"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="Gemini"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Google Gemini"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Translate with a Gemini model"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioGemini"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border ClassId="Free"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,10">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Free engines"
+                                           FontSize="13" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Google / Bing / MyMemory — no key needed"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="EngineRadioFree"
+                                       Grid.Column="1"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnEngineOptionTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                    </VerticalStackLayout>
+                    </ScrollView>
                 </VerticalStackLayout>
             </Border>
         </Grid>

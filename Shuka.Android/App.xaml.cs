@@ -17,13 +17,16 @@ public partial class App : Application
         
         // Eagerly load reading history in the background so it is ready when navigated to
         _ = HistoryService.Instance;
+
+        // Load the user-configured translation API keys (BYOK) from encrypted storage and
+        // apply them to the shared translator.
+        _ = TranslationSettings.LoadKeysAsync();
         
         // Set up global exception handlers
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
         
         var saved = Preferences.Default.Get("app_theme", nameof(AppTheme.Slate));
-        if (saved == "Parchment") saved = nameof(AppTheme.Frost);
         var theme = Enum.TryParse<AppTheme>(saved, out var t) ? t : AppTheme.Slate;
         ApplyTheme(theme);
 

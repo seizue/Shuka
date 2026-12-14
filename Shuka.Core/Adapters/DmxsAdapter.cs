@@ -95,15 +95,7 @@ public class DmxsAdapter : ISiteAdapter
         // ── Cover ─────────────────────────────────────────────────────────────
         // dmxs.org doesn't typically have cover images on the index page,
         // but check og:image and any img with the book ID in the src just in case.
-        string? cover = null;
-        var ogM = Regex.Match(html,
-            @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-            RegexOptions.IgnoreCase);
-        if (!ogM.Success)
-            ogM = Regex.Match(html,
-                @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                RegexOptions.IgnoreCase);
-        if (ogM.Success) cover = ogM.Groups[1].Value.Trim();
+        string? cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
 
         return new IndexInfo(title, author, chapters, cover);
     }

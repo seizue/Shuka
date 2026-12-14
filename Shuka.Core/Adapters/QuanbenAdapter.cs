@@ -131,14 +131,7 @@ public class QuanbenAdapter : ISiteAdapter
         string? cover = null;
 
         // Strategy 1: og:image meta tag (present on some AMP pages)
-        var ogM = Regex.Match(html,
-            @"<meta[^>]+property=[""']og:image[""'][^>]+content=[""']([^""']+)[""']",
-            RegexOptions.IgnoreCase);
-        if (!ogM.Success)
-            ogM = Regex.Match(html,
-                @"<meta[^>]+content=[""']([^""']+)[""'][^>]+property=[""']og:image[""']",
-                RegexOptions.IgnoreCase);
-        if (ogM.Success) cover = ogM.Groups[1].Value.Trim();
+        cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
 
         // Strategy 2: quanben.io CDN thumbnail — img.c0m.io/quanben.io/upload/...
         if (cover == null)

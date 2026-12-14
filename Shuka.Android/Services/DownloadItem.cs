@@ -25,6 +25,7 @@ public class DownloadItem : INotifyPropertyChanged
     private DownloadStatus _status = DownloadStatus.Pending;
     private string? _epubPath;
     private string _logText = "";
+    private bool _logDirty;
     private readonly System.Text.StringBuilder _logSb = new();
     private readonly object _logLock = new();
     private long _lastLogNotifyTicks;
@@ -113,11 +114,25 @@ public class DownloadItem : INotifyPropertyChanged
         set { _epubPath = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasEpub)); }
     }
 
+    /// <summary>
+    /// The accumulated log for the open log sheet. Runtime diagnostics only, so it is
+    /// not persisted (it can reach tens of KB per item and would bloat downloads.json).
+    /// Materialized lazily from <see cref="_logSb"/>: see <see cref="AppendLog"/>.
+    /// </summary>
+    [JsonIgnore]
     public string LogText
     {
         get
         {
-            lock (_logLock) { return _logText; }
+            lock (_logLock)
+            {
+                if (_logDirty)
+                {
+                    _logText = _logSb.ToString();
+                    _logDirty = false;
+                }
+                return _logText;
+            }
         }
         set
         {
@@ -126,6 +141,7 @@ public class DownloadItem : INotifyPropertyChanged
                 _logText = value ?? "";
                 _logSb.Clear();
                 if (!string.IsNullOrEmpty(value)) _logSb.Append(value);
+                _logDirty = false;
             }
             OnPropertyChanged();
         }
@@ -143,14 +159,19 @@ public class DownloadItem : INotifyPropertyChanged
             {
                 _logSb.Remove(0, 20_000);
             }
-            _logText = _logSb.ToString();
+            // Defer the (up-to-80 KB) string materialization to LogText's getter. Building it
+            // here on every line allocated large objects and triggered Gen2 GCs that made the
+            // whole app — including source browsing — stutter during batch downloads.
+            _logDirty = true;
         }
 
         long now = System.Environment.TickCount64;
-        if (now - _lastLogNotifyTicks >= 500)
+        long last = Interlocked.Read(ref _lastLogNotifyTicks);
+        // Atomically claim the throttle slot so concurrent download threads don't race
+        if (now - last >= 500 && Interlocked.CompareExchange(ref _lastLogNotifyTicks, now, last) == last)
         {
-            _lastLogNotifyTicks = now;
-            OnPropertyChanged(nameof(LogText));
+            // Notify on the UI thread — LogText is bound to the open log sheet
+            MainThread.BeginInvokeOnMainThread(() => OnPropertyChanged(nameof(LogText)));
         }
     }
 

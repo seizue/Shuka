@@ -9,10 +9,10 @@
     <AssemblyName>Shuka</AssemblyName>
     <RootNamespace>Shuka</RootNamespace>
     <MSBuildProjectExtensionsPath>$(MSBuildProjectDirectory)\obj\</MSBuildProjectExtensionsPath>
-    <Version>1.1.16</Version>
-    <AssemblyVersion>1.1.16</AssemblyVersion>
-    <FileVersion>1.1.16</FileVersion>
-    <InformationalVersion>1.1.16</InformationalVersion>
+    <Version>1.1.18</Version>
+    <AssemblyVersion>1.1.18</AssemblyVersion>
+    <FileVersion>1.1.18</FileVersion>
+    <InformationalVersion>1.1.18</InformationalVersion>
     <NoWarn>$(NoWarn);NETSDK1202</NoWarn>
   </PropertyGroup>
 
@@ -22,6 +22,7 @@
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
   </ItemGroup>
 
   <ItemGroup>

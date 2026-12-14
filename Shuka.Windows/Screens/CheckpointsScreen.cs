@@ -13,7 +13,7 @@ internal static class CheckpointsScreen
     {
         TuiUi.RenderScreenHeader("EPUB from Checkpoint");
 
-        var checkpoints = CheckpointService.ListAllCheckpointSummaries(TuiUi.CacheDir);
+        var checkpoints = CheckpointService.ListAllCheckpointSummaries(TuiUi.CheckpointDir);
         if (checkpoints.Count == 0)
         {
             AnsiConsole.MarkupLine("[grey]No saved checkpoints found.[/]\n");
@@ -26,7 +26,7 @@ internal static class CheckpointsScreen
         {
             string display = TuiUi.TruncateUrl(cp.Url, 64);
             string rangeTag = (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
-                ? $", {Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}"
+                ? $", {ChapterRange.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}"
                 : "";
             string modeTag = cp.Translate == false ? ", Original" : "";
             return $"{Markup.Escape(display)}  [dim]({cp.Count} ch{rangeTag}{modeTag})[/]";
@@ -46,7 +46,7 @@ internal static class CheckpointsScreen
             bool confirm = AnsiConsole.Confirm("[yellow]Are you sure you want to delete all checkpoint cache files?[/]", false);
             if (confirm)
             {
-                int clearedCount = CheckpointService.ClearAll(TuiUi.CacheDir);
+                int clearedCount = CheckpointService.ClearAll(TuiUi.CheckpointDir);
                 AnsiConsole.MarkupLine($"\n[green]✓ Cleared {clearedCount} checkpoint cache file(s).[/]");
             }
             else
@@ -65,7 +65,7 @@ internal static class CheckpointsScreen
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]URL    [/]  [dim]{Markup.Escape(cp.Url)}[/]");
         AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Saved  [/]  [bold white]{cp.Count}[/] chapter(s)");
         if (cp.ChapterFrom > 0 || cp.ChapterLimit > 0)
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Range  [/]  [dim]{Downloader.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}[/]");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Range  [/]  [dim]{ChapterRange.FormatChapterRange(cp.ChapterFrom, cp.ChapterLimit)}[/]");
         if (cp.Translate.HasValue)
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Mode   [/]  [dim]{(cp.Translate.Value ? "Translate to English" : "Original (no translation)")}[/]");
         AnsiConsole.WriteLine();
