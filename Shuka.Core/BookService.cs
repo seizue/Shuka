@@ -337,7 +337,11 @@ public class BookService : IDisposable
         }
 
         log?.Invoke($"Found {savedCount} checkpoint chapter(s) for sample EPUB generation...");
-        var savedChapters = await CheckpointService.LoadAllSavedChaptersAsync(checkpointPath);
+        // Locked/paywalled chapters are checkpointed as empty records so a resume skips them;
+        // they carry no content and must not become blank pages in the sample EPUB.
+        var savedChapters = (await CheckpointService.LoadAllSavedChaptersAsync(checkpointPath))
+            .Where(c => !string.IsNullOrWhiteSpace(c.Text))
+            .ToList();
         if (savedChapters.Count == 0)
         {
             log?.Invoke("Checkpoint contains no valid chapter data.");
@@ -692,7 +696,20 @@ public class BookService : IDisposable
                 }
             }
 
-            if (isLocked) continue;
+            if (isLocked)
+            {
+                // Checkpoint the locked/paywalled chapter even though it has no content, so a
+                // resumed download does not re-fetch it. The saved-empty branch above rebuilds
+                // the consecutive-lock run and lock detection from these empty records.
+                if (checkpointPath != null)
+                {
+                    EnsureCheckpointDirectory(checkpointPath);
+                    await CheckpointService.SaveChapterAsync(
+                        checkpointPath, book.IndexUrl, i, ch.Title, string.Empty, writeLock,
+                        translate, book.ChapterFrom, book.ChapterLimit);
+                }
+                continue;
+            }
 
             if (fetchFailed)
             {

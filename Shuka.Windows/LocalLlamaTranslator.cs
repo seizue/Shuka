@@ -225,7 +225,10 @@ internal sealed class LocalLlamaTranslator : IDisposable
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             var executor = new InteractiveExecutor(_context!);
-            var sampling = new DefaultSamplingPipeline { Temperature = 0.2f };
+            // ISamplingPipeline owns a native sampler chain that must be released; dispose it
+            // once inference for this line completes (the executor is not disposable in
+            // LLamaSharp 0.30.0 and holds no native state of its own).
+            using var sampling = new DefaultSamplingPipeline { Temperature = 0.2f };
             var inferParams = new InferenceParams
             {
                 SamplingPipeline = sampling,

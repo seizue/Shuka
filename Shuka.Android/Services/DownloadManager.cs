@@ -592,7 +592,11 @@ public class DownloadManager
 
         try
         {
-            var savedChapters = await CheckpointService.LoadAllSavedChaptersAsync(checkpointPath);
+            // Locked/paywalled chapters are checkpointed as empty records so a resume skips
+            // them; drop those so they do not become blank pages in the sample EPUB.
+            var savedChapters = (await CheckpointService.LoadAllSavedChaptersAsync(checkpointPath))
+                .Where(c => !string.IsNullOrWhiteSpace(c.Text))
+                .ToList();
             if (savedChapters.Count == 0)
             {
                 System.Diagnostics.Debug.WriteLine("[DownloadManager] Sample EPUB: Checkpoint contains no valid chapter data.");
