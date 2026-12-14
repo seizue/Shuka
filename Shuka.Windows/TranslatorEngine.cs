@@ -108,7 +108,12 @@ public sealed class TranslatorSettings
             ProtectedKeys = ProtectKeys(Keys);
             string path = SettingsPath;
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
+            // Atomic replace: write to a sibling temp file and move it into place so a
+            // crash mid-write cannot leave a truncated/corrupt settings file that would
+            // silently reset the user's saved engine and API keys.
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+            File.Move(tmp, path, overwrite: true);
         }
         catch { /* non-fatal */ }
 

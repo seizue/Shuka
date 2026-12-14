@@ -97,8 +97,12 @@ internal static class BatchStateService
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-            File.WriteAllText(StatePath, JsonSerializer.Serialize(
-                new BatchStateFile { Queue = queue.ToList() }, _json));
+            string json = JsonSerializer.Serialize(new BatchStateFile { Queue = queue.ToList() }, _json);
+            // Atomic replace: write to a sibling temp file and move it over the state file
+            // so a crash mid-write cannot corrupt the resumable batch queue.
+            string tmp = StatePath + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, StatePath, overwrite: true);
         }
         catch { /* state persistence is best-effort */ }
     }
