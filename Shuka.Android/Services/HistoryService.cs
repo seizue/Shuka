@@ -248,32 +248,46 @@ public class HistoryService
             System.Diagnostics.Debug.WriteLine(
                 $"[HistoryService] Updating existing entry for '{existing.Title}' (path: {item.EpubPath})");
 
-            existing.Title           = !string.IsNullOrWhiteSpace(item.Title) ? item.Title : existing.Title;
-            existing.Author          = !string.IsNullOrWhiteSpace(item.Author) ? item.Author : existing.Author;
-            existing.EpubPath        = item.EpubPath;
-            existing.ChapterCount    = item.TotalChapters > 0 ? item.TotalChapters : (item.Chapters > 0 ? item.Chapters : existing.ChapterCount);
-            existing.ChapterFrom     = normFrom;
-            existing.ChapterLimit    = normLimit;
-            existing.Translate       = effTranslate;
-            existing.CompletedAt     = DateTime.Now;
-            existing.IsFileAvailable = IsEpubAccessible(existing.EpubPath);
-
-            // Re-check or update cover if remote cover became available
-            if (string.IsNullOrWhiteSpace(existing.CoverLocalPath) || !File.Exists(existing.CoverLocalPath))
+            // The entry already lives in the UI-bound Entries collection, so every mutation must
+            // run on the main thread — otherwise PropertyChanged fires from a background thread
+            // while the CollectionView enumerates the list (stale UI / InvalidOperationException).
+            // Do the I/O-bound work (cover caching/extraction, file-existence checks) off the UI
+            // thread first, then apply all mutations and the reorder in one main-thread block.
+            bool refreshCover = string.IsNullOrWhiteSpace(existing.CoverLocalPath)
+                || !File.Exists(existing.CoverLocalPath);
+            string? newCoverLocalPath = existing.CoverLocalPath;
+            if (refreshCover)
             {
                 string? coverToUse = !string.IsNullOrWhiteSpace(item.CoverUrl) ? item.CoverUrl : existing.CoverUrl;
                 if (!string.IsNullOrWhiteSpace(coverToUse))
-                    existing.CoverLocalPath = await CacheCoverAsync(existing.Id, coverToUse);
+                    newCoverLocalPath = await CacheCoverAsync(existing.Id, coverToUse);
 
-                if (string.IsNullOrWhiteSpace(existing.CoverLocalPath) || !File.Exists(existing.CoverLocalPath))
-                    existing.CoverLocalPath = TryExtractCoverFromEpub(existing.EpubPath, existing.Id);
-
-                existing.IsCoverAvailable = !string.IsNullOrWhiteSpace(existing.CoverLocalPath) && File.Exists(existing.CoverLocalPath);
+                if (string.IsNullOrWhiteSpace(newCoverLocalPath) || !File.Exists(newCoverLocalPath))
+                    newCoverLocalPath = TryExtractCoverFromEpub(item.EpubPath, existing.Id);
             }
 
-            // Move updated entry to the front of the list so it appears first in history
+            bool fileAvailable  = IsEpubAccessible(item.EpubPath);
+            bool coverAvailable = !string.IsNullOrWhiteSpace(newCoverLocalPath) && File.Exists(newCoverLocalPath);
+
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
+                existing.Title           = !string.IsNullOrWhiteSpace(item.Title) ? item.Title : existing.Title;
+                existing.Author          = !string.IsNullOrWhiteSpace(item.Author) ? item.Author : existing.Author;
+                existing.EpubPath        = item.EpubPath;
+                existing.ChapterCount    = item.TotalChapters > 0 ? item.TotalChapters : (item.Chapters > 0 ? item.Chapters : existing.ChapterCount);
+                existing.ChapterFrom     = normFrom;
+                existing.ChapterLimit    = normLimit;
+                existing.Translate       = effTranslate;
+                existing.CompletedAt     = DateTime.Now;
+                existing.IsFileAvailable = fileAvailable;
+
+                if (refreshCover)
+                {
+                    existing.CoverLocalPath   = newCoverLocalPath;
+                    existing.IsCoverAvailable = coverAvailable;
+                }
+
+                // Move updated entry to the front of the list so it appears first in history
                 int currentIndex = Entries.IndexOf(existing);
                 if (currentIndex > 0)
                 {
@@ -737,34 +751,52 @@ public class HistoryService
 
             // ── Slow pass: count chapters & extract missing covers from EPUB (migration) ─
             // Runs off the UI thread too — each pass opens the EPUB ZIP from external storage.
-            bool slowNeedsSave = await Task.Run(() =>
+            // Only the new values are computed here; the mutations are applied on the main thread
+            // below because these entries now live in the UI-bound Entries collection.
+            var updates = await Task.Run(() =>
             {
-                bool changed = false;
+                var results = new List<(HistoryEntry Entry, int ChapterCount, string? CoverPath)>();
                 foreach (var entry in list)
                 {
+                    int chapterCount = 0;
                     if (entry.ChapterCount == 0)
                     {
                         int count = TryCountChaptersFromEpub(entry.EpubPath);
                         if (count > 0)
-                        {
-                            entry.ChapterCount = count;
-                            changed = true;
-                        }
+                            chapterCount = count;
                     }
 
+                    string? coverPath = null;
                     if (!entry.IsCoverAvailable || string.IsNullOrWhiteSpace(entry.CoverLocalPath) || !File.Exists(entry.CoverLocalPath))
                     {
                         string? extracted = TryExtractCoverFromEpub(entry.EpubPath, entry.Id);
                         if (!string.IsNullOrWhiteSpace(extracted) && File.Exists(extracted))
+                            coverPath = extracted;
+                    }
+
+                    if (chapterCount > 0 || coverPath != null)
+                        results.Add((entry, chapterCount, coverPath));
+                }
+                return results;
+            });
+
+            bool slowNeedsSave = updates.Count > 0;
+            if (slowNeedsSave)
+            {
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    foreach (var (entry, chapterCount, coverPath) in updates)
+                    {
+                        if (chapterCount > 0)
+                            entry.ChapterCount = chapterCount;
+                        if (coverPath != null)
                         {
-                            entry.CoverLocalPath = extracted;
+                            entry.CoverLocalPath   = coverPath;
                             entry.IsCoverAvailable = true;
-                            changed = true;
                         }
                     }
-                }
-                return changed;
-            });
+                });
+            }
 
             if (needsSave || slowNeedsSave)
                 await SaveAsync();

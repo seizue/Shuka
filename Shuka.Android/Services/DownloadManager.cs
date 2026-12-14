@@ -371,7 +371,11 @@ public class DownloadManager
                     Author        = hist.Author ?? "",
                     TotalChapters = hist.ChapterCount,
                 };
-                MainThread.BeginInvokeOnMainThread(() => Downloads.Insert(0, adopted));
+                // Insert synchronously (marshalled to the UI thread) so the item is in the
+                // collection before we return — otherwise an immediate FindExisting() lookup
+                // on the caller's thread can miss it.
+                MainThread.InvokeOnMainThreadAsync(() => Downloads.Insert(0, adopted))
+                    .GetAwaiter().GetResult();
                 return adopted;
             }
         }
@@ -389,11 +393,14 @@ public class DownloadManager
             EnqueuedAt   = DateTime.UtcNow
         };
 
-        MainThread.BeginInvokeOnMainThread(() =>
+        // Insert synchronously (marshalled to the UI thread) so the item is in the collection
+        // before we return — otherwise an immediate FindExisting() lookup on the caller's
+        // thread can miss it.
+        MainThread.InvokeOnMainThreadAsync(() =>
         {
             Downloads.Insert(0, item);
             _ = ProcessQueueAsync();
-        });
+        }).GetAwaiter().GetResult();
         return item;
     }
 
