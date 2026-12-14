@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Shuka.Core;
 using Shuka.Core.Adapters;
 
@@ -27,7 +28,7 @@ public sealed class GlobalSearchService
         List<(NovelEntry Novel, IBrowsableAdapter Source)> MergedResults,
         DateTime Timestamp);
 
-    private static readonly Dictionary<SearchCacheKey, SearchCacheValue> _searchCache = new();
+    private static readonly ConcurrentDictionary<SearchCacheKey, SearchCacheValue> _searchCache = new();
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
 
     private readonly DiscoverService _discoverService;
@@ -54,12 +55,11 @@ public sealed class GlobalSearchService
         List<(NovelEntry Novel, IBrowsableAdapter Source)> mergedResults)
     {
         var now = DateTime.UtcNow;
-        var expired = _searchCache
-            .Where(kvp => now - kvp.Value.Timestamp > CacheDuration)
-            .Select(kvp => kvp.Key)
-            .ToList();
-        foreach (var k in expired)
-            _searchCache.Remove(k);
+
+        // Enumerating a ConcurrentDictionary is safe; evict expired entries, then publish.
+        foreach (var kvp in _searchCache)
+            if (now - kvp.Value.Timestamp > CacheDuration)
+                _searchCache.TryRemove(kvp.Key, out _);
 
         _searchCache[key] = new SearchCacheValue(sourceResults, mergedResults, now);
     }

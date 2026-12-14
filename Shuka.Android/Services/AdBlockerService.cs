@@ -183,35 +183,41 @@ public class AdBlockerService
         set => Preferences.Default.Set(PrefKeyEnabled, value);
     }
 
-    private readonly HashSet<string> _blockedDomains;
-    private readonly HashSet<string> _cosmeticSelectors;
+    // These sets are published by reference swap — never mutated in place after they are
+    // visible. Readers on the WebView thread therefore never observe a cleared or
+    // half-populated collection while ParseFilterList rebuilds the lists.
+    private volatile HashSet<string> _blockedDomains;
+    private volatile HashSet<string> _cosmeticSelectors;
 
     private bool _initialized;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     private AdBlockerService()
     {
-        // Initialize collections with built-ins SYNCHRONOUSLY so they're
-        // available immediately — before the async filter-list download finishes.
-        _blockedDomains    = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        _cosmeticSelectors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Build the built-in sets locally, then publish them by reference so other threads
+        // only ever see fully-populated collections.
+        var domains  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cosmetic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
             foreach (var d in BuiltinDomains)
-                if (!string.IsNullOrEmpty(d)) _blockedDomains.Add(d);
+                if (!string.IsNullOrEmpty(d)) domains.Add(d);
 
             foreach (var s in BuiltinCosmetic)
-                if (!string.IsNullOrEmpty(s)) _cosmeticSelectors.Add(s);
+                if (!string.IsNullOrEmpty(s)) cosmetic.Add(s);
 
             System.Diagnostics.Debug.WriteLine(
-                $"[AdBlocker] Initialized with {_blockedDomains.Count} domains, " +
-                $"{_cosmeticSelectors.Count} selectors");
+                $"[AdBlocker] Initialized with {domains.Count} domains, " +
+                $"{cosmetic.Count} selectors");
         }
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[AdBlocker] Constructor error: {ex.Message}");
         }
+
+        _blockedDomains    = domains;
+        _cosmeticSelectors = cosmetic;
 
         // Kick off async download of extended filter lists in the background.
         // Built-ins above are already active; the download just adds more rules.
@@ -256,13 +262,15 @@ public class AdBlockerService
                 return true;
             }
 
-            // Domain-based blocking
+            // Domain-based blocking — read the current set once so a concurrent
+            // reference swap in ParseFilterList can't mix two generations mid-lookup.
+            var blockedDomains = _blockedDomains;
             var host = new Uri(url).Host.ToLowerInvariant();
             var parts = host.Split('.');
             for (int i = 0; i < parts.Length - 1; i++)
             {
                 var domain = string.Join(".", parts.Skip(i));
-                if (_blockedDomains.Contains(domain))
+                if (blockedDomains.Contains(domain))
                 {
                     System.Diagnostics.Debug.WriteLine($"[AdBlocker] ✓ BLOCKED (domain {domain}): {url}");
                     return true;
@@ -293,11 +301,15 @@ public class AdBlockerService
     /// </summary>
     public string GetCosmeticFilterScript()
     {
+        // Snapshot once so a concurrent rebuild in ParseFilterList can't swap the set
+        // between the reads below.
+        var cosmeticSelectors = _cosmeticSelectors;
+
         System.Diagnostics.Debug.WriteLine(
-            $"[AdBlocker] GetCosmeticFilterScript - IsEnabled:{IsEnabled}, Selectors:{_cosmeticSelectors.Count}");
+            $"[AdBlocker] GetCosmeticFilterScript - IsEnabled:{IsEnabled}, Selectors:{cosmeticSelectors.Count}");
 
         if (!IsEnabled) return string.Empty;
-        if (_cosmeticSelectors.Count == 0)
+        if (cosmeticSelectors.Count == 0)
         {
             System.Diagnostics.Debug.WriteLine("[AdBlocker] ⚠ No cosmetic selectors!");
             return string.Empty;
@@ -314,7 +326,7 @@ public class AdBlockerService
             "left:-9999px!important;top:-9999px!important}";
 
         var builtinCss = $"{string.Join(",", BuiltinCosmetic)}{hideProps}";
-        var extraRules = _cosmeticSelectors
+        var extraRules = cosmeticSelectors
             .Except(BuiltinCosmetic, StringComparer.OrdinalIgnoreCase)
             .Take(MaxCosmeticRules)
             .Select(s => $"{s}{hideProps}");
@@ -328,7 +340,7 @@ public class AdBlockerService
             {
                 ".ad-total", ".m-header-ad", ".header_ad_div", ".horizontaltextadbox"
             })
-            .Concat(_cosmeticSelectors.Except(BuiltinCosmetic, StringComparer.OrdinalIgnoreCase).Take(50))
+            .Concat(cosmeticSelectors.Except(BuiltinCosmetic, StringComparer.OrdinalIgnoreCase).Take(50))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var removalSelectorsJson = JsonSerializer.Serialize(removalSelectors);
@@ -751,11 +763,13 @@ public class AdBlockerService
 
     private void ParseFilterList(string content)
     {
-        // Reset to built-ins
-        _blockedDomains.Clear();
-        foreach (var d in BuiltinDomains)  _blockedDomains.Add(d);
-        _cosmeticSelectors.Clear();
-        foreach (var s in BuiltinCosmetic) _cosmeticSelectors.Add(s);
+        // Build fresh sets (built-ins + parsed) and publish them with a single reference
+        // swap. Readers on other threads keep using the previous, fully-populated set and
+        // never observe a cleared/half-filled collection.
+        var domains  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cosmetic = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in BuiltinDomains)  if (!string.IsNullOrEmpty(d)) domains.Add(d);
+        foreach (var s in BuiltinCosmetic) if (!string.IsNullOrEmpty(s)) cosmetic.Add(s);
 
         var newDomains   = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var newCosmetic  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -805,8 +819,12 @@ public class AdBlockerService
             }
         }
 
-        foreach (var d in newDomains)  _blockedDomains.Add(d);
-        foreach (var s in newCosmetic) _cosmeticSelectors.Add(s);
+        foreach (var d in newDomains)  domains.Add(d);
+        foreach (var s in newCosmetic) cosmetic.Add(s);
+
+        // Atomic publish.
+        _blockedDomains    = domains;
+        _cosmeticSelectors = cosmetic;
 
         System.Diagnostics.Debug.WriteLine(
             $"[AdBlocker] Parsed +{newDomains.Count} domains, +{newCosmetic.Count} cosmetic rules");
