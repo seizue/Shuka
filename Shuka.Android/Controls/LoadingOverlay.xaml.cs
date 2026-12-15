@@ -48,7 +48,9 @@ public partial class LoadingOverlay : ContentView
         
         _ = Task.Run(async () =>
         {
-            while (_isAnimating)
+            // Also stop once the overlay is detached (page popped) — HideAsync may never run,
+            // and otherwise this loop would keep marshaling to the UI thread forever.
+            while (_isAnimating && Parent != null)
             {
                 await MainThread.InvokeOnMainThreadAsync(async () =>
                 {

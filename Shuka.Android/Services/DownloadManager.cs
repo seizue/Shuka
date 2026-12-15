@@ -410,7 +410,15 @@ public class DownloadManager
     public DownloadItem? FindExisting(string url, int chapters = 0, int chapterFrom = 0, bool? translate = null)
     {
         bool shouldTranslate = ResolveTranslate(url, translate);
-        return Downloads.FirstOrDefault(d =>
+
+        // Snapshot the UI-bound collection on the main thread — enumerating it from a
+        // background thread (e.g. LoadQueueAsync) can race a user delete and throw
+        // InvalidOperationException: Collection was modified.
+        var snapshot = MainThread.IsMainThread
+            ? Downloads.ToList()
+            : MainThread.InvokeOnMainThreadAsync(() => Downloads.ToList()).GetAwaiter().GetResult();
+
+        return snapshot.FirstOrDefault(d =>
             HistoryService.Matches(d.Url, d.ChapterFrom, d.Chapters, d.Translate,
                                    url, chapterFrom, chapters, shouldTranslate));
     }

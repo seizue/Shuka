@@ -221,10 +221,19 @@ public class HistoryService
             && BookService.ShouldTranslate(urlA, translateA) == BookService.ShouldTranslate(urlB, translateB);
     }
 
-    public HistoryEntry? FindMatching(string? url, int chapters = 0, int chapterFrom = 0, bool translate = true) =>
-        Entries.FirstOrDefault(e =>
+    public HistoryEntry? FindMatching(string? url, int chapters = 0, int chapterFrom = 0, bool translate = true)
+    {
+        // Snapshot the UI-bound collection on the main thread — enumerating it from a
+        // background thread (e.g. LoadQueueAsync) can race a user delete and throw
+        // InvalidOperationException: Collection was modified.
+        var snapshot = MainThread.IsMainThread
+            ? Entries.ToList()
+            : MainThread.InvokeOnMainThreadAsync(() => Entries.ToList()).GetAwaiter().GetResult();
+
+        return snapshot.FirstOrDefault(e =>
             Matches(e.Url, e.ChapterFrom, e.ChapterLimit, e.Translate,
                     url, chapterFrom, chapters, translate));
+    }
 
     /// <summary>
     /// Called when a download completes. Saves the entry and caches the cover.
