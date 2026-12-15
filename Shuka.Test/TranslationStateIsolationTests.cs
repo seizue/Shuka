@@ -33,7 +33,7 @@ public class TranslationStateIsolationTests
         Assert.False(b.IsMyMemoryExhausted);
     }
 
-    [Fact]df
+    [Fact]
     public void GoogleCooldown_EscalatesWithEachConsecutiveFailure()
     {
         var state = new TranslationState();
