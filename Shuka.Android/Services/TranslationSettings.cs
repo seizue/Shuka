@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Shuka.Core;
 
 namespace Shuka.Android.Services;
@@ -39,7 +40,8 @@ public static class TranslationSettings
     ];
 
     // Decrypted API keys, mirrored in memory because SecureStorage only offers async access.
-    private static readonly Dictionary<TranslationEngine, string> CachedKeys = [];
+    // Accessed concurrently by worker threads (GetKey) and the load/save paths.
+    private static readonly ConcurrentDictionary<TranslationEngine, string> CachedKeys = new();
     private static Task? _loadTask;
 
     public static TranslationEngine Engine
@@ -71,7 +73,34 @@ public static class TranslationSettings
     /// <summary>Loads the encrypted API keys into memory (migrating any keys that older
     /// builds left in plaintext), then applies the settings to the shared
     /// <see cref="Translator"/>. Safe to call more than once — the work runs a single time.</summary>
-    public static Task LoadKeysAsync() => _loadTask ??= LoadKeysCoreAsync();
+    public static Task LoadKeysAsync()
+    {
+        var existing = Volatile.Read(ref _loadTask);
+        if (existing != null) return existing;
+
+        // Claim the load slot atomically so concurrent callers cannot start a second
+        // load task that would race to overwrite the cache. The loser gets the task
+        // published by the winner.
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _loadTask, tcs.Task, null) != null)
+            return _loadTask!;
+
+        _ = RunLoadAsync(tcs);
+        return tcs.Task;
+    }
+
+    private static async Task RunLoadAsync(TaskCompletionSource tcs)
+    {
+        try
+        {
+            await LoadKeysCoreAsync();
+            tcs.SetResult();
+        }
+        catch (Exception ex)
+        {
+            tcs.SetException(ex);
+        }
+    }
 
     private static async Task LoadKeysCoreAsync()
     {
