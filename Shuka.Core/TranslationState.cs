@@ -25,11 +25,21 @@ internal sealed class TranslationState
     internal readonly object _rateLimitLock = new();
     internal bool _isProbingGoogle = false;
 
+    // The unofficial gtx endpoint blocks an IP for an unpredictable window (minutes up to
+    // ~24h), so a fixed 20-min retry both wastes probes and can keep refreshing the block.
+    // Each consecutive failure doubles the cooldown from the base up to the ceiling; a
+    // confirmed successful probe resets the ladder back to the base.
+    internal static readonly TimeSpan GoogleBackoffBase = TimeSpan.FromMinutes(20);
+    internal static readonly TimeSpan GoogleBackoffMax = TimeSpan.FromHours(24);
+    internal int _googleBackoffStep;
+
     // ── Bing / MyMemory circuit breakers ──────────────────────────────────────
     // Without these, a cooling-down Google sends every chunk into the same failing
     // free endpoint, wasting time and deepening the rate limit on that endpoint.
     internal bool _bingRateLimited;
     internal DateTime _bingRateLimitReset = DateTime.MinValue;
+    internal bool _yandexRateLimited;
+    internal DateTime _yandexRateLimitReset = DateTime.MinValue;
     internal bool _myMemoryExhausted;
     internal DateTime _myMemoryQuotaReset = DateTime.MinValue;
 
@@ -82,14 +92,27 @@ internal sealed class TranslationState
         }
     }
 
-    internal void MarkGoogleRateLimited(TimeSpan? duration = null)
+    /// <summary>Arms the Google cooldown and returns the interval applied. Called with no
+    /// duration it escalates the backoff ladder (20m → 40m → … capped at 24h); pass an explicit
+    /// duration to fix the interval (used by tests).</summary>
+    internal TimeSpan MarkGoogleRateLimited(TimeSpan? duration = null)
     {
         lock (_rateLimitLock)
         {
             _googleRateLimited = true;
-            _googleRateLimitReset = DateTime.UtcNow + (duration ?? TimeSpan.FromMinutes(20));
+            TimeSpan applied = duration ?? NextGoogleBackoff();
+            _googleRateLimitReset = DateTime.UtcNow + applied;
             _isProbingGoogle = false;
+            if (duration == null) _googleBackoffStep++;
+            return applied;
         }
+    }
+
+    /// <summary>The cooldown a failure right now would arm, without advancing the ladder.</summary>
+    private TimeSpan NextGoogleBackoff()
+    {
+        double minutes = GoogleBackoffBase.TotalMinutes * Math.Pow(2, _googleBackoffStep);
+        return TimeSpan.FromMinutes(Math.Min(minutes, GoogleBackoffMax.TotalMinutes));
     }
 
     internal void ClearGoogleRateLimit()
@@ -99,6 +122,7 @@ internal sealed class TranslationState
             _googleRateLimited = false;
             _googleRateLimitReset = DateTime.MinValue;
             _isProbingGoogle = false;
+            _googleBackoffStep = 0;
         }
     }
 
@@ -126,6 +150,29 @@ internal sealed class TranslationState
         {
             _bingRateLimited = false;
             _bingRateLimitReset = DateTime.MinValue;
+        }
+    }
+
+    internal bool IsYandexRateLimited
+    {
+        get { lock (_rateLimitLock) return _yandexRateLimited && DateTime.UtcNow < _yandexRateLimitReset; }
+    }
+
+    internal void MarkYandexRateLimited(TimeSpan? duration = null)
+    {
+        lock (_rateLimitLock)
+        {
+            _yandexRateLimited = true;
+            _yandexRateLimitReset = DateTime.UtcNow + (duration ?? TimeSpan.FromMinutes(10));
+        }
+    }
+
+    internal void ClearYandexRateLimit()
+    {
+        lock (_rateLimitLock)
+        {
+            _yandexRateLimited = false;
+            _yandexRateLimitReset = DateTime.MinValue;
         }
     }
 

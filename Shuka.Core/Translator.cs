@@ -26,6 +26,11 @@ public class Translator : ITextTranslator, IDisposable
 {
     private readonly HttpClient _http;
 
+    // Yandex.Translate (via the GTranslate library) is an independent free backend used behind
+    // Bing. The translator holds a shared HttpClient and is created once, then disposed with us.
+    private readonly object _yandexLock = new();
+    private GTranslate.Translators.YandexTranslator? _yandex;
+
     /// <summary>True only when the free scrapers are in use and Google is cooling down.
     /// A user-configured keyed provider (DeepL / Azure) has its own quota, so Google's
     /// cooldown must not throttle the pipeline while one is active.</summary>
@@ -191,6 +196,10 @@ public class Translator : ITextTranslator, IDisposable
         message.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
         message.Contains("quota", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Human-readable cooldown for log messages ("20 minutes", "6 hours", "24 hours").</summary>
+    private static string DescribeGoogleCooldown(TimeSpan t)
+        => t.TotalMinutes < 60 ? $"{t.TotalMinutes:0} minutes" : $"{t.TotalHours:0.#} hours";
+
     public Translator(HttpClient http) : this(http, TranslationState.Shared) { }
 
     internal Translator(HttpClient http, TranslationState state)
@@ -201,7 +210,15 @@ public class Translator : ITextTranslator, IDisposable
 
     /// <summary>Releases the <see cref="HttpClient"/> this instance was constructed with. Only the
     /// owner of that client should dispose the translator (e.g. <see cref="BookService"/>).</summary>
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        lock (_yandexLock)
+        {
+            _yandex?.Dispose();
+            _yandex = null;
+        }
+        _http.Dispose();
+    }
 
     /// <summary>
     /// Translates a short string (title, author name) with MyMemory first,
@@ -353,8 +370,9 @@ public class Translator : ITextTranslator, IDisposable
     /// Translates a single chunk through multi-layer fallbacks:
     /// 1. Google GTX API (GET/POST) — fastest when not rate-limited
     /// 2. Bing Translator — reliable independent Microsoft backend
-    /// 3. MyMemory — free community translation API
-    /// 4. Google Mobile Web — scraping fallback
+    /// 3. Yandex.Translate (via GTranslate) — second independent free backend
+    /// 4. MyMemory — free community translation API
+    /// 5. Google Mobile Web — scraping fallback
     /// If all fail, throws TranslationFailedException so callers can track untranslated chapters.
     /// </summary>
     private async Task<string> TranslateChunk(string chunk, Action<string>? log,
@@ -381,7 +399,7 @@ public class Translator : ITextTranslator, IDisposable
             }
             else if (DateTime.UtcNow >= _state._googleRateLimitReset)
             {
-                // Cooldown period expired (20 mins).
+                // Cooldown period expired.
                 // Use a single-probe pattern so we test Google with only 1 request rather than a burst of parallel chunks.
                 if (!_state._isProbingGoogle)
                 {
@@ -407,7 +425,7 @@ public class Translator : ITextTranslator, IDisposable
             {
                 if (isProbe)
                 {
-                    log?.Invoke("[Google 20-min cooldown expired — probing Google with 1 chunk to verify recovery...]");
+                    log?.Invoke("[Google cooldown expired — probing Google with 1 chunk to verify recovery...]");
                 }
 
                 for (int attempt = 1; attempt <= 2; attempt++)
@@ -432,8 +450,13 @@ public class Translator : ITextTranslator, IDisposable
                                 return result;
                             }
 
-                            log?.Invoke("[Google GTX returned untranslated text — rate limit active, switching to Bing (20m cooldown)]");
-                            _state.MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
+                            // A probe's failure is recorded once in the finally block (which also
+                            // escalates the backoff), so only a normal attempt arms it here.
+                            if (!isProbe)
+                            {
+                                log?.Invoke("[Google GTX returned untranslated text — rate limit active, switching to Bing]");
+                                _state.MarkGoogleRateLimited();
+                            }
                             break;
                         }
                     }
@@ -452,8 +475,11 @@ public class Translator : ITextTranslator, IDisposable
 
                         if (ex.Message.Contains("429") || ex.Message.Contains("rate limit") || ex.Message.Contains("HTML"))
                         {
-                            log?.Invoke("[Google rate limit detected (429/blocked) — switching to Bing (20m cooldown)]");
-                            _state.MarkGoogleRateLimited(TimeSpan.FromMinutes(20));
+                            if (!isProbe)
+                            {
+                                log?.Invoke("[Google rate limit detected (429/blocked) — switching to Bing]");
+                                _state.MarkGoogleRateLimited();
+                            }
                             break;
                         }
                         if (attempt < 2) await Task.Delay(400 * attempt, ct);
@@ -464,16 +490,22 @@ public class Translator : ITextTranslator, IDisposable
             {
                 if (isProbe)
                 {
+                    bool extended = false;
+                    TimeSpan next = default;
                     lock (_state._rateLimitLock)
                     {
                         _state._isProbingGoogle = false;
-                        // If probe failed or returned untranslated, re-extend cooldown for 20 minutes from now
+                        // Probe failed or returned nothing: re-arm at the next escalated interval so
+                        // the pipeline keeps using Bing until Google is confirmed back. A successful
+                        // probe already cleared the limit, so this only runs while still rate-limited.
                         if (!probeSucceeded && _state._googleRateLimited)
                         {
-                            _state._googleRateLimitReset = DateTime.UtcNow + TimeSpan.FromMinutes(20);
-                            log?.Invoke("[Google recovery probe did not succeed — remaining on Bing for another 20 minutes]");
+                            next = _state.MarkGoogleRateLimited();
+                            extended = true;
                         }
                     }
+                    if (extended)
+                        log?.Invoke($"[Google recovery probe did not succeed — remaining on Bing for {DescribeGoogleCooldown(next)}]");
                 }
             }
         }
@@ -485,8 +517,7 @@ public class Translator : ITextTranslator, IDisposable
             }
             else
             {
-                int remMins = Math.Max(1, (int)Math.Ceiling(remainingCooldown.TotalMinutes));
-                log?.Invoke($"[Google cooldown active ({remMins}m remaining) — translating via Bing]");
+                log?.Invoke($"[Google cooldown active ({DescribeGoogleCooldown(remainingCooldown)} remaining) — translating via Bing]");
             }
         }
 
@@ -531,7 +562,39 @@ public class Translator : ITextTranslator, IDisposable
             log?.Invoke("[Bing cooling down — skipping]");
         }
 
-        // ── 3. MyMemory API ───────────────────────────────────────────────────
+        // ── 3. Yandex.Translate (via GTranslate) — second independent free backend ──
+        if (!_state.IsYandexRateLimited)
+        {
+            try
+            {
+                string? yx = await CallYandex(chunk, ct);
+                if (yx != null && !IsUntranslatedChinese(chunk, yx))
+                {
+                    _state.ClearYandexRateLimit();
+                    log?.Invoke("[Yandex fallback ok]");
+                    return yx;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                if (IsRateLimitError(ex.Message))
+                {
+                    _state.MarkYandexRateLimited();
+                    log?.Invoke("[Yandex rate limit detected — cooling down Yandex for 10m]");
+                }
+                else if (IsConnectionAbortedByOs(ex))
+                    log?.Invoke($"[Yandex failed: Connection aborted by OS power saving when switching apps. Tip: set Shuka battery to 'Unrestricted' in phone settings]");
+                else
+                    log?.Invoke($"[Yandex failed: {ex.Message}]");
+            }
+        }
+        else
+        {
+            log?.Invoke("[Yandex cooling down — skipping]");
+        }
+
+        // ── 4. MyMemory API ───────────────────────────────────────────────────
         if (!_state.IsMyMemoryExhausted)
         {
             try
@@ -558,7 +621,7 @@ public class Translator : ITextTranslator, IDisposable
             }
         }
 
-        // ── 4. Google Mobile Web scraper (last resort) ────────────────────────
+        // ── 5. Google Mobile Web scraper (last resort) ────────────────────────
         // The mobile endpoint silently truncates long input, so only use it when the whole
         // chunk fits — otherwise we would accept a partial translation and drop the tail of
         // the text without any error.
@@ -1166,6 +1229,40 @@ public class Translator : ITextTranslator, IDisposable
 
         string result = sb.ToString().Trim();
         return string.IsNullOrEmpty(result) ? null : result;
+    }
+
+    /// <summary>
+    /// Yandex.Translate through the GTranslate library. GTranslate exposes no CancellationToken,
+    /// so the call is raced against a timeout and abandoned (not cancelled) if it overruns; the
+    /// shared <see cref="HttpClient"/>'s own timeout then bounds the abandoned request.
+    /// <paramref name="timeout"/> is a test seam (mirroring <see cref="BuildChunks"/>) and
+    /// defaults to 15s in production.
+    /// </summary>
+    internal async Task<string?> CallYandex(string chunk, CancellationToken ct, TimeSpan? timeout = null)
+    {
+        GTranslate.Translators.YandexTranslator translator;
+        lock (_yandexLock)
+        {
+            translator = _yandex ??= new GTranslate.Translators.YandexTranslator(_http);
+        }
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(timeout ?? TimeSpan.FromSeconds(15));
+
+        var translate = translator.TranslateAsync(chunk, "en");
+        Task finished = await Task.WhenAny(translate, Task.Delay(Timeout.Infinite, cts.Token));
+        if (finished != translate)
+        {
+            // Observe the abandoned task's exception so it doesn't surface as unobserved.
+            _ = translate.ContinueWith(static t => _ = t.Exception,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously);
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException("Yandex translate timed out");
+        }
+
+        var result = await translate;
+        string? text = result?.Translation;
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     private async Task<string?> CallMyMemory(string chunk, CancellationToken ct)

@@ -33,6 +33,13 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
     private readonly object _rateLimitLock = new();
     private bool     _isProbingGoogle;
 
+    // The unofficial gtx endpoint blocks an IP for an unpredictable window (minutes up to ~24h),
+    // so a fixed retry wastes probes and can keep refreshing the block. Consecutive failures
+    // double the cooldown from the base to the ceiling; a successful probe resets the ladder.
+    private static readonly TimeSpan GoogleBackoffBase = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan GoogleBackoffMax = TimeSpan.FromHours(24);
+    private int      _googleBackoffStep;
+
     private static readonly Regex SignificantChineseRegex =
         new(@"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{8,}", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
 
@@ -62,14 +69,29 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         }
     }
 
-    public void MarkGoogleRateLimited(TimeSpan? duration = null)
+    /// <summary>Arms the Google cooldown and returns the interval applied. Called with no duration
+    /// it escalates the backoff ladder (20m → 40m → … capped at 24h); pass an explicit duration to
+    /// fix the interval.</summary>
+    public TimeSpan MarkGoogleRateLimited(TimeSpan? duration = null)
     {
         lock (_rateLimitLock)
         {
             _googleRateLimited = true;
-            _googleRateLimitReset = DateTime.UtcNow + (duration ?? TimeSpan.FromMinutes(20));
+            TimeSpan applied = duration ?? NextGoogleBackoff();
+            _googleRateLimitReset = DateTime.UtcNow + applied;
+            if (duration == null) _googleBackoffStep++;
+            return applied;
         }
     }
+
+    private TimeSpan NextGoogleBackoff()
+    {
+        double minutes = GoogleBackoffBase.TotalMinutes * Math.Pow(2, _googleBackoffStep);
+        return TimeSpan.FromMinutes(Math.Min(minutes, GoogleBackoffMax.TotalMinutes));
+    }
+
+    private static string DescribeGoogleCooldown(TimeSpan t)
+        => t.TotalMinutes < 60 ? $"{t.TotalMinutes:0} minutes" : $"{t.TotalHours:0.#} hours";
 
     public void ClearGoogleRateLimit()
     {
@@ -78,6 +100,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             _googleRateLimited = false;
             _googleRateLimitReset = DateTime.MinValue;
             _isProbingGoogle = false;
+            _googleBackoffStep = 0;
         }
     }
 
@@ -185,7 +208,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             }
             else if (DateTime.UtcNow >= _googleRateLimitReset)
             {
-                // 20-min cooldown expired: elect 1 request as single probe
+                // Cooldown expired: elect 1 request as single probe
                 if (!_isProbingGoogle)
                 {
                     _isProbingGoogle = true;
@@ -215,29 +238,41 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
                     return res;
                 }
 
-                // If result is untranslated Chinese, Google returned chunk (rate-limited / bot blocked)
-                MarkGoogleRateLimited();
-                log?.Invoke("[Google API rate limit / block detected — auto-falling back to Browser Translate]");
+                // If result is untranslated Chinese, Google returned chunk (rate-limited / bot blocked).
+                // A probe's failure is recorded once in the finally block (which escalates the
+                // backoff), so only a normal attempt arms it here.
+                if (!isProbe)
+                {
+                    MarkGoogleRateLimited();
+                    log?.Invoke("[Google API rate limit / block detected — auto-falling back to Browser Translate]");
+                }
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                MarkGoogleRateLimited();
-                log?.Invoke($"[Google API failed: {ex.Message} — auto-falling back to Browser Translate]");
+                if (!isProbe)
+                {
+                    MarkGoogleRateLimited();
+                    log?.Invoke($"[Google API failed: {ex.Message} — auto-falling back to Browser Translate]");
+                }
             }
             finally
             {
                 if (isProbe)
                 {
+                    bool extended = false;
+                    TimeSpan next = default;
                     lock (_rateLimitLock)
                     {
                         _isProbingGoogle = false;
                         if (_googleRateLimited)
                         {
-                            _googleRateLimitReset = DateTime.UtcNow + TimeSpan.FromMinutes(20);
-                            log?.Invoke("[Google scraper probe did not succeed — remaining on Browser Translate for another 20 minutes]");
+                            next = MarkGoogleRateLimited();
+                            extended = true;
                         }
                     }
+                    if (extended)
+                        log?.Invoke($"[Google scraper probe did not succeed — remaining on Browser Translate for {DescribeGoogleCooldown(next)}]");
                 }
             }
         }
@@ -245,8 +280,8 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         {
             TimeSpan rem;
             lock (_rateLimitLock) { rem = _googleRateLimitReset - DateTime.UtcNow; }
-            int remMins = Math.Max(1, (int)Math.Ceiling(rem.TotalMinutes));
-            log?.Invoke($"[Google cooldown active ({remMins}m remaining) — routing directly to Browser Translate]");
+            if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
+            log?.Invoke($"[Google cooldown active ({DescribeGoogleCooldown(rem)} remaining) — routing directly to Browser Translate]");
         }
 
         // 2. Auto-fallback to Browser Translate (Playwright)
