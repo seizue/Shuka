@@ -38,7 +38,11 @@ internal static class DownloadQueueStore
             var list = await snapshot();
             string json = JsonSerializer.Serialize(list);
             string path = Path.Combine(FileSystem.AppDataDirectory, "downloads.json");
-            await File.WriteAllTextAsync(path, json);
+            // Atomic write: stage to a sibling .tmp file and move it into place, so a crash
+            // mid-write cannot leave a truncated/corrupt queue behind.
+            string tmpPath = path + ".tmp";
+            await File.WriteAllTextAsync(tmpPath, json);
+            File.Move(tmpPath, path, overwrite: true);
 
             // Mirror to external directories ONLY on milestone events (completion, add/remove)
             // to avoid continuous disk I/O thrashing during active chapter downloads.
