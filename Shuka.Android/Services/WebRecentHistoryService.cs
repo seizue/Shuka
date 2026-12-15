@@ -20,6 +20,9 @@ public sealed class WebRecentHistoryService
     private readonly object _lock = new();
     private List<WebVisitEntry> _visits = new();
 
+    // Serializes disk writes so rapid navigation can't overlap File writes to the same file.
+    private static readonly SemaphoreSlim _saveLock = new(1, 1);
+
     private static string WebHistoryFile =>
         Path.Combine(FileSystem.AppDataDirectory, "web_recent_history.json");
 
@@ -109,14 +112,23 @@ public sealed class WebRecentHistoryService
 
     private static async Task SaveToDiskAsync(List<WebVisitEntry> snapshot)
     {
+        await _saveLock.WaitAsync();
         try
         {
             var json = JsonSerializer.Serialize(snapshot.Take(MaxEntries).ToList());
-            await File.WriteAllTextAsync(WebHistoryFile, json);
+            // Atomic write: stage to a sibling .tmp file and move it into place so an
+            // interrupted write can't leave a torn/corrupt history file.
+            string tmpPath = WebHistoryFile + ".tmp";
+            await File.WriteAllTextAsync(tmpPath, json);
+            File.Move(tmpPath, WebHistoryFile, overwrite: true);
         }
         catch
         {
             // ignore write failures for non-critical history persistence
+        }
+        finally
+        {
+            _saveLock.Release();
         }
     }
 }
