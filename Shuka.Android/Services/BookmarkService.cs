@@ -81,7 +81,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -134,7 +134,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -422,7 +422,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -450,7 +450,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -491,7 +491,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -543,7 +543,7 @@ public class BookmarkService
         if (snapshot != null)
             SaveBookmarks(snapshot, version);
 
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -588,7 +588,7 @@ public class BookmarkService
             return;
 
         SaveBookmarks(snapshot, version);
-        BookmarksChanged?.Invoke(this, EventArgs.Empty);
+        RaiseBookmarksChanged();
     }
 
     /// <summary>
@@ -704,6 +704,11 @@ public class BookmarkService
             }
         }
     }
+
+    /// <summary>Raises <see cref="BookmarksChanged"/> on the main thread so subscribers can
+    /// update UI-bound state directly (matches how the collection mutations are marshaled).</summary>
+    private void RaiseBookmarksChanged()
+        => RunOnMainThread(() => BookmarksChanged?.Invoke(this, EventArgs.Empty));
 
     private static void RunOnMainThread(Action action)
     {

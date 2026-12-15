@@ -93,6 +93,10 @@ public class AdBlockingWebViewHandler : WebViewHandler
         }
     }
 
+    // Tracks the platform view our JS interface is currently attached to. A dedicated field is
+    // used instead of platformView.Tag, which MAUI or the WebView itself may use for other purposes.
+    private AWebView? _jsInterfaceAttachedView;
+
     internal void EnsureJsInterface()
     {
         var platformView = PlatformView;
@@ -101,8 +105,8 @@ public class AdBlockingWebViewHandler : WebViewHandler
         try
         {
 #pragma warning disable CA1416
-            // Check if already attached by looking at a tag
-            if (platformView.Tag?.ToString() == "__shuka_jsinterface")
+            // Already attached to this exact platform view?
+            if (ReferenceEquals(_jsInterfaceAttachedView, platformView))
             {
                 System.Diagnostics.Debug.WriteLine("[AdBlockingWebViewHandler] JS interface already attached");
                 return;
@@ -115,8 +119,7 @@ public class AdBlockingWebViewHandler : WebViewHandler
             platformView.AddJavascriptInterface(
                 new AdBlockJsInterface(), "ShukaAdBlock");
 
-            // Tag the view so we know the interface is attached
-            platformView.Tag = new Java.Lang.String("__shuka_jsinterface");
+            _jsInterfaceAttachedView = platformView;
 
             System.Diagnostics.Debug.WriteLine(
                 "[AdBlockingWebViewHandler] ✓ ShukaAdBlock JS interface installed");
@@ -138,6 +141,7 @@ public class AdBlockingWebViewHandler : WebViewHandler
 #pragma warning disable CA1416
             platformView.RemoveJavascriptInterface("ShukaAdBlock");
 #pragma warning restore CA1416
+            _jsInterfaceAttachedView = null;
         }
         catch (Exception ex)
         {

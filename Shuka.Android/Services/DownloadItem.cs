@@ -230,5 +230,16 @@ public class DownloadItem : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? name = null)
-        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    {
+        var handler = PropertyChanged;
+        if (handler == null) return;
+
+        var args = new PropertyChangedEventArgs(name);
+        // Setters may run on download worker threads; marshal so bound UI (CollectionView, labels,
+        // the open log sheet) is always updated on the main thread even when a caller forgets to wrap.
+        if (MainThread.IsMainThread)
+            handler.Invoke(this, args);
+        else
+            MainThread.BeginInvokeOnMainThread(() => handler.Invoke(this, args));
+    }
 }

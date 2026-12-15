@@ -1016,7 +1016,12 @@ public static class EpubOpener
     {
         try
         {
-            lock (_epubIndexLock) { _epubIndexFiles = null; _epubIndexBuiltTick = long.MinValue; }
+            lock (_epubIndexLock)
+            {
+                _epubIndexFiles     = null;
+                _epubIndexByName    = null;
+                _epubIndexBuiltTick = long.MinValue;
+            }
             EnsureEpubIndex();
         }
         catch { /* index is best-effort */ }

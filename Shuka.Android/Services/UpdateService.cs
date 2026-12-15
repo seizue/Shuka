@@ -201,6 +201,21 @@ public static class UpdateService
         string cacheDir = ctx.CacheDir!.AbsolutePath;
         string apkPath  = Path.Combine(cacheDir, $"shuka-update-{release.Tag}.apk");
 
+        // Each release uses a distinct tag, so without cleanup one APK per version would pile up
+        // in the cache forever. Remove stale update APKs from previous versions/attempts; keep the
+        // current file so the system installer can still read it while the user completes the install.
+        try
+        {
+            foreach (string stale in Directory.EnumerateFiles(cacheDir, "shuka-update-*.apk"))
+            {
+                if (!string.Equals(stale, apkPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Delete(stale); } catch { }
+                }
+            }
+        }
+        catch { }
+
         log?.Invoke($"Downloading {release.Tag} ({release.SizeMb:F1} MB)...");
 
         // Stream download with progress
