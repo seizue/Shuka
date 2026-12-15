@@ -19,7 +19,7 @@ Include:
 
 - A description of the vulnerability and its potential impact
 - Steps to reproduce or a proof of concept
-- The affected platform (Windows app / Android app / CLI) and version
+- The affected platform (Windows CLI / Android app) and version
 - Any suggested fix, if you have one
 
 You can expect an acknowledgment within a few days. I'll keep you updated on progress and coordinate disclosure timing with you.
