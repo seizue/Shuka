@@ -390,8 +390,7 @@ public static class NovelCardBuilder
                 if (suppressCardTap) return;
 
                 var scaleTask = card.ScaleToAsync(0.95, 50, Easing.CubicOut);
-                WebBrowsePage.OnUrlFetched = onUrlFetched;
-                var webPage = new WebBrowsePage(novel.Url);
+                var webPage = new WebBrowsePage(novel.Url) { OnUrlFetched = onUrlFetched };
 
                 await scaleTask;
                 await card.ScaleToAsync(1.0, 100, Easing.SpringOut);

@@ -284,8 +284,8 @@ public partial class MainPage : ContentPage
             if (nav == null || nav.NavigationStack?.LastOrDefault() is ShukaQuestPage)
                 return;
 
-            ShukaQuestPage.OnUrlFetched = FillUrlFromWebView;
-            await nav.PushAsync(new ShukaQuestPage("https://www.google.com"));
+            var page = new ShukaQuestPage("https://www.google.com") { OnUrlFetched = FillUrlFromWebView };
+            await nav.PushAsync(page);
         }
         catch (Exception ex)
         {

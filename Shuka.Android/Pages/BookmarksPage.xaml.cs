@@ -2264,9 +2264,7 @@ public partial class BookmarksPage : ContentPage
         var target = _cardActionTarget;
         await HideCardActionSheetAsync();
         if (target == null) return;
-        if (MainPage.Instance != null)
-            WebBrowsePage.OnUrlFetched = MainPage.Instance.FillUrlFromWebView;
-        WebBrowsePage.OnUrlFetched?.Invoke(target.Url);
+        MainPage.Instance?.FillUrlFromWebView(target.Url);
         await Shell.Current.GoToAsync("//MainPage");
     }
 

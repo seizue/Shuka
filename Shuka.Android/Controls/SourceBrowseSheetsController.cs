@@ -372,8 +372,11 @@ internal sealed class SourceBrowseSheetsController
             {
                 var nav = Shell.Current?.Navigation;
                 if (nav == null || nav.NavigationStack?.LastOrDefault() is WebBrowsePage) return;
-                WebBrowsePage.OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url);
-                await nav.PushAsync(new WebBrowsePage(novel.Url), true);
+                var page = new WebBrowsePage(novel.Url)
+                {
+                    OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url)
+                };
+                await nav.PushAsync(page, true);
             }
             catch (Exception ex)
             {

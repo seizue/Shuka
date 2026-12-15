@@ -8,7 +8,11 @@ namespace Shuka.Android.Pages;
 /// </summary>
 public partial class ShukaQuestPage : ContentPage
 {
-    public static Action<string>? OnUrlFetched { get; set; }
+    /// <summary>
+    /// Invoked with the URL when the user taps "fetch" in this page's browser. Instance-scoped
+    /// so a delegate left over from an unrelated WebView open can't fire here.
+    /// </summary>
+    public Action<string>? OnUrlFetched { get; set; }
 
     public ShukaQuestPage(string startUrl)
     {

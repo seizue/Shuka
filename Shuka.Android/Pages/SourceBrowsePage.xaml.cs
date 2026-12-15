@@ -176,8 +176,11 @@ public partial class SourceBrowsePage : ContentPage
             {
                 var nav = Shell.Current?.Navigation;
                 if (nav == null || nav.NavigationStack?.LastOrDefault() is WebBrowsePage) return;
-                WebBrowsePage.OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url);
-                await nav.PushAsync(new WebBrowsePage(homeUrl), true);
+                var page = new WebBrowsePage(homeUrl)
+                {
+                    OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url)
+                };
+                await nav.PushAsync(page, true);
             }
             catch (Exception ex)
             {
@@ -671,8 +674,11 @@ public partial class SourceBrowsePage : ContentPage
                         var nav = Shell.Current?.Navigation;
                         if (nav == null) return;
                         _openedWebViewForCf = true;
-                        WebBrowsePage.OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url);
-                        await nav.PushAsync(new WebBrowsePage(homeUrl), true);
+                        var page = new WebBrowsePage(homeUrl)
+                        {
+                            OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url)
+                        };
+                        await nav.PushAsync(page, true);
                     }
                     catch (Exception ex)
                     {
@@ -739,10 +745,12 @@ public partial class SourceBrowsePage : ContentPage
         {
             try
             {
-                WebBrowsePage.OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url);
                 var nav = Shell.Current?.Navigation;
                 if (nav != null)
-                    await nav.PushAsync(new WebBrowsePage(novelUrl), true);
+                    await nav.PushAsync(new WebBrowsePage(novelUrl)
+                    {
+                        OnUrlFetched = url => MainPage.Instance?.FillUrlFromWebView(url)
+                    }, true);
             }
             catch (Exception ex)
             {
