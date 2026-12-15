@@ -279,6 +279,16 @@ public class MainActivity : MauiAppCompatActivity
         IsAppInForeground = false;
     }
 
+    protected override void OnDestroy()
+    {
+        // Clear the static reference on activity recreation (theme toggle, locale,
+        // rotation) so the finished activity isn't leaked and Instance never points
+        // at a dead activity. Guarded so a newer activity's reference isn't clobbered.
+        if (Instance == this) Instance = null;
+
+        base.OnDestroy();
+    }
+
     private const string PrefKeyFolderPromptDone = "folder_prompt_done_v1";
     private const string PrefKeyFileAccessPromptShown = "file_access_prompt_shown_v1";
     private bool _promptRunning = false;
