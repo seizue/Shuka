@@ -32,7 +32,7 @@ public sealed class SourceStatusService
 
     private readonly Dictionary<string, bool> _statusCache = new(StringComparer.OrdinalIgnoreCase);
     private bool _checkRunning;
-    private bool _sessionCheckDone;   // true once every source has a result for this process lifetime
+    private bool _sessionCheckDone;   // true once at least one source answered this process lifetime
     private DateTime _lastCheckStarted = DateTime.MinValue;
     private readonly object _lock = new();
 
@@ -65,7 +65,7 @@ public sealed class SourceStatusService
     /// <summary>
     /// Starts the background ping for all sources if no check is currently running
     /// and the cooldown has elapsed. Safe to call on every tab-appear event.
-    /// After every source has been resolved once this session, further calls are
+    /// After at least one source has responded once this session, further calls are
     /// no-ops — back-navigation no longer triggers unnecessary network calls.
     /// </summary>
     public void RefreshChecks()
@@ -91,6 +91,7 @@ public sealed class SourceStatusService
 
     private async Task RunChecksAsync()
     {
+        bool anyRealResponse = false;
         try
         {
             using var http = new HttpClient(new HttpClientHandler
@@ -109,25 +110,33 @@ public sealed class SourceStatusService
 
             // Check all sources in parallel
             var tasks = DiscoverService.Sources.Select(source => CheckSourceAsync(http, source));
-            await Task.WhenAll(tasks);
+            var results = await Task.WhenAll(tasks);
+            anyRealResponse = results.Any(r => r);
         }
         finally
         {
             lock (_lock)
             {
                 _checkRunning = false;
-                // All sources have been resolved; suppress further pings this session.
-                _sessionCheckDone = true;
+                // Only suppress further pings once at least one source actually answered.
+                // If every check failed (e.g. the app started offline), leave the flag
+                // unset so a later RefreshChecks can retry instead of caching "all down".
+                _sessionCheckDone = anyRealResponse;
             }
         }
     }
 
-    private async Task CheckSourceAsync(HttpClient http, IBrowsableAdapter source)
+    /// <summary>
+    /// Checks a single source and reports whether it returned a real HTTP response
+    /// (as opposed to failing due to timeout/DNS/offline).
+    /// </summary>
+    private async Task<bool> CheckSourceAsync(HttpClient http, IBrowsableAdapter source)
     {
         string url = source.HomeUrl;
-        if (string.IsNullOrWhiteSpace(url)) return;
+        if (string.IsNullOrWhiteSpace(url)) return false;
 
         bool isUp;
+        bool gotResponse = false;
         try
         {
             // Try HEAD first (lightweight); fall back to GET if server rejects HEAD
@@ -145,6 +154,7 @@ public sealed class SourceStatusService
             }
 
             // 2xx / 3xx = reachable; 5xx = server error = down
+            gotResponse = true;
             isUp = (int)response.StatusCode < 500;
         }
         catch
@@ -167,5 +177,7 @@ public sealed class SourceStatusService
             await MainThread.InvokeOnMainThreadAsync(() =>
                 StatusUpdated?.Invoke(this, EventArgs.Empty));
         }
+
+        return gotResponse;
     }
 }
