@@ -161,6 +161,11 @@ public class DownloadForegroundService : Service
         var ctx = global::Android.App.Application.Context;
         EnsureDoneChannel(ctx);
 
+        // Derive every request/notification id from the download's item GUID so
+        // same-titled novels from different sources no longer collide, and so ids stay
+        // stable across process runs (string.GetHashCode is salted per run).
+        int idBase = DeriveId(itemId, title);
+
         // Main tap action: open the app
         var launchIntent = ctx.PackageManager
             ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
@@ -179,7 +184,7 @@ public class DownloadForegroundService : Service
 #pragma warning restore CA1416
 
         var launchPendingIntent = PendingIntent.GetActivity(
-            ctx, title.GetHashCode(), launchIntent, pendingFlags);
+            ctx, idBase, launchIntent, pendingFlags);
 
         // "Open" action: open the EPUB file
         Intent? openIntent = null;
@@ -208,7 +213,7 @@ public class DownloadForegroundService : Service
             if (openIntent != null)
             {
                 openPendingIntent = PendingIntent.GetActivity(
-                    ctx, title.GetHashCode() + 1, openIntent, pendingFlags);
+                    ctx, idBase + 1, openIntent, pendingFlags);
             }
         }
         catch
@@ -255,7 +260,7 @@ public class DownloadForegroundService : Service
                     retransIntent.PutExtra("retranslate_item_id", itemId);
 
                 var retransPending = PendingIntent.GetActivity(
-                    ctx, (title + "_retrans").GetHashCode(), retransIntent, pendingFlags);
+                    ctx, idBase + 2, retransIntent, pendingFlags);
 
                 builder.AddAction(
                     global::Android.Resource.Drawable.StatNotifySync,
@@ -276,8 +281,28 @@ public class DownloadForegroundService : Service
         var notification = builder.Build()!;
 
         var mgr = NotificationManagerCompat.From(ctx);
-        // Use a unique ID per title so multiple completions don't collapse into one
-        mgr?.Notify(Math.Abs(title.GetHashCode() % 9000) + 2000, notification);
+        // Unique per item id so multiple completions don't collapse into one
+        mgr?.Notify((idBase % 9000) + 2000, notification);
+    }
+
+    /// <summary>
+    /// Derives a positive id for pending intents / notifications from the download's item GUID.
+    /// Falls back to the title when no item id is supplied. Masked to leave headroom for the
+    /// +1/+2 pending-intent offsets without overflowing.
+    /// </summary>
+    private static int DeriveId(string? itemId, string title)
+    {
+        if (Guid.TryParse(itemId, out var guid))
+        {
+            unchecked
+            {
+                int hash = 17;
+                foreach (byte b in guid.ToByteArray())
+                    hash = hash * 31 + b;
+                return hash & 0x3FFFFFFF;
+            }
+        }
+        return title.GetHashCode() & 0x3FFFFFFF;
     }
 
     public override IBinder? OnBind(Intent? intent) => null;
