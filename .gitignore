@@ -21,6 +21,9 @@ scratch/
 # Kiro
 .kiro/
 
+# Trae IDE skill folder (canonical, contributor-visible copies live in .agents/)
+.trae/
+
 # OS
 .DS_Store
 Thumbs.db
