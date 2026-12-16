@@ -48,6 +48,23 @@ internal static class AdapterHelpers
     }
 
     /// <summary>
+    /// Resolves a possibly-relative link (typically scraped from untrusted remote HTML) against a
+    /// base URL. Never throws: when the link is already absolute or cannot be resolved to a valid
+    /// absolute URI (for example <c>//</c> or a malformed port), the original link is returned
+    /// unchanged so a hostile page cannot crash a download with a <see cref="UriFormatException"/>.
+    /// </summary>
+    public static string ResolveUrl(string baseUrl, string link)
+    {
+        if (string.IsNullOrEmpty(link) || link.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            return link;
+
+        return Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) &&
+               Uri.TryCreate(baseUri, link, out var absolute)
+            ? absolute.ToString()
+            : link;
+    }
+
+    /// <summary>
     /// Returns the trimmed <c>content</c> of the meta tag identified by
     /// <paramref name="property"/> (for example <c>"og:image"</c> or <c>"og:title"</c>),
     /// trying both attribute orders (<c>property</c> before or after <c>content</c>).

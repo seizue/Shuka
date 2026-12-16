@@ -133,8 +133,7 @@ public class ZhenhunBrowse : IBrowsableAdapter
             if (imgM.Success)
             {
                 cover = imgM.Groups[1].Value.Trim();
-                if (!cover.StartsWith("http"))
-                    cover = new Uri(new Uri("https://www.zhenhunxiaoshuo.com/"), cover).ToString();
+                cover = AdapterHelpers.ResolveUrl("https://www.zhenhunxiaoshuo.com/", cover);
             }
 
             // Description

@@ -38,7 +38,7 @@ public class ShukuAdapter : ISiteAdapter
         string baseUrl = Regex.Replace(indexUrl, @"\.html$", "", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         var chapterUrls = Regex.Matches(html, @"href=[""']?([^""'\s>]+)[""']?", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout)
             .Select(m => m.Groups[1].Value)
-            .Select(h => h.StartsWith("http") ? h : new Uri(new Uri(indexUrl), h).ToString())
+            .Select(h => AdapterHelpers.ResolveUrl(indexUrl, h))
             .Where(u => u.StartsWith(baseUrl + "_") && u.EndsWith(".html"))
             .Distinct()
             .OrderBy(u => { var m = Regex.Match(u, @"_(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout); return m.Success ? int.Parse(m.Groups[1].Value) : 0; })

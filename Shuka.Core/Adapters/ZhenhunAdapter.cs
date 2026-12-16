@@ -178,8 +178,7 @@ public class ZhenhunAdapter : ISiteAdapter
                     string label = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
 
                     // Resolve relative href
-                    if (!href.StartsWith("http"))
-                        href = new Uri(new Uri(indexUrl), href).ToString();
+                    href = AdapterHelpers.ResolveUrl(indexUrl, href);
 
                     // Only keep URLs that look like chapter pages
                     if (!href.Contains("zhenhunxiaoshuo.com")) return default;
@@ -207,8 +206,7 @@ public class ZhenhunAdapter : ISiteAdapter
                 {
                     string href  = m.Groups[1].Value.Trim();
                     string label = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim());
-                    if (!href.StartsWith("http"))
-                        href = new Uri(new Uri(indexUrl), href).ToString();
+                    href = AdapterHelpers.ResolveUrl(indexUrl, href);
                     var numM = Regex.Match(href, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                     if (!numM.Success) return default;
                     int num = int.Parse(numM.Groups[1].Value);
@@ -235,8 +233,8 @@ public class ZhenhunAdapter : ISiteAdapter
             if (m.Success) { cover = m.Groups[1].Value.Trim(); break; }
         }
 
-        if (cover != null && !cover.StartsWith("http"))
-            cover = new Uri(new Uri(indexUrl), cover).ToString();
+        if (cover != null)
+            cover = AdapterHelpers.ResolveUrl(indexUrl, cover);
 
         return new IndexInfo(title, author, chapters, cover);
     }

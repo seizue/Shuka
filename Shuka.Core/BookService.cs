@@ -1106,7 +1106,7 @@ public class BookService : IDisposable
         if (img.Success)
         {
             string src = img.Groups[1].Value.Trim();
-            return src.StartsWith("http") ? src : new Uri(new Uri(baseUrl), src).ToString();
+            return AdapterHelpers.ResolveUrl(baseUrl, src);
         }
         return null;
     }

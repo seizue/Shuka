@@ -951,9 +951,11 @@ public class Translator : ITextTranslator, IDisposable
             generationConfig = new { temperature = 0 }
         };
         string model = _state.ModelFor(TranslationEngine.Gemini);
-        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent" +
-            $"?key={Uri.EscapeDataString(key)}";
-        using var req = JsonPost(url, payload);
+        string url = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
+        // Pass the key via header rather than the ?key= query string so it never appears in
+        // request URLs (proxy/CDN/access logs). Google supports x-goog-api-key for this API.
+        using var req = JsonPost(url, payload,
+            r => r.Headers.TryAddWithoutValidation("x-goog-api-key", key));
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(45));

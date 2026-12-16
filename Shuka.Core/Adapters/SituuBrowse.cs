@@ -91,9 +91,9 @@ public class SituuBrowse : IBrowsableAdapter
             string? cover = null;
             var imgM = Regex.Match(content, @"<img[^>]+src=[""']([^""']+)[""']", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
             if (imgM.Success) cover = imgM.Groups[1].Value.Trim();
-            if (cover != null && !cover.StartsWith("http"))
+            if (cover != null)
             {
-                cover = new Uri(new Uri(pageUrl), cover).ToString();
+                cover = AdapterHelpers.ResolveUrl(pageUrl, cover);
             }
             if (cover == null && bookId.Contains('_'))
             {

@@ -83,7 +83,7 @@ public class SituuAdapter : ISiteAdapter
                 return nm.Success && int.TryParse(nm.Groups[1].Value, out int n) ? n : int.MaxValue;
             })
             .Select(x => new ChapterRef(
-                x.Url.StartsWith("http") ? x.Url : new Uri(new Uri(indexUrl), x.Url).ToString(),
+                AdapterHelpers.ResolveUrl(indexUrl, x.Url),
                 string.IsNullOrWhiteSpace(x.Title) ? "Chapter" : x.Title
             ))
             .ToList();
@@ -94,9 +94,9 @@ public class SituuAdapter : ISiteAdapter
         if (imgM.Success) cover = imgM.Groups[1].Value.Trim();
         if (cover == null)
             cover = AdapterHelpers.ExtractMetaContent(html, "og:image");
-        if (cover != null && !cover.StartsWith("http"))
+        if (cover != null)
         {
-            cover = new Uri(new Uri(indexUrl), cover).ToString();
+            cover = AdapterHelpers.ResolveUrl(indexUrl, cover);
         }
         if (cover == null && !string.IsNullOrEmpty(bookId))
         {
