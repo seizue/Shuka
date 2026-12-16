@@ -383,11 +383,10 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         var noveldexCtx = await _playwright!.Chromium.LaunchPersistentContextAsync(userDataDir, new()
         {
             Headless = false,
-            Args     = ["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+            Args     = BrowserLaunchSecurity.DefaultArgs,
             UserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
             ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,
-            IgnoreHTTPSErrors = true,
         });
 
         try
@@ -728,14 +727,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         {
             Headless = true,
             Channel  = "chromium",
-            Args     =
-            [
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-                "--disable-setuid-sandbox",
-                "--ignore-certificate-errors",
-            ],
+            Args     = BrowserLaunchSecurity.DefaultArgs,
             UserAgent         = userAgent,
             ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,

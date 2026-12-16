@@ -517,7 +517,8 @@ internal static class SettingsScreens
             foreach (var provider in TranslatorSettings.LlmProviders)
             {
                 string current = settings.Models.GetValueOrDefault(provider) ?? "";
-                options.Add($"{ProviderName(provider)} — {(current.Length > 0 ? current : "(default)")}");
+                string shown   = current.Length > 0 ? current : "(default)";
+                options.Add($"{ProviderName(provider)} — {Markup.Escape(shown)}");
             }
             options.Add("Back");
 
@@ -782,7 +783,7 @@ internal static class SettingsScreens
         {
             infoTable.AddRow(
                 "[yellow]Update Available[/]",
-                $"[bold yellow]{Markup.Escape(update.Tag)}[/] — [link={update.ReleasePageUrl}][cyan]{Markup.Escape(update.ReleasePageUrl)}[/][/]");
+                $"[bold yellow]{Markup.Escape(update.Tag)}[/] — {TuiUi.BuildHyperlink(update.ReleasePageUrl)}");
         }
 
         AnsiConsole.Write(infoTable);

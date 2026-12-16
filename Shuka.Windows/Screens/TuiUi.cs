@@ -50,8 +50,22 @@ internal static class TuiUi
         {
             AnsiConsole.MarkupLine(
                 $"  [yellow]↑ Update available:[/] [bold white]{Markup.Escape(update.Tag)}[/] " +
-                $"[dim]—[/] [link={update.ReleasePageUrl}][cyan]{Markup.Escape(update.ReleasePageUrl)}[/][/]\n");
+                $"[dim]—[/] {BuildHyperlink(update.ReleasePageUrl)}\n");
         }
+    }
+
+    /// <summary>
+    /// Renders a URL as a clickable terminal hyperlink. The display text is markup-escaped and
+    /// the link target is only emitted for safe absolute http(s) URLs that contain no square
+    /// brackets — so an attacker-influenced value (e.g. a release <c>html_url</c>) can neither
+    /// inject a dangerous scheme nor break markup parsing.
+    /// </summary>
+    public static string BuildHyperlink(string url)
+    {
+        string text = Markup.Escape(url);
+        if (LinkSafety.IsSafeLinkTarget(url) && url.IndexOfAny(['[', ']']) < 0)
+            return $"[link={url}][cyan]{text}[/][/]";
+        return $"[cyan]{text}[/]";
     }
 
     public static void RenderScreenHeader(string title)
@@ -148,6 +162,17 @@ internal static class TuiUi
 
     public static void TryOpenPath(string path)
     {
+        // Never hand the shell something it would execute. Only documents (EPUBs, logs) and
+        // folders are opened automatically; executables/scripts must be launched manually.
+        if (!PathOpenSafety.IsSafeToOpen(path))
+        {
+            AnsiConsole.MarkupLine("\n  [yellow]Refused to open a file that could execute code.[/]");
+            AnsiConsole.MarkupLine($"  [grey]Path: {Markup.Escape(path)}[/]");
+            AnsiConsole.MarkupLine("  [grey]Open it manually from File Explorer if you trust it.[/]");
+            Thread.Sleep(1200);
+            return;
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo

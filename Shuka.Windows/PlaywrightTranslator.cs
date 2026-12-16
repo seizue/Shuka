@@ -66,12 +66,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
         var launchOptions = new BrowserTypeLaunchOptions
         {
             Headless = true,
-            Args     = new[]
-            {
-                "--disable-blink-features=AutomationControlled",
-                "--no-sandbox",
-                "--disable-dev-shm-usage",
-            }
+            Args     = BrowserLaunchSecurity.DefaultArgs,
         };
 
         if (_browser == null)
@@ -95,7 +90,6 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                         "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
             Locale              = "en-US",
             JavaScriptEnabled   = true,
-            IgnoreHTTPSErrors   = true,
         });
 
         IPage? page = null;

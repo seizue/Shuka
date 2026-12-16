@@ -2,6 +2,7 @@ using System.Text;
 using LLama;
 using LLama.Common;
 using LLama.Sampling;
+using Shuka.Core;
 
 namespace Shuka;
 
@@ -24,6 +25,12 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     // Minimum file size guard — a complete Q4_K_M 0.5B model is ~468MB
     private const long MinModelBytes = 400_000_000;
+
+    // Pinned SHA-256 of qwen2.5-0.5b-instruct-q4_k_m.gguf (matches the HuggingFace LFS oid).
+    // A downloaded payload is verified against this before it is promoted into place so a
+    // corrupted or tampered response is never handed to the native LLaMA runtime.
+    private const string ExpectedSha256 =
+        "74A4DA8C9FDBCD15BD1F6D01D621410D31C6FC00986F5EB687824E7B93D7A9DB";
 
     // Max chars per chunk sent to the model — keeps context window well inside 2048 tokens
     private const int ChunkSize = 400;
@@ -78,6 +85,16 @@ internal sealed class LocalLlamaTranslator : IDisposable
                     progress($"Downloading Qwen2.5 model: {size}{pct}");
                 }
             }
+        }
+
+        progress("Verifying model integrity...");
+        string actualHash = await DownloadIntegrity.ComputeSha256Async(tmp, ct);
+        if (!DownloadIntegrity.MatchesSha256(actualHash, ExpectedSha256))
+        {
+            try { File.Delete(tmp); } catch { }
+            throw new InvalidDataException(
+                "Downloaded model failed SHA-256 verification and was discarded " +
+                "(possible corruption or tampering). Please try again.");
         }
 
         if (File.Exists(ModelPath)) File.Delete(ModelPath);
