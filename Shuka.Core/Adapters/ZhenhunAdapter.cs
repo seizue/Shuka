@@ -48,20 +48,31 @@ public class ZhenhunAdapter : ISiteAdapter
         "danmei", "gl", "bl", "home", "index", "page"
     };
 
+    /// <summary>
+    /// Writes a raw-HTML diagnostic dump when <c>ZHENHUN_DEBUG=1</c>. The file lives in an
+    /// app-scoped subdirectory of the temp folder and its name carries the process id plus a
+    /// random token, so a pre-existing file or symlink at a predictable path cannot be
+    /// clobbered or followed. Never throws.
+    /// </summary>
+    private static void DumpDebug(string name, string html)
+    {
+        if (Environment.GetEnvironmentVariable("ZHENHUN_DEBUG") != "1") return;
+        try
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "shuka-debug");
+            Directory.CreateDirectory(dir);
+            string file = $"zhenhun_{name}_{Environment.ProcessId}_{Path.GetRandomFileName()}.html";
+            File.WriteAllText(Path.Combine(dir, file), html, System.Text.Encoding.UTF8);
+        }
+        catch (Exception ex) { ShukaDiagnostics.Swallowed($"Zhenhun.{name}DebugDump", ex); }
+    }
+
     public IndexInfo ParseIndex(string html, string indexUrl)
     {
         // ── Debug dump ───────────────────────────────────────────────────────
         // Set env var ZHENHUN_DEBUG=1 to dump the index HTML to a temp file.
         // Useful for diagnosing chapter-list parse failures on a live device.
-        if (Environment.GetEnvironmentVariable("ZHENHUN_DEBUG") == "1")
-        {
-            try
-            {
-                string dumpPath = Path.Combine(Path.GetTempPath(), "zhenhun_index.html");
-                File.WriteAllText(dumpPath, html, System.Text.Encoding.UTF8);
-            }
-            catch (Exception ex) { ShukaDiagnostics.Swallowed("Zhenhun.IndexDebugDump", ex); }
-        }
+        DumpDebug("index", html);
 
         // ── Title ────────────────────────────────────────────────────────────
         string title = "";
@@ -242,15 +253,7 @@ public class ZhenhunAdapter : ISiteAdapter
     public List<string> ExtractChapterText(string html)
     {
         // ── Debug dump ───────────────────────────────────────────────────────
-        if (Environment.GetEnvironmentVariable("ZHENHUN_DEBUG") == "1")
-        {
-            try
-            {
-                string dumpPath = Path.Combine(Path.GetTempPath(), "zhenhun_chapter.html");
-                File.WriteAllText(dumpPath, html, System.Text.Encoding.UTF8);
-            }
-            catch (Exception ex) { ShukaDiagnostics.Swallowed("Zhenhun.ChapterDebugDump", ex); }
-        }
+        DumpDebug("chapter", html);
 
         html = Regex.Replace(html, @"<script[\s\S]*?</script>", "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         html = Regex.Replace(html, @"<style[\s\S]*?</style>",   "", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);

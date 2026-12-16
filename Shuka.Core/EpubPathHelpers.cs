@@ -34,9 +34,35 @@ public static class EpubPathHelpers
             : $"/storage/{volume}";
 
         if (string.IsNullOrWhiteSpace(root)) return null;
+
+        // Normalise the relative segment so a crafted document id
+        // (e.g. "primary:../../etc/passwd") cannot escape the volume root.
+        rel = NormalizeRelativePath(rel);
+
         if (string.IsNullOrWhiteSpace(rel)) return root;
 
-        return $"{root.TrimEnd('/')}/{rel.TrimStart('/')}";
+        return $"{root.TrimEnd('/')}/{rel}";
+    }
+
+    /// <summary>
+    /// Collapses <c>.</c>/empty segments and resolves <c>..</c> by popping the previous segment,
+    /// clamping at the root (a leading <c>..</c> is dropped rather than climbing above the volume).
+    /// Returns a '/'-separated path with no leading or trailing slash.
+    /// </summary>
+    private static string NormalizeRelativePath(string rel)
+    {
+        var segments = new List<string>();
+        foreach (string seg in rel.Split('/'))
+        {
+            if (seg.Length == 0 || seg == ".") continue;
+            if (seg == "..")
+            {
+                if (segments.Count > 0) segments.RemoveAt(segments.Count - 1);
+                continue;
+            }
+            segments.Add(seg);
+        }
+        return string.Join('/', segments);
     }
 
     /// <summary>

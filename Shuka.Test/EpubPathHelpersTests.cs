@@ -78,6 +78,23 @@ public class EpubPathHelpersTests
             EpubPathHelpers.DecodeDocumentId("1A2B-3C4D:Books/Cat1/foo.epub", "/storage/emulated/0"));
     }
 
+    [Theory]
+    [InlineData("primary:../../etc/passwd", "/storage/emulated/0/etc/passwd")]
+    [InlineData("primary:/../../etc/passwd", "/storage/emulated/0/etc/passwd")]
+    [InlineData("primary:Download/../../foo.epub", "/storage/emulated/0/foo.epub")]
+    [InlineData("primary:Books/../Magic/foo.epub", "/storage/emulated/0/Magic/foo.epub")]
+    public void DecodeDocumentId_ParentTraversal_IsClampedToRoot(string docId, string expected)
+    {
+        Assert.Equal(expected, EpubPathHelpers.DecodeDocumentId(docId, "/storage/emulated/0"));
+    }
+
+    [Fact]
+    public void DecodeDocumentId_DotSegments_AreCollapsed()
+    {
+        Assert.Equal("/storage/emulated/0/Download/foo.epub",
+            EpubPathHelpers.DecodeDocumentId("primary:./Download/./foo.epub", "/storage/emulated/0"));
+    }
+
     // ── SanitizeFileName ────────────────────────────────────────────────────
 
     [Fact]
