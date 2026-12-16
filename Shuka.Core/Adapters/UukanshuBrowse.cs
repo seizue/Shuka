@@ -26,7 +26,7 @@ public class UukanshuBrowse : IBrowsableAdapter
     public string SiteName         => "uukanshu.cc";
     public string Description      => "Chinese novels";
     public string IconGlyph        => "\uE894"; // language (globe)
-    public bool   RequiresCfBypass => false;
+    public bool   RequiresCfBypass => true; // Cloudflare fronts the site — fetch via the browser bypass
 
     public string GetRecentUrl(int page = 1) =>
         $"https://uukanshu.cc/top/postdate_{page}.html";

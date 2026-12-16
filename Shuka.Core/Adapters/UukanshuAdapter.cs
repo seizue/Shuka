@@ -12,12 +12,15 @@ namespace Shuka.Core.Adapters;
 /// Chapter URL format:
 ///   https://uukanshu.cc/book/{bookId}/{chapterId}.html
 ///
-/// The site uses UTF-8 encoding. No Cloudflare protection.
+/// The site uses UTF-8 encoding. Cloudflare now fronts the site (403/503 + cf-ray on plain
+/// HTTP), so it is fetched through the headless-browser bypass like the other CF sites.
 /// Cover images are hosted on image.uukanshu.cc CDN.
 /// </summary>
 public class UukanshuAdapter : ISiteAdapter
 {
     public string SiteName => "uukanshu.cc";
+
+    public bool RequiresCfBypass => true;
 
     public bool Matches(string url) =>
         url.Contains("uukanshu.cc", StringComparison.OrdinalIgnoreCase);
