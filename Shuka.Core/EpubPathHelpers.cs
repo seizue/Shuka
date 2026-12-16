@@ -66,14 +66,78 @@ public static class EpubPathHelpers
     }
 
     /// <summary>
-    /// Replaces characters invalid in a filename with '_', collapses runs of '_', trims
-    /// surrounding '_' and caps the result at 80 characters.
+    /// Windows treats these names as DOS devices and refuses to create a file with them
+    /// (even with an extension), so a title like "CON" must be adjusted before use.
+    /// </summary>
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    private static readonly Regex ControlCharRegex =
+        new(@"[\u0000-\u001f]", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
+
+    /// <summary>
+    /// Makes <paramref name="name"/> safe to use as a file name: replaces invalid characters and
+    /// control characters with '_', collapses runs of '_', trims surrounding '_' plus the trailing
+    /// dots/spaces Windows silently strips, guards the reserved DOS device names, and caps the
+    /// result at 80 characters without splitting a surrogate pair.
     /// </summary>
     public static string SanitizeFileName(string name)
     {
+        if (string.IsNullOrEmpty(name)) return name;
+
         foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+        name = ControlCharRegex.Replace(name, "_");
         name = Regex.Replace(name, @"_+", "_", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
-        return name.Length > 80 ? name[..80] : name;
+
+        // Windows silently drops a trailing dot or space, which would make the stored name differ
+        // from what we asked for; strip them (and any '_' left behind) ourselves.
+        name = name.TrimEnd('.', ' ').TrimEnd('_');
+
+        // A reserved device name is unusable even with an extension ("NUL.txt"); prefix so the
+        // write succeeds instead of throwing IOException.
+        if (IsReservedDeviceName(name)) name = "_" + name;
+
+        return TruncateOnCharBoundary(name, 80);
+    }
+
+    private static bool IsReservedDeviceName(string name)
+    {
+        int dot = name.IndexOf('.');
+        string stem = dot >= 0 ? name[..dot] : name;
+        return ReservedDeviceNames.Contains(stem);
+    }
+
+    /// <summary>
+    /// Truncates <paramref name="value"/> to at most <paramref name="maxLength"/> UTF-16 code units
+    /// without splitting a surrogate pair: when the cut lands on a high surrogate it is dropped
+    /// whole rather than leaving an invalid lone surrogate in the result.
+    /// </summary>
+    public static string TruncateOnCharBoundary(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value) || maxLength <= 0) return "";
+        if (value.Length <= maxLength) return value;
+
+        int len = maxLength;
+        if (char.IsHighSurrogate(value[len - 1])) len--;
+        return value[..len];
+    }
+
+    /// <summary>
+    /// Ensures the directory that will contain <paramref name="filePath"/> exists, creating it
+    /// (and any missing parents) when necessary. Output writers must call this so a relocated or
+    /// not-yet-created target folder (e.g. a redirected Downloads folder) does not make the write
+    /// fail. Returns <paramref name="filePath"/> unchanged for convenient chaining.
+    /// </summary>
+    public static string EnsureParentDirectory(string filePath)
+    {
+        string? dir = Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir))
+            Directory.CreateDirectory(dir);
+        return filePath;
     }
 
     /// <summary>

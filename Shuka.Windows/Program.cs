@@ -115,8 +115,7 @@ if (args.Length >= 2 && args[0] == "--dump-html")
     await using var dbgFetcher = new PlaywrightFetcher(sc, Console.WriteLine);
     Console.WriteLine($"Fetching: {args[1]}");
     string dumpHtml = await dbgFetcher.FetchAsync(args[1]);
-    string dumpPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "shuka-dump.html");
+    string dumpPath = Path.Combine(ShukaPaths.DownloadsDir, "shuka-dump.html");
     File.WriteAllText(dumpPath, dumpHtml, Encoding.UTF8);
     Console.WriteLine($"Dumped {dumpHtml.Length} bytes → {dumpPath}");
     return;

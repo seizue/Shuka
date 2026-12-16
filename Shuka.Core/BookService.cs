@@ -1060,6 +1060,9 @@ public class BookService : IDisposable
         string tempPath = outputPath + ".tmp";
         try
         {
+            // The destination folder may not exist yet (e.g. a relocated/missing Downloads
+            // folder); create it so the writes below fail on real errors, not a missing path.
+            EpubPathHelpers.EnsureParentDirectory(outputPath);
             if (File.Exists(tempPath)) File.Delete(tempPath);
             EpubBuilder.Build(tempPath, title, titleEn, author, authorEn,
                 chapters, coverBytes, coverMime, translate, lockedFromChapter);

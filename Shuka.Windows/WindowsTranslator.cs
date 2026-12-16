@@ -430,7 +430,11 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             _playwright = null;
         }
 
-        oldLlama?.Dispose();
+        // LocalLlamaTranslator.Dispose waits (blocking) for any in-flight load/inference to finish
+        // before freeing native weights; run it off the UI thread so switching the engine cannot
+        // freeze the TUI for the duration of the current line.
+        if (oldLlama != null)
+            await Task.Run(oldLlama.Dispose);
         if (oldPw != null)
         {
             try { await oldPw.DisposeAsync(); } catch { }
@@ -451,7 +455,9 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             _playwright = null;
         }
 
-        oldLlama?.Dispose();
+        // See ReloadEnginesAsync: the blocking native teardown runs off the caller (UI) thread.
+        if (oldLlama != null)
+            await Task.Run(oldLlama.Dispose);
         if (oldPw != null)
             await oldPw.DisposeAsync();
     }

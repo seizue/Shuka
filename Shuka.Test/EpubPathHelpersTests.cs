@@ -143,6 +143,128 @@ public class EpubPathHelpersTests
         Assert.Equal(80, EpubPathHelpers.SanitizeFileName(name).Length);
     }
 
+    [Theory]
+    [InlineData("CON")]
+    [InlineData("NUL")]
+    [InlineData("AUX")]
+    [InlineData("COM1")]
+    [InlineData("LPT9")]
+    [InlineData("con")]      // reserved names are case-insensitive
+    [InlineData("nul.txt")]  // reserved even with an extension
+    public void SanitizeFileName_ReservedDeviceName_IsPrefixed(string name)
+    {
+        // B2: Windows refuses to create a file with a DOS device name; it must be adjusted.
+        string result = EpubPathHelpers.SanitizeFileName(name);
+        Assert.NotEqual(name, result);
+        Assert.Equal("_" + name, result);
+    }
+
+    [Theory]
+    [InlineData("foo.", "foo")]
+    [InlineData("foo ", "foo")]
+    [InlineData("foo. . ", "foo")]
+    [InlineData("foo...", "foo")]
+    public void SanitizeFileName_TrailingDotsOrSpaces_AreStripped(string input, string expected)
+    {
+        // B2: Windows silently strips a trailing dot/space, so the stored name would differ.
+        Assert.Equal(expected, EpubPathHelpers.SanitizeFileName(input));
+    }
+
+    [Fact]
+    public void SanitizeFileName_ControlChar_ReplacedWithUnderscore()
+    {
+        Assert.Equal("a_b", EpubPathHelpers.SanitizeFileName("a\u0001b"));
+    }
+
+    [Fact]
+    public void SanitizeFileName_TrailingSpaceAfterInvalidChar_Stripped()
+    {
+        // A title like "AC/DC " must not keep the (now trailing) space.
+        Assert.Equal("AC_DC", EpubPathHelpers.SanitizeFileName("AC/DC "));
+    }
+
+    // ── TruncateOnCharBoundary ──────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void TruncateOnCharBoundary_NullOrEmpty_ReturnsEmpty(string? value)
+    {
+        Assert.Equal("", EpubPathHelpers.TruncateOnCharBoundary(value, 10));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void TruncateOnCharBoundary_NonPositiveMax_ReturnsEmpty(int maxLength)
+    {
+        Assert.Equal("", EpubPathHelpers.TruncateOnCharBoundary("abc", maxLength));
+    }
+
+    [Fact]
+    public void TruncateOnCharBoundary_ShorterThanMax_Unchanged()
+    {
+        Assert.Equal("abc", EpubPathHelpers.TruncateOnCharBoundary("abc", 10));
+        Assert.Equal("abc", EpubPathHelpers.TruncateOnCharBoundary("abc", 3));
+    }
+
+    [Fact]
+    public void TruncateOnCharBoundary_TruncatesToMax()
+    {
+        Assert.Equal("abc", EpubPathHelpers.TruncateOnCharBoundary("abcdef", 3));
+    }
+
+    [Fact]
+    public void TruncateOnCharBoundary_SplitsSurrogatePair_DropsHighSurrogate()
+    {
+        // "ab" + U+1F600 (a surrogate pair) = 4 UTF-16 code units. A cut at 3 would split
+        // the pair, so the high surrogate must be dropped instead of left dangling.
+        string value = "ab" + char.ConvertFromUtf32(0x1F600);
+
+        string result = EpubPathHelpers.TruncateOnCharBoundary(value, 3);
+
+        Assert.Equal("ab", result);
+        Assert.DoesNotContain(result, char.IsHighSurrogate);
+    }
+
+    [Fact]
+    public void TruncateOnCharBoundary_CutOnPairBoundary_KeepsWholeValue()
+    {
+        string value = "ab" + char.ConvertFromUtf32(0x1F600);
+        Assert.Equal(value, EpubPathHelpers.TruncateOnCharBoundary(value, 4));
+    }
+
+    // ── EnsureParentDirectory ───────────────────────────────────────────────
+
+    [Fact]
+    public void EnsureParentDirectory_CreatesMissingParents()
+    {
+        // B1: writers must create the destination folder so a missing/relocated Downloads
+        // folder does not make every write fail with an unhelpful path error.
+        string root = Path.Combine(Path.GetTempPath(), "shuka-ensure-dir-" + Guid.NewGuid().ToString("N"));
+        string file = Path.Combine(root, "nested", "deeper", "out.epub");
+        try
+        {
+            Assert.False(Directory.Exists(Path.GetDirectoryName(file)));
+
+            string returned = EpubPathHelpers.EnsureParentDirectory(file);
+
+            Assert.Equal(file, returned);
+            Assert.True(Directory.Exists(Path.GetDirectoryName(file)));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { /* best effort */ }
+        }
+    }
+
+    [Fact]
+    public void EnsureParentDirectory_BareFileName_DoesNotThrow()
+    {
+        // No directory part: nothing to create, must be a no-op rather than throwing.
+        Assert.Equal("out.epub", EpubPathHelpers.EnsureParentDirectory("out.epub"));
+    }
+
     // ── ScoreEpubName ───────────────────────────────────────────────────────
 
     [Fact]

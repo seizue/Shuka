@@ -15,6 +15,10 @@ internal sealed class Downloader
     private readonly WindowsTranslator _translator;
     private readonly BookService       _bookService;
 
+    // Serialises appends to the shared translation-errors.log so concurrently finishing batch
+    // items cannot interleave (repo convention: atomic write guarded by a SemaphoreSlim).
+    private static readonly SemaphoreSlim TranslationLogLock = new(1, 1);
+
     public PlaywrightFetcher Fetcher    => _fetcher;
     public WindowsTranslator Translator => _translator;
 
@@ -141,10 +145,7 @@ internal sealed class Downloader
         // Write a translation error log only when failures occurred
         if (LastTranslationFailures.Count > 0)
         {
-            string logDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shuka");
-            Directory.CreateDirectory(logDir);
-            string logPath = Path.Combine(logDir, "translation-errors.log");
+            string logPath = Path.Combine(ShukaPaths.AppDataDir, "translation-errors.log");
 
             var lines = new List<string>
             {
@@ -153,7 +154,11 @@ internal sealed class Downloader
                 $"  Failed chapters ({LastTranslationFailures.Count}): {string.Join(", ", LastTranslationFailures)}",
                 ""
             };
-            await File.AppendAllLinesAsync(logPath, lines);
+
+            // Append atomically under a lock so concurrent batch items cannot interleave lines.
+            await TranslationLogLock.WaitAsync();
+            try { AtomicFile.AppendAllLines(logPath, lines); }
+            finally { TranslationLogLock.Release(); }
 
             // Surface the log path so the TUI can display it after download
             LastTranslationLogPath = logPath;
@@ -237,9 +242,7 @@ internal sealed class Downloader
     public static string BuildOutputPath(BookInfo book, string? outFile)
     {
         if (outFile != null) return outFile;
-        string safeName = Regex.Replace(book.TitleEn ?? book.Title,
-            @"[\\/:*?""<>|]", "_",
-            RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
+        string safeName = EpubPathHelpers.SanitizeFileName(book.TitleEn ?? book.Title);
         if (string.IsNullOrWhiteSpace(safeName))
             safeName = Regex.Match(book.IndexUrl, @"/([^/]+?)/?$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
         int startCh = book.ChapterFrom > 0 ? book.ChapterFrom : 1;
@@ -247,10 +250,8 @@ internal sealed class Downloader
         string rangeSuffix = (book.ChapterFrom > 0 || book.ChapterLimit > 0) && book.Total > 0
             ? $"_ch{startCh}-{endCh}"
             : "";
-        string fileName = safeName[..Math.Min(safeName.Length, 60)] + rangeSuffix + ".epub";
-        string downloads = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        return Path.Combine(downloads, fileName);
+        string fileName = EpubPathHelpers.TruncateOnCharBoundary(safeName, 60) + rangeSuffix + ".epub";
+        return Path.Combine(ShukaPaths.DownloadsDir, fileName);
     }
 
     /// <summary>
@@ -267,14 +268,10 @@ internal sealed class Downloader
     private static string BuildSampleOutputPath(string title, string titleEn, string? outFile, int chapterCount)
     {
         if (outFile != null) return outFile;
-        string safeName = Regex.Replace(titleEn ?? title,
-            @"[\\/:*?""<>|]", "_",
-            RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Trim('_');
+        string safeName = EpubPathHelpers.SanitizeFileName(titleEn ?? title);
         if (string.IsNullOrWhiteSpace(safeName))
             safeName = "unknown";
-        string fileName = safeName[..Math.Min(safeName.Length, 50)] + $"_sample_ch1-{chapterCount}.epub";
-        string downloads = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-        return Path.Combine(downloads, fileName);
+        string fileName = EpubPathHelpers.TruncateOnCharBoundary(safeName, 50) + $"_sample_ch1-{chapterCount}.epub";
+        return Path.Combine(ShukaPaths.DownloadsDir, fileName);
     }
 }

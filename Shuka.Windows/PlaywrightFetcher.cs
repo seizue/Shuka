@@ -37,16 +37,20 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     {
         // On Windows, Playwright maintains cookies in its browser profile directory.
         // We read them from the active context so HttpFetcher can inject them.
-        var ctx = _noveldexContext ?? _context;
-        if (ctx == null) return null;
-
+        // Take the context lock so a concurrent ResetBrowserContextAsync / noveldex setup
+        // cannot close the context out from under this read.
+        await _sem.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var ctx = _noveldexContext ?? _context;
+            if (ctx == null) return null;
+
             var cookies = await ctx.CookiesAsync(new[] { $"https://{host}" }).ConfigureAwait(false);
             if (cookies == null || cookies.Count == 0) return null;
             return string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
         }
         catch { return null; }
+        finally { _sem.Release(); }
     }
 
     // ── Public fetch entry point ──────────────────────────────────────────────

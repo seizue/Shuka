@@ -168,7 +168,7 @@ internal static class BatchStateService
                           existing.Contains("\"_examples\"", StringComparison.Ordinal)) &&
                          !existing.Contains("SHUKA BATCH QUEUE", StringComparison.Ordinal))
                 {
-                    var parsed = ImportJsonContent(existing, existing.TrimStart());
+                    var parsed = ImportJsonContent(existing);
                     if (parsed.Error == null && parsed.Novels.Count == 0)
                         needsTemplate = true;
                 }
@@ -301,17 +301,23 @@ internal static class BatchStateService
     /// <summary>Formats a queued novel as a CLI-compatible <c>--batch</c> text line.</summary>
     public static string FormatBatchLine(BatchNovel novel)
     {
-        string url = novel.Url.Trim();
+        // Quote tokens that contain whitespace so a cover URL with spaces survives the
+        // whitespace-based re-split at import time.
+        string url = BatchQueueText.QuoteIfNeeded(novel.Url.Trim());
         bool hasRange = novel.ChapterFrom > 0 || novel.ChapterLimit > 0;
         bool hasCover = !string.IsNullOrWhiteSpace(novel.Cover);
 
         if (hasRange)
         {
             string range = FormatChapterToken(novel.ChapterFrom, novel.ChapterLimit);
-            return hasCover ? $"{url} {range} {novel.Cover!.Trim()}" : $"{url} {range}";
+            return hasCover
+                ? $"{url} {range} {BatchQueueText.QuoteIfNeeded(novel.Cover!.Trim())}"
+                : $"{url} {range}";
         }
 
-        return hasCover ? $"{url} 0 {novel.Cover!.Trim()}" : url;
+        return hasCover
+            ? $"{url} 0 {BatchQueueText.QuoteIfNeeded(novel.Cover!.Trim())}"
+            : url;
     }
 
     /// <summary>
@@ -336,12 +342,12 @@ internal static class BatchStateService
             return new([], [], ex.Message);
         }
 
-        string trimmed = content.TrimStart();
+        char first = JsonText.FirstSignificantChar(content);
         if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.StartsWith('{') ||
-            trimmed.StartsWith('['))
+            first == '{' ||
+            first == '[')
         {
-            return ImportJsonContent(content, trimmed);
+            return ImportJsonContent(content);
         }
 
         return ImportTextLines(content.Split(["\r\n", "\n"], StringSplitOptions.None));
@@ -379,14 +385,17 @@ internal static class BatchStateService
         return path;
     }
 
-    private static BatchImportResult ImportJsonContent(string content, string trimmed)
+    private static BatchImportResult ImportJsonContent(string content)
     {
         var novels = new List<BatchNovel>();
         var warnings = new List<string>();
 
         try
         {
-            List<BatchNovel>? rawEntries = trimmed.StartsWith('[')
+            // Skip leading // and /* */ comments before deciding array vs object: a file that
+            // begins with a comment must still be detected as an array (System.Text.Json itself
+            // skips comments, but the quick probe below would otherwise misclassify it).
+            List<BatchNovel>? rawEntries = JsonText.FirstSignificantChar(content) == '['
                 ? JsonSerializer.Deserialize<List<BatchNovel>>(content, _importJson)
                 : JsonSerializer.Deserialize<BatchStateFile>(content, _importJson)?.Queue;
 
@@ -433,7 +442,10 @@ internal static class BatchStateService
             if (line.Length == 0 || line.StartsWith('#'))
                 continue;
 
-            var parts = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            // Quote-aware split so a quoted cover URL with spaces stays a single token.
+            var parts = BatchQueueText.Tokenize(line);
+            if (parts.Count == 0)
+                continue;
             string url = parts[0];
             if (!IsHttpUrl(url))
             {
@@ -445,13 +457,13 @@ internal static class BatchStateService
             int chapterLimit = 0;
             string? coverUrl = null;
 
-            if (parts.Length >= 2)
+            if (parts.Count >= 2)
             {
                 if (ChapterRange.TryParseChapterRange(parts[1], out int from, out int limit))
                 {
                     chapterFrom = from;
                     chapterLimit = limit;
-                    if (parts.Length >= 3 && !string.IsNullOrWhiteSpace(parts[2]))
+                    if (parts.Count >= 3 && !string.IsNullOrWhiteSpace(parts[2]))
                         coverUrl = parts[2];
                 }
                 else if (parts[1].StartsWith("http", StringComparison.OrdinalIgnoreCase))

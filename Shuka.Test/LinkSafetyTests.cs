@@ -31,4 +31,39 @@ public class LinkSafetyTests
     {
         Assert.False(LinkSafety.IsSafeLinkTarget(url));
     }
+
+    // ── TruncateForDisplay ──────────────────────────────────────────────────
+
+    [Fact]
+    public void TruncateForDisplay_ShorterThanMax_Unchanged()
+    {
+        Assert.Equal("https://a.co", LinkSafety.TruncateForDisplay("https://a.co", 50));
+    }
+
+    [Fact]
+    public void TruncateForDisplay_LongerThanMax_KeepsTailWithEllipsis()
+    {
+        // maxLength 6: "..." (3) + the last 3 characters.
+        Assert.Equal("...789", LinkSafety.TruncateForDisplay("0123456789", 6));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(-1)]
+    public void TruncateForDisplay_TinyMax_ReturnsUrlWithoutThrowing(int maxLength)
+    {
+        // B3: "url[^(maxLength - 3)..]" with a negative index used to throw
+        // ArgumentOutOfRangeException; a limit too small for "...<content>" must be a no-op.
+        const string url = "https://example.com/very/long/path";
+        Assert.Equal(url, LinkSafety.TruncateForDisplay(url, maxLength));
+    }
+
+    [Fact]
+    public void TruncateForDisplay_Null_ReturnsEmpty()
+    {
+        Assert.Equal("", LinkSafety.TruncateForDisplay(null, 10));
+    }
 }

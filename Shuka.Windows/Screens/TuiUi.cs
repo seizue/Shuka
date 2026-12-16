@@ -158,7 +158,7 @@ internal static class TuiUi
     }
 
     public static string TruncateUrl(string url, int maxLength) =>
-        url.Length > maxLength ? "..." + url[^(maxLength - 3)..] : url;
+        LinkSafety.TruncateForDisplay(url, maxLength);
 
     public static void TryOpenPath(string path)
     {
