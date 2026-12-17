@@ -960,10 +960,15 @@ public class BookService : IDisposable
             catch (OperationCanceledException) { throw; }
             catch (CloudflareExpiredException)
             {
-                // CF challenge cannot be auto-solved — propagate immediately so the
-                // download is paused (not retried 5× for 100s and then mis-counted
-                // as locked/paywalled chapters).
-                throw;
+                // A CF challenge is a retryable per-chapter condition, not a reason to abort
+                // the whole book: the hidden WebView usually clears it on a fresh attempt, and
+                // one hiccup must not discard the chapters already downloaded. Only after the
+                // retries are exhausted does it propagate, so the caller can prompt the user.
+                if (fetchAttempt >= 2)
+                    throw;
+                int cfDelaySec = fetchAttempt * 3;
+                log?.Invoke($"[fetch cf-retry {fetchAttempt}/2 ch{index + 1}] Cloudflare challenge — retrying in {cfDelaySec}s");
+                await Task.Delay(cfDelaySec * 1000, ct);
             }
             catch (Exception ex)
             {

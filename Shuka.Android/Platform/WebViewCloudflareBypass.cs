@@ -34,6 +34,12 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     // made the app declare "verification needed" while the challenge was still about
     // to resolve, producing spurious, repeated verify prompts on 69shuba downloads.
     private const int SilentAutoVerifyMs   = 20000;
+    // How many times a silent (off-screen) attempt is re-navigated before giving up.
+    // A single fixed window lost the race whenever CF's challenge finished a moment too
+    // late, which surfaced as a spurious "verify" prompt. Re-navigating also lets a
+    // just-issued cf_clearance take effect without waiting for CF's own reload.
+    private const int SilentAttempts       = 2;
+    private const int SilentRetryDelayMs   = 2000;
     private const int PollMs               = 1000;
 
     private readonly bool _interactiveOnChallenge;
@@ -322,13 +328,42 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             bool isShubaow = url.Contains("shubaow.net", StringComparison.OrdinalIgnoreCase);
 
             if (isNoveldexChapter || is69shuba || isShubaow)
-                return await FetchWithPersistentWebViewAsync(url, ct);
+                return await FetchWithPersistentWebViewRetryAsync(url, ct);
 
             return await FetchInternalAsync(url, ct);
         }
         finally
         {
             _sem.Release();
+        }
+    }
+
+    /// <summary>
+    /// Wraps <see cref="FetchWithPersistentWebViewAsync"/> with a bounded silent retry.
+    /// The off-screen silent window is a race against Cloudflare's variable challenge
+    /// duration, so a single attempt made a challenge that finished a moment too late
+    /// surface as a spurious "verify" prompt. Re-navigating a couple of times gives the
+    /// challenge extra chances. Interactive runs are never retried here — the user is
+    /// already solving it, and a dismissal must propagate.
+    /// </summary>
+    private async Task<string> FetchWithPersistentWebViewRetryAsync(string url, CancellationToken ct)
+    {
+        if (_interactiveOnChallenge)
+            return await FetchWithPersistentWebViewAsync(url, ct);
+
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await FetchWithPersistentWebViewAsync(url, ct);
+            }
+            catch (CloudflareExpiredException ex)
+                when (!ex.UserDismissed && attempt < SilentAttempts && !ct.IsCancellationRequested)
+            {
+                System.Diagnostics.Debug.WriteLine(
+                    $"[CFBypass] silent challenge unresolved (attempt {attempt}/{SilentAttempts}) — retrying navigation: {url}");
+                await Task.Delay(SilentRetryDelayMs, ct);
+            }
         }
     }
 
@@ -415,9 +450,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 // would leak cf_clearance and session cookies to a third party.
                 if (IsSameCookieHost(uri.Host, originHost))
                     req.Headers.TryAddWithoutValidation("Cookie", cookies);
-                req.Headers.TryAddWithoutValidation("User-Agent",
-                    "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 " +
-                    "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
+                req.Headers.TryAddWithoutValidation("User-Agent", AppUserAgent.Value);
                 string referer = $"{uri.Scheme}://{uri.Host}/";
                 var bookIdMatch = System.Text.RegularExpressions.Regex.Match(currentUrl, @"/txt/(\d+)/", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
                 if (bookIdMatch.Success)
@@ -427,7 +460,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 req.Headers.TryAddWithoutValidation("Accept",
                     "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8");
                 req.Headers.TryAddWithoutValidation("sec-ch-ua",
-                    "\"Chromium\";v=\"130\", \"Google Chrome\";v=\"130\", \"Not?A_Brand\";v=\"99\"");
+                    $"\"Chromium\";v=\"{AppUserAgent.ChromeMajor}\", \"Google Chrome\";v=\"{AppUserAgent.ChromeMajor}\", \"Not?A_Brand\";v=\"99\"");
                 req.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?1");
                 req.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Android\"");
                 req.Headers.TryAddWithoutValidation("sec-fetch-dest", "document");
@@ -841,7 +874,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         settings.LoadWithOverviewMode = true;
                         settings.SetSupportMultipleWindows(false);
                         settings.JavaScriptCanOpenWindowsAutomatically = false;
-                        settings.UserAgentString = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+                        settings.UserAgentString = AppUserAgent.Value;
                         androidWebView.OnResume();
                         androidWebView.ResumeTimers();
                     }
@@ -858,7 +891,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             {
                 try
                 {
-                    awvInit.Settings.UserAgentString = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+                    awvInit.Settings.UserAgentString = AppUserAgent.Value;
                     awvInit.OnResume();
                     awvInit.ResumeTimers();
                 }
@@ -1744,7 +1777,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 settings.LoadWithOverviewMode = true;
                 settings.SetSupportMultipleWindows(false);
                 settings.JavaScriptCanOpenWindowsAutomatically = false;
-                settings.UserAgentString    = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+                settings.UserAgentString    = AppUserAgent.Value;
                 awv.OnResume();
                 awv.ResumeTimers();
             }
@@ -1800,7 +1833,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     settings.LoadWithOverviewMode = true;
                     settings.SetSupportMultipleWindows(false);
                     settings.JavaScriptCanOpenWindowsAutomatically = false;
-                    settings.UserAgentString = "Mozilla/5.0 (Linux; Android 10; SM-G973F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
+                    settings.UserAgentString = AppUserAgent.Value;
                     awv.OnResume();
                     awv.ResumeTimers();
                 }

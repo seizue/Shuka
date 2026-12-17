@@ -6,8 +6,9 @@ namespace Shuka.Test;
 
 /// <summary>
 /// Covers the retranslate reliability fixes: the shared "needs retranslation" predicate, the
-/// retry-set union that stops a partial miss from reporting "all retranslated", and the retry
-/// policy that lets retranslation survive a weak/intermittent connection.
+/// retry-set union that stops a partial miss from reporting "all retranslated", the retry
+/// policy that lets retranslation survive a weak/intermittent connection, and the per-chapter
+/// Cloudflare retry on the download path.
 /// </summary>
 public class RetranslateFailedChaptersTests
 {
@@ -211,6 +212,30 @@ public class RetranslateFailedChaptersTests
         return $"第{n}章正文中文内容";
     }
 
+    /// <summary>
+    /// Throws a Cloudflare challenge for the first <c>failures</c> requests of each URL, then
+    /// serves HTML — models a challenge that clears on a fresh attempt.
+    /// </summary>
+    private sealed class CfOnceFetcher : IBrowserFetcher
+    {
+        private readonly int _failures;
+        private readonly ConcurrentDictionary<string, int> _calls = new();
+        private readonly ConcurrentQueue<string> _fetched = new();
+        public CfOnceFetcher(int failures) => _failures = failures;
+
+        public List<string> Fetched => _fetched.ToList();
+
+        public Task<string> FetchAsync(string url, Action<string>? log = null,
+            CancellationToken ct = default, bool forceBypass = false)
+        {
+            _fetched.Enqueue(url);
+            int n = _calls.AddOrUpdate(url, 1, (_, c) => c + 1);
+            if (n <= _failures)
+                throw new CloudflareExpiredException("fake.test", url, userDismissed: false);
+            return Task.FromResult(ResumeHtml(url));
+        }
+    }
+
     /// <summary>Translates via a scripted responder keyed on the 1-based call number.</summary>
     private sealed class ScriptedTranslator : ITextTranslator
     {
@@ -371,6 +396,40 @@ public class RetranslateFailedChaptersTests
             if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
             CheckpointService.Delete(checkpointPath);
             if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, recursive: true);
+        }
+    }
+
+    // ── Cloudflare per-chapter retry (download path) ────────────────────────
+
+    [Fact]
+    public async Task ProcessBook_CloudflareChallengeOnChapter_IsRetriedAndBookCompletes()
+    {
+        // Regression: a single Cloudflare hit used to propagate immediately and abort the whole
+        // book. It is now a retryable per-chapter condition, so a challenge that clears on the
+        // next attempt must not cost the chapters already downloaded.
+        var fetcher = new CfOnceFetcher(failures: 1);
+        using var service = new BookService(fetcher, new ResumeTranslator());
+
+        var book = MakeBook(2);
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-cf-retry-test-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            await service.ProcessBook(book, outPath);
+
+            Assert.NotNull(service.LastChapters);
+            Assert.Equal(2, service.LastChapters!.Count);
+            Assert.Equal("Translated body of chapter 1.", service.LastChapters[0].Text);
+            Assert.Equal("Translated body of chapter 2.", service.LastChapters[1].Text);
+
+            // The challenged chapter was requested twice: once blocked, once after the retry.
+            Assert.Equal(2, fetcher.Fetched.Count(u => u == "https://fake.test/ch1.html"));
+            Assert.Empty(service.LastTranslationFailures);
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
         }
     }
 }

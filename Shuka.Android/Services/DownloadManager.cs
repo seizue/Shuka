@@ -1191,7 +1191,12 @@ public class DownloadManager
 
             MainThread.BeginInvokeOnMainThread(() =>
                 item.StatusText = "Gathering book info...");
-            using var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: false));
+            // Once the user has engaged (tapped Verify and completed the challenge), keep the
+            // bypass interactive for the whole run: a mid-download challenge then shows the
+            // overlay in place and continues, instead of aborting and bouncing back to a fresh
+            // "verify" prompt. A first run with no engagement stays silent so it never hijacks
+            // the UI uninvited.
+            using var service = new BookService(new WebViewCloudflareBypass(interactiveOnChallenge: interactiveCf));
 
             ct.ThrowIfCancellationRequested();
 
