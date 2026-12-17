@@ -910,26 +910,16 @@ public class DownloadManager
             if (saved != null)
             {
                 var chapters = new List<(int Idx, string Title, string Text)>();
-                var failedIndices = new List<int>();
-
                 for (int i = 0; i < saved.Length; i++)
                 {
                     if (saved[i] != null)
-                    {
-                        string t = saved[i]!.Value.title;
-                        string txt = saved[i]!.Value.text;
-                        if (txt.StartsWith("[Translation unavailable", StringComparison.OrdinalIgnoreCase))
-                        {
-                            failedIndices.Add(i + 1);
-                        }
-                        chapters.Add((i + 1, t, txt));
-                    }
+                        chapters.Add((i + 1, saved[i]!.Value.title, saved[i]!.Value.text));
                 }
 
-                if (failedIndices.Count == 0 && item.FailedChapters.Count > 0)
-                {
-                    failedIndices.AddRange(item.FailedChapters);
-                }
+                // Union of the checkpoint failures and the item's recorded failures, so a chapter
+                // flagged without the visible notice (e.g. only leftover Chinese) is still retried
+                // instead of silently reporting "all retranslated" while it stays untranslated.
+                var failedIndices = BookService.CollectRetranslationFailures(saved, item.FailedChapters);
 
                 if (failedIndices.Count > 0)
                 {

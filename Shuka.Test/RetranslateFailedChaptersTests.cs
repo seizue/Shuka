@@ -1,0 +1,376 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using Shuka.Core;
+
+namespace Shuka.Test;
+
+/// <summary>
+/// Covers the retranslate reliability fixes: the shared "needs retranslation" predicate, the
+/// retry-set union that stops a partial miss from reporting "all retranslated", and the retry
+/// policy that lets retranslation survive a weak/intermittent connection.
+/// </summary>
+public class RetranslateFailedChaptersTests
+{
+    private static readonly string Notice = BookService.TranslationUnavailableNotice;
+    private static readonly string Placeholder = BookService.ChapterDownloadFailedPlaceholder;
+    private static readonly string RawChinese = "这是第一章的正文内容，还没有被翻译。";
+
+    // ── NeedsRetranslation ──────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("A fully translated english chapter body with no Han characters.")]
+    public void NeedsRetranslation_NoNoticeNoChinese_IsFalse(string text)
+    {
+        Assert.False(BookService.NeedsRetranslation(text, translate: true));
+    }
+
+    [Fact]
+    public void NeedsRetranslation_NoticePrefix_IsTrue()
+    {
+        Assert.True(BookService.NeedsRetranslation(Notice + "\n" + RawChinese, translate: true));
+    }
+
+    [Fact]
+    public void NeedsRetranslation_LeftoverChineseWithoutNotice_IsTrue()
+    {
+        // The exact case the old notice-only detection missed: a chapter that still holds
+        // untranslated Chinese but carries no visible notice.
+        Assert.True(BookService.NeedsRetranslation("Some English 中文中文中文中文中文 leftover.", translate: true));
+    }
+
+    [Fact]
+    public void NeedsRetranslation_ChineseButTranslateOff_IsFalse()
+    {
+        Assert.False(BookService.NeedsRetranslation("中文中文中文中文中文", translate: false));
+    }
+
+    [Fact]
+    public void NeedsRetranslation_DownloadFailurePlaceholder_IsTrue()
+    {
+        Assert.True(BookService.NeedsRetranslation(Placeholder, translate: true));
+    }
+
+    // ── ExtractSourceTextForRetranslation ───────────────────────────────────
+
+    [Fact]
+    public void ExtractSourceText_RemovesNoticePrefixAndNewline()
+    {
+        Assert.Equal(RawChinese, BookService.ExtractSourceTextForRetranslation(Notice + "\n" + RawChinese));
+    }
+
+    [Fact]
+    public void ExtractSourceText_DownloadFailurePlaceholder_IsEmptyToForceRefetch()
+    {
+        Assert.Equal(string.Empty, BookService.ExtractSourceTextForRetranslation(Placeholder));
+    }
+
+    [Fact]
+    public void ExtractSourceText_NoNotice_ReturnsUnchanged()
+    {
+        Assert.Equal(RawChinese, BookService.ExtractSourceTextForRetranslation(RawChinese));
+    }
+
+    [Fact]
+    public void IsDownloadFailurePlaceholder_DetectsOnlyThePlaceholder()
+    {
+        Assert.True(BookService.IsDownloadFailurePlaceholder(Placeholder));
+        Assert.False(BookService.IsDownloadFailurePlaceholder(RawChinese));
+        Assert.False(BookService.IsDownloadFailurePlaceholder(Notice + "\n" + RawChinese));
+        Assert.False(BookService.IsDownloadFailurePlaceholder(null));
+    }
+
+    // ── CollectRetranslationFailures (the union that fixed the false "done") ─
+
+    [Fact]
+    public void CollectRetranslationFailures_IncludesChineseOnlyChapterFromCheckpoint()
+    {
+        var saved = new (string, string)?[]
+        {
+            ("ch1", "Translated english body."),
+            ("ch2", "Some English 中文中文中文中文中文 leftover."), // Chinese but no notice
+        };
+
+        var failures = BookService.CollectRetranslationFailures(saved, Array.Empty<int>());
+
+        Assert.Equal(new[] { 2 }, failures);
+    }
+
+    [Fact]
+    public void CollectRetranslationFailures_PartialMissStillRetriesTheRest()
+    {
+        // Regression: the download flagged chapters 5 and 9. A retranslate whose checkpoint scan
+        // only noticed the notice-carrying chapter 5 used to drop 9 and report "all retranslated".
+        var saved = new (string, string)?[]
+        {
+            ("ch1", "ok"), ("ch2", "ok"), ("ch3", "ok"), ("ch4", "ok"),
+            ("ch5", Notice + "\n" + RawChinese),           // notice-carrying failure
+            ("ch6", "ok"), ("ch7", "ok"), ("ch8", "ok"),
+            ("ch9", "English 中文中文中文中文中文 text."),   // Chinese-only failure, no notice
+        };
+
+        var failures = BookService.CollectRetranslationFailures(saved, new[] { 5, 9 });
+
+        Assert.Equal(new[] { 5, 9 }, failures);
+    }
+
+    [Fact]
+    public void CollectRetranslationFailures_SkipsAlreadyTranslatedAndMissingEntries()
+    {
+        var saved = new (string, string)?[]
+        {
+            ("ch1", "Already translated."),
+            (null), // never checkpointed
+            ("ch3", "Still 中文中文中文中文中文 here."),
+        };
+
+        var failures = BookService.CollectRetranslationFailures(saved, new[] { 1, 2, 3 });
+
+        // 1 is already translated (stale item entry), 2 is not in the checkpoint → only 3 remains.
+        Assert.Equal(new[] { 3 }, failures);
+    }
+
+    [Fact]
+    public void CollectRetranslationFailures_EmptyCheckpointWithItemFailures_IsEmpty()
+    {
+        var saved = new (string, string)?[] { null, null };
+
+        var failures = BookService.CollectRetranslationFailures(saved, new[] { 1 });
+
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public void CollectRetranslationFailures_IncludesDownloadFailurePlaceholder()
+    {
+        var saved = new (string, string)?[]
+        {
+            ("ch1", "Translated english body."),
+            ("ch2", Placeholder), // could not be downloaded — must be re-fetched
+        };
+
+        var failures = BookService.CollectRetranslationFailures(saved, Array.Empty<int>());
+
+        Assert.Equal(new[] { 2 }, failures);
+    }
+
+    // ── RetranslateFailedChaptersAsync ──────────────────────────────────────
+
+    private sealed class FakeAdapter : ISiteAdapter
+    {
+        public string SiteName => "Fake";
+        public bool Matches(string url) => url.Contains("fake.test");
+        public string NormalizeUrl(string url) => url;
+        public IndexInfo ParseIndex(string html, string indexUrl) => new("T", "A", [], null);
+        public List<string> ExtractChapterText(string html) =>
+            html.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList();
+    }
+
+    private sealed class ThrowingFetcher : IBrowserFetcher
+    {
+        public Task<string> FetchAsync(string url, Action<string>? log = null,
+            CancellationToken ct = default, bool forceBypass = false) =>
+            throw new InvalidOperationException("fetch should not be needed when raw text is present");
+    }
+
+    /// <summary>Fetcher that serves canned HTML and records every URL it was asked for.</summary>
+    private sealed class StubFetcher : IBrowserFetcher
+    {
+        private readonly Func<string, string> _respond;
+        private readonly ConcurrentQueue<string> _fetched;
+        public StubFetcher(Func<string, string> respond, ConcurrentQueue<string> fetched)
+        {
+            _respond = respond;
+            _fetched = fetched;
+        }
+
+        public Task<string> FetchAsync(string url, Action<string>? log = null,
+            CancellationToken ct = default, bool forceBypass = false)
+        {
+            _fetched.Enqueue(url);
+            return Task.FromResult(_respond(url));
+        }
+    }
+
+    /// <summary>Handles both meta (no delimiter) and chapter translations for a full ProcessBook run.</summary>
+    private sealed class ResumeTranslator : ITextTranslator
+    {
+        public Task<string> Translate(string text, Action<string>? log = null,
+            CancellationToken ct = default)
+        {
+            if (!text.Contains("===TITLE===")) return Task.FromResult("Meta");
+            int n = int.Parse(Regex.Match(text, @"第(\d+)章").Groups[1].Value);
+            return Task.FromResult($"Chapter {n}\n===TITLE===\nTranslated body of chapter {n}.");
+        }
+    }
+
+    private static string ResumeHtml(string url)
+    {
+        int n = int.Parse(Regex.Match(url, @"ch(\d+)\.html").Groups[1].Value);
+        return $"第{n}章正文中文内容";
+    }
+
+    /// <summary>Translates via a scripted responder keyed on the 1-based call number.</summary>
+    private sealed class ScriptedTranslator : ITextTranslator
+    {
+        private readonly Func<int, string> _respond;
+        private int _calls;
+        public ScriptedTranslator(Func<int, string> respond) => _respond = respond;
+
+        public Task<string> Translate(string text, Action<string>? log = null,
+            CancellationToken ct = default) =>
+            Task.FromResult(_respond(Interlocked.Increment(ref _calls)));
+    }
+
+    private static BookInfo MakeBook(int chapterCount)
+    {
+        var adapter = new FakeAdapter();
+        var refs = Enumerable.Range(1, chapterCount)
+            .Select(i => new ChapterRef($"https://fake.test/ch{i}.html", $"第{i}章"))
+            .ToList();
+        return new BookInfo("https://fake.test/book", "测试书", "测试作者", refs, refs.Count, 0, null, adapter)
+        {
+            TitleEn = "Test Book",
+            AuthorEn = "Test Author",
+        };
+    }
+
+    [Fact]
+    public async Task Retranslate_RetriesTransientFailure_ThenResolvesChapter()
+    {
+        // First translation attempt fails, the retry succeeds. Without the retry loop the chapter
+        // would be reported as still untranslated even though the network recovered immediately.
+        var translator = new ScriptedTranslator(n =>
+            n == 1
+                ? throw new TranslationFailedException("transient network failure")
+                : "Chapter One\n===TITLE===\nEnglish body of chapter one.");
+        using var service = new BookService(new ThrowingFetcher(), translator);
+
+        var book = MakeBook(1);
+        var chapters = new List<(int Idx, string Title, string Text)>
+        {
+            (1, "第1章", Notice + "\n" + RawChinese),
+        };
+        service.LastTranslationFailures.Add(1);
+
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-retranslate-test-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
+                book, chapters, outPath, checkpointPath: null);
+
+            Assert.Equal(1, resolved);
+            Assert.Equal(0, remaining);
+            Assert.Empty(service.LastTranslationFailures);
+            Assert.Equal("English body of chapter one.", chapters[0].Text);
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public async Task Retranslate_ChapterMissingFromList_StaysReportedAsFailed()
+    {
+        // Regression: a chapter flagged for retranslation but unreachable from the saved chapter
+        // list used to be silently dropped, so the run reported zero remaining failures ("done").
+        var translator = new ScriptedTranslator(_ => "Chapter\n===TITLE===\nEnglish.");
+        using var service = new BookService(new ThrowingFetcher(), translator);
+
+        var book = MakeBook(3);
+        var chapters = new List<(int Idx, string Title, string Text)>
+        {
+            (1, "第1章", "English already."),
+            (2, "第2章", "English already."),
+        };
+        service.LastTranslationFailures.Add(3);
+
+        var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
+            book, chapters, outputPath: null, checkpointPath: null);
+
+        Assert.Equal(0, resolved);
+        Assert.Equal(1, remaining);
+        Assert.Equal(new[] { 3 }, service.LastTranslationFailures);
+    }
+
+    [Fact]
+    public async Task Retranslate_DownloadPlaceholderChapter_IsRefetchedAndTranslated()
+    {
+        // A chapter recorded only as a download-failure placeholder carries no source text.
+        // Retranslation must re-fetch it instead of giving up, so it does not stay a permanent
+        // placeholder page. A pure text extractor would leave rawChinese empty and skip it.
+        var fetched = new ConcurrentQueue<string>();
+        using var service = new BookService(new StubFetcher(ResumeHtml, fetched), new ResumeTranslator());
+
+        var book = MakeBook(1);
+        var chapters = new List<(int Idx, string Title, string Text)>
+        {
+            (1, "第1章", Placeholder),
+        };
+        service.LastTranslationFailures.Add(1);
+
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-retranslate-placeholder-test-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
+                book, chapters, outPath, checkpointPath: null);
+
+            Assert.Equal(1, resolved);
+            Assert.Equal(0, remaining);
+            Assert.Equal("Translated body of chapter 1.", chapters[0].Text);
+            Assert.Contains("https://fake.test/ch1.html", fetched.ToList());
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public async Task ProcessBook_ResumeRefetchesCheckpointedDownloadPlaceholder()
+    {
+        // Regression: a chapter checkpointed as a download-failure placeholder used to count as
+        // "already done" on resume, so the chapter was never fetched again and stayed lost. The
+        // placeholder must not be treated as completed — the chapter has to be downloaded afresh.
+        string cacheDir = Path.Combine(Path.GetTempPath(),
+            "shuka-resume-test-" + Guid.NewGuid().ToString("N"));
+        var book = MakeBook(3);
+        string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
+
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-resume-test-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            // Pre-seed the checkpoint: ch1 finished, ch2 is the download-failure placeholder.
+            var seeded = new SemaphoreSlim(1, 1);
+            await CheckpointService.SaveChapterAsync(checkpointPath, book.IndexUrl, 0,
+                "第1章", "Translated body of chapter 1.", seeded);
+            await CheckpointService.SaveChapterAsync(checkpointPath, book.IndexUrl, 1,
+                "第2章", Placeholder, seeded);
+
+            var fetched = new ConcurrentQueue<string>();
+            using var service = new BookService(new StubFetcher(ResumeHtml, fetched), new ResumeTranslator());
+
+            await service.ProcessBook(book, outPath, checkpointPath: checkpointPath);
+
+            var urls = fetched.ToList();
+            Assert.DoesNotContain("https://fake.test/ch1.html", urls); // saved chapter not re-fetched
+            Assert.Contains("https://fake.test/ch2.html", urls);       // placeholder re-fetched
+            Assert.NotNull(service.LastChapters);
+            Assert.Equal("Translated body of chapter 2.", service.LastChapters![1].Text);
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
+            CheckpointService.Delete(checkpointPath);
+            if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, recursive: true);
+        }
+    }
+}

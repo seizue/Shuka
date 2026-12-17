@@ -33,6 +33,89 @@ public class BookService : IDisposable
     public static readonly ISiteAdapter[] Adapters =
         [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter()];
 
+    /// <summary>Visible notice prepended to a chapter body whose translation failed, keeping the original text below.</summary>
+    public const string TranslationUnavailableNotice = "[Translation unavailable — original text below]";
+
+    /// <summary>Placeholder stored for a chapter whose HTML could not be fetched after repeated network errors.</summary>
+    public const string ChapterDownloadFailedPlaceholder =
+        "[This chapter could not be downloaded due to repeated network errors. Re-download to try again.]";
+
+    /// <summary>True when a chapter body is the download-failure placeholder.</summary>
+    public static bool IsDownloadFailurePlaceholder(string? text) =>
+        !string.IsNullOrWhiteSpace(text) &&
+        text.StartsWith(ChapterDownloadFailedPlaceholder, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Single source of truth for "this chapter still needs work". A chapter needs attention when
+    /// its body carries the translation-failure notice, is the download-failure placeholder, or —
+    /// when translation was requested — still contains untranslated Chinese. The initial download,
+    /// the retranslate pipeline, and the UI all use this so they can never disagree about what is
+    /// left, which previously let a retranslate report "all retranslated" while chapters were
+    /// still Chinese or still missing.
+    /// </summary>
+    public static bool NeedsRetranslation(string? text, bool translate)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.StartsWith(TranslationUnavailableNotice, StringComparison.Ordinal)) return true;
+        if (text.StartsWith(ChapterDownloadFailedPlaceholder, StringComparison.Ordinal)) return true;
+        return translate && Translator.ContainsUntranslatedChinese(text);
+    }
+
+    /// <summary>
+    /// Recovers the source text to (re)translate from a checkpointed chapter body: strips the
+    /// translation-unavailable notice prefix, and returns empty for the download-failure
+    /// placeholder so the chapter's HTML is fetched again.
+    /// </summary>
+    public static string ExtractSourceTextForRetranslation(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        if (text.StartsWith(ChapterDownloadFailedPlaceholder, StringComparison.Ordinal)) return string.Empty;
+        if (text.StartsWith(TranslationUnavailableNotice, StringComparison.Ordinal))
+            return text[TranslationUnavailableNotice.Length..].TrimStart('\n');
+        return text;
+    }
+
+    /// <summary>
+    /// True when a checkpoint entry is finished work that a resume can skip. The download-failure
+    /// placeholder is deliberately excluded so a resumed download re-fetches that chapter.
+    /// </summary>
+    private static bool IsSavedChapter((string title, string text)? entry) =>
+        entry != null && !IsDownloadFailurePlaceholder(entry.Value.text);
+
+    /// <summary>
+    /// Computes the full set of 1-based chapter numbers that still need work for a retranslate
+    /// run: every checkpointed chapter whose text fails <see cref="NeedsRetranslation"/> (an
+    /// untranslated body, a download-failure placeholder, or leftover Chinese), unioned with the
+    /// item's recorded failures that the checkpoint still shows as unresolved. The retry set is
+    /// therefore never narrower than what the download flagged, so a retranslate can no longer
+    /// report success while chapters remain untranslated or missing.
+    /// </summary>
+    public static List<int> CollectRetranslationFailures(
+        (string title, string text)?[] savedChapters,
+        IEnumerable<int> itemFailures)
+    {
+        var failures = new List<int>();
+        for (int i = 0; i < savedChapters.Length; i++)
+        {
+            if (savedChapters[i] != null && NeedsRetranslation(savedChapters[i]!.Value.text, translate: true))
+                failures.Add(i + 1);
+        }
+
+        foreach (int ch in itemFailures)
+        {
+            if (ch < 1 || ch > savedChapters.Length || failures.Contains(ch)) continue;
+            var entry = savedChapters[ch - 1];
+            // Only retry when the checkpoint still shows it untranslated. A stale entry whose
+            // chapter was already fixed (e.g. a retranslate was killed before the item was
+            // updated) is skipped so we never re-translate a finished chapter.
+            if (entry != null && NeedsRetranslation(entry.Value.text, translate: true))
+                failures.Add(ch);
+        }
+
+        failures.Sort();
+        return failures;
+    }
+
     /// <summary>English-only sources (noveldex.io) should never be translated during download.</summary>
     public static bool ShouldTranslate(string url, bool translate) =>
         translate && !NoveldexAdapter.IsNoveldexUrl(url);
@@ -443,7 +526,12 @@ public class BookService : IDisposable
             int chapterListIdx = chapters.FindIndex(c => c.Idx == chNum);
 
             if (urlIdx < 0 || urlIdx >= book.ChapterUrls.Count || chapterListIdx < 0)
+            {
+                // The chapter is no longer reachable from the saved state — keep it flagged
+                // instead of silently dropping it from the failure set.
+                stillFailed.Add(chNum);
                 continue;
+            }
 
             var chRef = book.ChapterUrls[urlIdx];
             string statusMsg = $"Retranslating ch {chNum} ({f + 1}/{totalToRetry})...";
@@ -451,22 +539,22 @@ public class BookService : IDisposable
             progress?.Report(new ProgressEventArgs { Current = f + 1, Total = totalToRetry, Message = statusMsg });
 
             string existingText = chapters[chapterListIdx].Text;
-            const string Notice = "[Translation unavailable — original text below]\n";
-            string rawChinese = existingText.StartsWith(Notice)
-                ? existingText[Notice.Length..]
-                : existingText;
+            string rawChinese = ExtractSourceTextForRetranslation(existingText);
 
             if (string.IsNullOrWhiteSpace(rawChinese))
             {
                 try
                 {
-                    string html = await _fetcher.FetchAsync(chRef.Url, log: log, ct: ct, forceBypass: book.Adapter.RequiresCfBypass);
+                    // Same 5× retry/backoff policy the download path uses, so a flaky
+                    // connection does not lose the chapter on a single transient failure.
+                    string html = await FetchChapterHtmlAsync(chRef, urlIdx, book.Adapter.RequiresCfBypass, log, ct);
                     var paras = book.Adapter.ExtractChapterText(html);
                     rawChinese = string.Join("\n", paras);
                 }
                 catch (OperationCanceledException) { throw; }
-                catch
+                catch (Exception ex)
                 {
+                    log?.Invoke($"[retranslate ch {chNum} fetch failed: {ex.Message}]");
                     stillFailed.Add(chNum);
                     continue;
                 }
@@ -482,16 +570,31 @@ public class BookService : IDisposable
             string text = "";
             bool success = false;
 
-            try
+            // Mirror the download path's retry policy (5× with exponential backoff; fewer when
+            // already rate-limited) so retranslation survives a weak/intermittent connection
+            // instead of giving up after a single failed attempt.
+            int maxAttempts = _translator.IsRateLimited ? 2 : 5;
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                (chapterTitle, text) = await TranslateChapterOnceAsync(chRef.Title, rawChinese, log, ct);
-                success = true;
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (TranslationFatalException) { throw; }
-            catch (Exception ex)
-            {
-                log?.Invoke($"[retranslate ch {chNum} failed: {ex.Message}]");
+                try
+                {
+                    (chapterTitle, text) = await TranslateChapterOnceAsync(chRef.Title, rawChinese, log, ct);
+                    success = true;
+                    break;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (TranslationFatalException) { throw; }
+                catch (Exception ex)
+                {
+                    if (attempt == maxAttempts)
+                        log?.Invoke($"[retranslate ch {chNum} failed after {maxAttempts} attempts] {ex.Message}");
+                    else
+                    {
+                        int delaySec = Math.Min((int)Math.Pow(2, attempt), 15);
+                        log?.Invoke($"[retranslate retry {attempt}/{maxAttempts} ch {chNum}] waiting {delaySec}s...");
+                        await Task.Delay(delaySec * 1000, ct);
+                    }
+                }
             }
 
             if (success)
@@ -552,7 +655,7 @@ public class BookService : IDisposable
             ? await CheckpointService.LoadAsync(checkpointPath, total)
             : new (string title, string text)?[total];
 
-        int alreadyDone = saved.Count(r => r != null);
+        int alreadyDone = saved.Count(IsSavedChapter);
         if (alreadyDone > 0)
             log?.Invoke($"Resuming from chapter {alreadyDone + 1} of {total} ({alreadyDone} already done)...");
 
@@ -583,14 +686,14 @@ public class BookService : IDisposable
         {
             ct.ThrowIfCancellationRequested();
 
-            // Skip chapters already in the checkpoint
-            if (saved[i] != null)
+            // Skip chapters already in the checkpoint. A download-failure placeholder is not
+            // treated as done — it falls through so the chapter is fetched again.
+            if (IsSavedChapter(saved[i]))
             {
                 string savedTitle = saved[i]!.Value.title;
                 string savedText  = saved[i]!.Value.text;
 
-                if (savedText.StartsWith("[Translation unavailable", StringComparison.OrdinalIgnoreCase) ||
-                    (translate && Translator.ContainsUntranslatedChinese(savedText)))
+                if (NeedsRetranslation(savedText, translate))
                 {
                     LastTranslationFailures.Add(i + 1);
                 }
@@ -647,7 +750,7 @@ public class BookService : IDisposable
             // Start fetching the next not-yet-saved chapter now so its network round-trip
             // overlaps this chapter's translation below.
             int nextToFetch = i + 1;
-            while (nextToFetch < total && saved[nextToFetch] != null) nextToFetch++;
+            while (nextToFetch < total && IsSavedChapter(saved[nextToFetch])) nextToFetch++;
             if (nextToFetch < total)
             {
                 prefetch = FetchChapterHtmlAsync(chapterList[nextToFetch], nextToFetch, book.Adapter.RequiresCfBypass, log, ct);
@@ -713,12 +816,25 @@ public class BookService : IDisposable
 
             if (fetchFailed)
             {
-                // Never silently drop a chapter: keep it as a visible placeholder so the
-                // EPUB is not missing pages, and tell the reader to re-download. The
-                // chapter is deliberately NOT checkpointed so a retry re-fetches it.
+                // Never silently drop a chapter: keep it as a visible placeholder so the EPUB is
+                // not missing pages. In translation mode the placeholder is checkpointed and
+                // recorded as a failure so the retranslate flow can re-fetch and translate it; a
+                // resumed download also re-fetches it, since a placeholder never counts as "done".
                 log?.Invoke($"[Warning] Chapter {i + 1} could not be downloaded after 5 attempts — inserting placeholder.");
-                results.Add((i + 1, ch.Title,
-                    "[This chapter could not be downloaded due to repeated network errors. Re-download to try again.]"));
+                results.Add((i + 1, ch.Title, ChapterDownloadFailedPlaceholder));
+
+                if (translate)
+                {
+                    LastTranslationFailures.Add(i + 1);
+                    if (checkpointPath != null)
+                    {
+                        EnsureCheckpointDirectory(checkpointPath);
+                        await CheckpointService.SaveChapterAsync(
+                            checkpointPath, book.IndexUrl, i, ch.Title, ChapterDownloadFailedPlaceholder,
+                            writeLock, translate, book.ChapterFrom, book.ChapterLimit);
+                    }
+                }
+
                 progress?.Report(new ProgressEventArgs
                 {
                     Current = i + 1,
