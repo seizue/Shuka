@@ -95,6 +95,18 @@ jobs:
             }
           }
 
+          # Order commits inside each section by scope: unscoped first, then the main areas
+          # (android, windows, core), then any other scope alphabetically. This groups all
+          # feat(android) together instead of interleaving them by commit date.
+          $scopeRank = @{ '' = 0; 'android' = 1; 'windows' = 2; 'core' = 3 }
+          function Get-ScopeSortKey([string]$line) {
+            $s = if ($line -match '^-\s*[a-zA-Z]+\(([^)]+)\)!?:') { $Matches[1].ToLowerInvariant() } else { '' }
+            $rank = if ($scopeRank.ContainsKey($s)) { $scopeRank[$s] } else { 99 }
+            return '{0:D2}|{1}|{2}' -f $rank, $s, $line
+          }
+          $features = @($features | Sort-Object { Get-ScopeSortKey $_ })
+          $fixes    = @($fixes    | Sort-Object { Get-ScopeSortKey $_ })
+
           $sections = [System.Collections.Generic.List[string]]::new()
 
           if ($features.Count -gt 0) {
@@ -263,6 +275,18 @@ jobs:
               }
             }
           }
+
+          # Order commits inside each section by scope: unscoped first, then the main areas
+          # (android, windows, core), then any other scope alphabetically. This groups all
+          # feat(android) together instead of interleaving them by commit date.
+          $scopeRank = @{ '' = 0; 'android' = 1; 'windows' = 2; 'core' = 3 }
+          function Get-ScopeSortKey([string]$line) {
+            $s = if ($line -match '^-\s*[a-zA-Z]+\(([^)]+)\)!?:') { $Matches[1].ToLowerInvariant() } else { '' }
+            $rank = if ($scopeRank.ContainsKey($s)) { $scopeRank[$s] } else { 99 }
+            return '{0:D2}|{1}|{2}' -f $rank, $s, $line
+          }
+          $features = @($features | Sort-Object { Get-ScopeSortKey $_ })
+          $fixes    = @($fixes    | Sort-Object { Get-ScopeSortKey $_ })
 
           $sections = [System.Collections.Generic.List[string]]::new()
 
