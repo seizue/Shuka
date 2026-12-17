@@ -19,7 +19,7 @@ public partial class HistoryLoadingSkeleton : ContentView
         }
     }
 
-    private async Task StartShimmerAnimation()
+    private Task StartShimmerAnimation()
     {
         _isAnimating = true;
         
@@ -58,9 +58,11 @@ public partial class HistoryLoadingSkeleton : ContentView
                 await Task.Delay(2000); 
             }
         });
+
+        return Task.CompletedTask;
     }
 
-    private List<Border> GetSkeletonElements(Layout layout)
+    private static List<Border> GetSkeletonElements(Layout layout)
     {
         var elements = new List<Border>();
         
