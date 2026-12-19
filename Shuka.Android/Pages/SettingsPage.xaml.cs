@@ -29,25 +29,19 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 3);
-
-        // Decrypt the BYOK keys before populating the fields that display them.
-        var keysTask = TranslationSettings.LoadKeysAsync();
-
-        // Run animation and data loading concurrently for better performance
         var animationTask = TabTransition.SlideInAsync(RootGrid);
-        var loadTask = Task.Run(async () =>
-        {
-            await keysTask;
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                RefreshRadios(App.CurrentTheme);
-                RefreshDownloadPath();
-                RefreshUpdateSection();
-                RefreshTranslationSection();
-            });
-        });
-        
-        await Task.WhenAll(animationTask, loadTask);
+
+        // Decrypt the BYOK keys off the UI thread while the slide plays, then populate the
+        // fields only after the slide finishes. Refreshing the controls (radios, update status,
+        // translation section) while the animation ran competed for the UI thread and made the
+        // Settings transition visibly stutter.
+        await TranslationSettings.LoadKeysAsync();
+        await animationTask;
+
+        RefreshRadios(App.CurrentTheme);
+        RefreshDownloadPath();
+        RefreshUpdateSection();
+        RefreshTranslationSection();
     }
 
     private async Task AnimateIn()

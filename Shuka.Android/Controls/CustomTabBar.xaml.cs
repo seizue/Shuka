@@ -1,19 +1,45 @@
 namespace Shuka.Android.Controls;
 
 /// <summary>
-/// Custom pill-style tab bar. Each tab page creates its own instance.
-/// All instances share ActiveIndex via a static so they stay in sync.
+/// Custom pill-style tab bar. A single instance is inflated into the DecorView by
+/// MainActivity so it stays above all pages. All instances share ActiveIndex via a
+/// static so they stay in sync.
+///
+/// The active-tab highlight is a single capsule (<c>ActivePill</c>) that slides between
+/// the four columns when the tab changes — matching Mochy-Music's bottom bar motion —
+/// instead of each tab flashing its own background.
 /// </summary>
 public partial class CustomTabBar : Grid
 {
+    /// <summary>Duration of the highlight slide, kept in step with the page slide.</summary>
+    private const uint SlideMs = 250;
+
+    /// <summary>Tint opacity of the bar when a frosted backdrop sits behind it.</summary>
+    private const float FrostedBarOpacity = 0.6f;
+
+    /// <summary>Tint opacity of the bar when there is no backdrop blur (pre-Android 12).</summary>
+    private const float SolidBarOpacity = 0.99f;
+
+    /// <summary>Opacity of the theme-coloured rim drawn around the bar.</summary>
+    private const float RimOpacity = 0.85f;
+
+    /// <summary>
+    /// True when MainActivity renders a real backdrop blur behind the bar (Android 12+).
+    /// The bar then tints lighter so the glass effect reads; otherwise it stays near-solid.
+    /// </summary>
+    public static bool BackdropBlurAvailable { get; set; }
+
     public static int ActiveIndex { get; private set; } = 0;
     private static readonly List<WeakReference<CustomTabBar>> _all = [];
+
+    private PillLayoutListener? _layoutListener;
 
     public CustomTabBar()
     {
         InitializeComponent();
         _all.Add(new WeakReference<CustomTabBar>(this));
         Unloaded += (_, _) => _all.RemoveAll(r => !r.TryGetTarget(out _));
+        SizeChanged += (_, _) => UpdateIndicator(animate: false);
         ApplyColors();
     }
 
@@ -21,22 +47,40 @@ public partial class CustomTabBar : Grid
 
     public static void SetActive(int index)
     {
+        bool changed = index != ActiveIndex;
         ActiveIndex = index;
         foreach (var wr in _all.ToList())
             if (wr.TryGetTarget(out var bar))
-                bar.ApplyColors();
+                bar.ApplyColors(animate: changed);
     }
 
     public static void RefreshAll()
     {
         foreach (var wr in _all.ToList())
             if (wr.TryGetTarget(out var bar))
-                MainThread.BeginInvokeOnMainThread(bar.ApplyColors);
+                MainThread.BeginInvokeOnMainThread(() => bar.ApplyColors());
     }
 
     // ── Instance ──────────────────────────────────────────────────────────────
 
-    public void ApplyColors()
+    protected override void OnHandlerChanged()
+    {
+        base.OnHandlerChanged();
+
+        // This control is hosted directly in the Android DecorView (not inside a MAUI
+        // layout tree), so MAUI's own SizeChanged can be unreliable. Watch the native
+        // view's layout instead to (re)position the capsule once its width is known.
+        if (Handler?.PlatformView is global::Android.Views.View pv && _layoutListener == null)
+        {
+            _layoutListener = new PillLayoutListener(this);
+            pv.AddOnLayoutChangeListener(_layoutListener);
+        }
+
+        ApplyColors();
+        UpdateIndicator(animate: false);
+    }
+
+    private void ApplyColors(bool animate = false)
     {
         var res = Application.Current?.Resources;
         if (res == null) return;
@@ -45,23 +89,96 @@ public partial class CustomTabBar : Grid
         Color accentBg = res.TryGetValue("AccentContainer",  out var ab) ? (Color)ab : Colors.Transparent;
         Color muted    = res.TryGetValue("NavBarUnselected", out var m)  ? (Color)m  : Colors.Gray;
         Color bg       = res.TryGetValue("NavBar",           out var nb) ? (Color)nb : Colors.Black;
+        Color stroke   = res.TryGetValue("Stroke",           out var st) ? (Color)st : Colors.Transparent;
 
-        BarBg.BackgroundColor = bg;
+        // Solid theme tint. Where MainActivity renders a frosted backdrop behind the bar
+        // the tint is lighter so the blur shows through; otherwise it stays near-solid.
+        float opacity = BackdropBlurAvailable ? FrostedBarOpacity : SolidBarOpacity;
+        BarBg.Background = new SolidColorBrush(bg.WithAlpha(opacity));
 
-        // Use named fields directly — avoids any array-index offset issues
-        SetTab(PillHome,      IconHome,      LabelHome,      0, accent, accentBg, muted);
-        SetTab(PillDownloads, IconDownloads, LabelDownloads, 1, accent, accentBg, muted);
-        SetTab(PillHistory,   IconHistory,   LabelHistory,   2, accent, accentBg, muted);
-        SetTab(PillSettings,  IconSettings,  LabelSettings,  3, accent, accentBg, muted);
+        // Theme-aware rim so the floating bar reads as a distinct surface on every theme.
+        BarBg.Stroke = new SolidColorBrush(stroke.WithAlpha(RimOpacity));
+        BarBg.StrokeThickness = 1;
+
+        ActivePill.BackgroundColor = accentBg;
+
+        // The bar is icon-only; the highlight is the sliding capsule.
+        SetTab(IconHome,      0, accent, muted);
+        SetTab(IconDownloads, 1, accent, muted);
+        SetTab(IconHistory,   2, accent, muted);
+        SetTab(IconSettings,  3, accent, muted);
+
+        UpdateIndicator(animate);
     }
 
-    private static void SetTab(Border pill, Label icon, Label label,
-        int tabIndex, Color accent, Color accentBg, Color muted)
+    private static void SetTab(Label icon, int tabIndex, Color accent, Color muted)
     {
         bool active = tabIndex == ActiveIndex;
-        pill.BackgroundColor = active ? accentBg : Colors.Transparent;
-        icon.TextColor       = active ? accent   : muted;
-        label.TextColor      = active ? accent   : muted;
+        icon.TextColor = active ? accent : muted;
+    }
+
+    /// <summary>
+    /// Moves the highlight capsule to the centre of the active column. The capsule lives in
+    /// the icon row, so its vertical position is already correct — only X animates.
+    /// </summary>
+    private void UpdateIndicator(bool animate)
+    {
+        // Measure the visible (inset) bar interior, not the outer grid, so the capsule
+        // centres within the floating pill rather than the full screen width.
+        double widthDip = BarInner.Width;
+
+        // Fall back to BarInner's native platform view width (px) when MAUI hasn't sized
+        // it — this control lives outside the page layout tree.
+        if (widthDip <= 0 &&
+            BarInner.Handler?.PlatformView is global::Android.Views.View pv && pv.Width > 0)
+        {
+            float density = (float)DeviceDisplay.Current.MainDisplayInfo.Density;
+            if (density <= 0) density = 1f;
+            widthDip = pv.Width / density;
+        }
+
+        if (widthDip <= 0) return;
+
+        // The icons are laid out inside BarInner's horizontal padding, so measure that
+        // interior — otherwise the capsule drifts off the icon toward the outer columns.
+        double usable = widthDip - BarInner.Padding.HorizontalThickness;
+        if (usable <= 0) return;
+
+        double colWidth = usable / 4.0;
+
+        // Size the capsule to the icon with a comfortable, even gap each side so it stays
+        // clear of the bar's rounded ends (this is what read as "uneven" before).
+        double pillW = Math.Clamp(colWidth - 14, 54, 82);
+        ActivePill.WidthRequest = pillW;
+
+        // BarInner centres each icon in its column; place the capsule on the same centre.
+        double targetX = ActiveIndex * colWidth + (colWidth - pillW) / 2.0;
+
+        if (animate)
+        {
+            ActivePill.TranslateToAsync(targetX, 0, SlideMs, Easing.CubicOut);
+        }
+        else
+        {
+            ActivePill.CancelAnimations();
+            ActivePill.TranslationX = targetX;
+            ActivePill.TranslationY = 0;
+        }
+    }
+
+    /// <summary>Repositions the capsule when the native bar's size (thus its column width) changes.</summary>
+    private sealed class PillLayoutListener : Java.Lang.Object, global::Android.Views.View.IOnLayoutChangeListener
+    {
+        private readonly CustomTabBar _bar;
+        public PillLayoutListener(CustomTabBar bar) => _bar = bar;
+
+        public void OnLayoutChange(global::Android.Views.View? v,
+            int left, int top, int right, int bottom,
+            int oldLeft, int oldTop, int oldRight, int oldBottom)
+        {
+            if (right - left != oldRight - oldLeft)
+                _bar.UpdateIndicator(animate: false);
+        }
     }
 
     // ── Taps ──────────────────────────────────────────────────────────────────
@@ -81,10 +198,9 @@ public partial class CustomTabBar : Grid
     private static async Task NavigateTo(string route, int index)
     {
         if (ActiveIndex == index) return;
-        // Update the highlight immediately on tap — no waiting for OnAppearing.
-        // SetActive only updates CustomTabBar.ActiveIndex (visual highlight).
-        // AppShell.LastTabIndex / ActiveTabIndex are updated by OnShellNavigating
-        // which fires from GoToAsync, so the slide direction is still correct.
+        // Update the highlight immediately on tap — it slides over while the page
+        // content slides in via each page's TabTransition. AppShell.LastTabIndex /
+        // ActiveTabIndex are updated by OnShellNavigating from GoToAsync.
         SetActive(index);
         // animate: false — suppress Shell's native fragment transition so it
         // doesn't bounce/slide the header independently of our custom TabTransition

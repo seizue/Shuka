@@ -48,14 +48,19 @@ public partial class DownloadsPage : ContentPage
     {
         base.OnAppearing();
         _isVisible = true;
-        SubscribeDownloadEvents();
         MainActivity.Instance?.SetTabBarVisible(true);
 
+        // Prepare and start the slide before any list work so the transition begins on the
+        // next frame. Doing the refresh first left the page invisible (XAML Opacity="0") while
+        // the main thread churned, which is what made Home → Downloads feel laggy.
+        TabTransition.Prepare(RootGrid, myTabIndex: 1);
+        var slideTask = TabTransition.SlideInAsync(RootGrid);
+
+        SubscribeDownloadEvents();
         UpdateCategorySelectorUI(_activeCategory);
         RefreshUI(immediate: true);
 
-        TabTransition.Prepare(RootGrid, myTabIndex: 1);
-        await TabTransition.SlideInAsync(RootGrid);
+        await slideTask;
 
         // Check if navigated from CF notification — show the loading verification overlay
         // immediately so the user gets instant feedback while the challenge page loads.

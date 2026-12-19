@@ -2,103 +2,82 @@
 <Grid xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
       x:Class="Shuka.Android.Controls.CustomTabBar"
-      ColumnDefinitions="*,*,*,*"
-      HeightRequest="72"
-      VerticalOptions="End">
+      HeightRequest="80"
+      VerticalOptions="End"
+      InputTransparent="True"
+      CascadeInputTransparent="False">
 
-    <!-- Background bar -->
-    <BoxView Grid.ColumnSpan="4"
-             x:Name="BarBg"
-             BackgroundColor="{DynamicResource NavBar}"
-             HorizontalOptions="Fill"
-             VerticalOptions="Fill" />
+    <!-- Floating bar. The side margins pull both ends in so the bar reads narrower and its
+         rounded ends line up evenly with the capsule highlight (Mochy-Music style). The
+         background is a translucent theme colour (see ApplyColors); MainActivity places a
+         blurred backdrop of the page content behind the bar so it reads as frosted glass. -->
+    <Grid x:Name="BarRoot"
+          Margin="30,8,30,8"
+          InputTransparent="True"
+          CascadeInputTransparent="False">
 
-    <!-- Home -->
-    <Grid Grid.Column="0" RowDefinitions="Auto,Auto"
-          HorizontalOptions="Center" VerticalOptions="Center"
-          Padding="0,8,0,8">
-        <Border x:Name="PillHome" Grid.Row="0"
-                StrokeThickness="0"
-                StrokeShape="RoundRectangle 20"
-                Padding="20,6"
-                HorizontalOptions="Center"
-                BackgroundColor="Transparent">
-            <Label x:Name="IconHome" Text="&#xE88A;"
-                   FontFamily="{DynamicResource IconFont}"
-                   FontSize="22" HorizontalOptions="Center" />
-        </Border>
-        <Label x:Name="LabelHome" Grid.Row="1"
-               Text="Home" FontSize="10" FontAttributes="Bold"
-               HorizontalOptions="Center" Margin="0,1,0,0" />
-        <Grid.GestureRecognizers>
-            <TapGestureRecognizer Tapped="OnHomeTapped" />
-        </Grid.GestureRecognizers>
-    </Grid>
+        <!-- Tint layer only. Kept childless so the frosted backdrop is never confused with
+             the icons above it. The stroke is the theme rim (set in ApplyColors). -->
+        <Border x:Name="BarBg"
+                StrokeThickness="1"
+                Stroke="{DynamicResource Stroke}"
+                StrokeShape="RoundRectangle 28"
+                InputTransparent="True"
+                BackgroundColor="{DynamicResource NavBar}" />
 
-    <!-- Downloads -->
-    <Grid Grid.Column="1" RowDefinitions="Auto,Auto"
-          HorizontalOptions="Center" VerticalOptions="Center"
-          Padding="0,8,0,8">
-        <Border x:Name="PillDownloads" Grid.Row="0"
-                StrokeThickness="0"
-                StrokeShape="RoundRectangle 20"
-                Padding="20,6"
-                HorizontalOptions="Center"
-                BackgroundColor="Transparent">
-            <Label x:Name="IconDownloads" Text="&#xF090;"
-                   FontFamily="{DynamicResource IconFont}"
-                   FontSize="22" HorizontalOptions="Center" />
-        </Border>
-        <Label x:Name="LabelDownloads" Grid.Row="1"
-               Text="Downloads" FontSize="10" FontAttributes="Bold"
-               HorizontalOptions="Center" Margin="0,1,0,0" />
-        <Grid.GestureRecognizers>
-            <TapGestureRecognizer Tapped="OnDownloadsTapped" />
-        </Grid.GestureRecognizers>
-    </Grid>
+        <!-- Content layer: the highlight capsule, the icons and the tap targets (kept crisp). -->
+        <Grid x:Name="BarInner" Padding="6,0" ColumnDefinitions="*,*,*,*">
 
-    <!-- History -->
-    <Grid Grid.Column="2" RowDefinitions="Auto,Auto"
-          HorizontalOptions="Center" VerticalOptions="Center"
-          Padding="0,8,0,8">
-        <Border x:Name="PillHistory" Grid.Row="0"
-                StrokeThickness="0"
-                StrokeShape="RoundRectangle 20"
-                Padding="20,6"
-                HorizontalOptions="Center"
-                BackgroundColor="Transparent">
-            <Label x:Name="IconHistory" Text="&#xE889;"
-                   FontFamily="{DynamicResource IconFont}"
-                   FontSize="22" HorizontalOptions="Center" />
-        </Border>
-        <Label x:Name="LabelHistory" Grid.Row="1"
-               Text="History" FontSize="10" FontAttributes="Bold"
-               HorizontalOptions="Center" Margin="0,1,0,0" />
-        <Grid.GestureRecognizers>
-            <TapGestureRecognizer Tapped="OnHistoryTapped" />
-        </Grid.GestureRecognizers>
-    </Grid>
+            <!-- Sliding active-tab highlight. Sits in the bar, vertically centred on the
+                 icons by construction; only its X is animated as it glides between columns. -->
+            <Border x:Name="ActivePill"
+                    Grid.ColumnSpan="4"
+                    StrokeThickness="0"
+                    StrokeShape="RoundRectangle 23"
+                    HorizontalOptions="Start"
+                    VerticalOptions="Center"
+                    WidthRequest="68"
+                    HeightRequest="46"
+                    InputTransparent="True"
+                    BackgroundColor="Transparent" />
 
-    <!-- Settings -->
-    <Grid Grid.Column="3" RowDefinitions="Auto,Auto"
-          HorizontalOptions="Center" VerticalOptions="Center"
-          Padding="0,8,0,8">
-        <Border x:Name="PillSettings" Grid.Row="0"
-                StrokeThickness="0"
-                StrokeShape="RoundRectangle 20"
-                Padding="20,6"
-                HorizontalOptions="Center"
-                BackgroundColor="Transparent">
-            <Label x:Name="IconSettings" Text="&#xE429;"
-                   FontFamily="{DynamicResource IconFont}"
-                   FontSize="22" HorizontalOptions="Center" />
-        </Border>
-        <Label x:Name="LabelSettings" Grid.Row="1"
-               Text="Settings" FontSize="10" FontAttributes="Bold"
-               HorizontalOptions="Center" Margin="0,1,0,0" />
-        <Grid.GestureRecognizers>
-            <TapGestureRecognizer Tapped="OnSettingsTapped" />
-        </Grid.GestureRecognizers>
+            <!-- Icons -->
+            <Label x:Name="IconHome" Grid.Column="0" Text="&#xE88A;"
+                   FontFamily="{DynamicResource IconFont}" FontSize="28"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+            <Label x:Name="IconDownloads" Grid.Column="1" Text="&#xF090;"
+                   FontFamily="{DynamicResource IconFont}" FontSize="28"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+            <Label x:Name="IconHistory" Grid.Column="2" Text="&#xE889;"
+                   FontFamily="{DynamicResource IconFont}" FontSize="28"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+            <Label x:Name="IconSettings" Grid.Column="3" Text="&#xE429;"
+                   FontFamily="{DynamicResource IconFont}" FontSize="28"
+                   HorizontalOptions="Center" VerticalOptions="Center" />
+
+            <!-- Tap targets: one transparent overlay per column -->
+            <Grid Grid.Column="0" BackgroundColor="Transparent">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnHomeTapped" />
+                </Grid.GestureRecognizers>
+            </Grid>
+            <Grid Grid.Column="1" BackgroundColor="Transparent">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnDownloadsTapped" />
+                </Grid.GestureRecognizers>
+            </Grid>
+            <Grid Grid.Column="2" BackgroundColor="Transparent">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnHistoryTapped" />
+                </Grid.GestureRecognizers>
+            </Grid>
+            <Grid Grid.Column="3" BackgroundColor="Transparent">
+                <Grid.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnSettingsTapped" />
+                </Grid.GestureRecognizers>
+            </Grid>
+
+        </Grid>
     </Grid>
 
 </Grid>

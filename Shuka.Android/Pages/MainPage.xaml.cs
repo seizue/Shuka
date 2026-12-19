@@ -26,6 +26,7 @@ public partial class MainPage : ContentPage
     private readonly DiscoverSourcesController _sourcesController;
     private readonly DiscoverSearchController _searchController;
     private bool _discoverBuilt;
+    private bool _tabInitialized;
 
     // Internal UI accessors for DiscoverSourcesController & DiscoverSearchController
     internal VerticalStackLayout UiDiscoverSourceList => DiscoverSourceList;
@@ -219,6 +220,9 @@ public partial class MainPage : ContentPage
 
     private void SetActiveTab(bool download)
     {
+        bool wasOnDownload = DownloadPanel.IsVisible;
+        bool switched = _tabInitialized && wasOnDownload != download;
+
         DownloadPanel.IsVisible = download;
         DiscoverPanel.IsVisible = !download;
         if (!download)
@@ -232,6 +236,44 @@ public partial class MainPage : ContentPage
         TabDownloadBar.Color = download ? accent : Colors.Transparent;
         TabDiscoverLabel.TextColor = download ? textMuted : textPrimary;
         TabDiscoverBar.Color = download ? Colors.Transparent : accent;
+
+        if (switched)
+            _ = AnimatePanelSwitchAsync(download);
+        else
+            _tabInitialized = true;
+    }
+
+    /// <summary>
+    /// Slides the incoming Download/Discover panel in so the in-page tab switch matches the
+    /// sliding transitions used between the bottom-nav tabs instead of snapping instantly.
+    /// </summary>
+    private async Task AnimatePanelSwitchAsync(bool download)
+    {
+        var incoming = download ? (View)DownloadPanel : DiscoverPanel;
+
+        // Download sits to the left of Discover, so the incoming panel travels in from its side.
+        const double travel = 60;
+        double from = download ? -travel : travel;
+
+        try
+        {
+            incoming.CancelAnimations();
+            incoming.Opacity = 0;
+            incoming.TranslationX = from;
+
+            await Task.WhenAll(
+                incoming.TranslateToAsync(0, 0, TabTransition.SlideDurationMs, Easing.CubicOut),
+                incoming.FadeToAsync(1.0, TabTransition.SlideDurationMs, Easing.CubicOut));
+        }
+        catch
+        {
+            // Ignore animation failures (e.g. view detached mid-slide).
+        }
+        finally
+        {
+            incoming.Opacity = 1.0;
+            incoming.TranslationX = 0;
+        }
     }
 
     private void UpdateDiscoverBottomInset()

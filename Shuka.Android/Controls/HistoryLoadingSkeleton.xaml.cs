@@ -22,44 +22,54 @@ public partial class HistoryLoadingSkeleton : ContentView
     private Task StartShimmerAnimation()
     {
         _isAnimating = true;
-        
+
         // Get all skeleton elements
         var skeletonElements = GetSkeletonElements(SkeletonContainer);
-        
-        // Start continuous shimmer animation
+
+        // Start a continuous shimmer: every placeholder fades down and back up together,
+        // so the whole skeleton pulses as one uniform sweep instead of each block drifting
+        // in and out of phase with the others.
         _ = Task.Run(async () =>
         {
             while (_isAnimating && Parent != null)
             {
-                foreach (var element in skeletonElements)
-                {
-                    if (!_isAnimating) break;
+                await AnimatePulseAsync(skeletonElements, 0.4);
+                if (!_isAnimating) break;
+                await AnimatePulseAsync(skeletonElements, 1.0);
 
-                    MainThread.BeginInvokeOnMainThread(async () =>
-                    {
-                        if (element.Parent != null && _isAnimating)
-                        {
-                            try
-                            {
-                                await element.FadeToAsync(0.3, 800, Easing.SinInOut);
-                                if (_isAnimating && element.Parent != null)
-                                {
-                                    await element.FadeToAsync(1.0, 800, Easing.SinInOut);
-                                }
-                            }
-                            catch { }
-                        }
-                    });
-                    
-                    await Task.Delay(150); // Stagger the shimmer effect
-                }
-                
-                // Allow the current cycle of staggered animations to complete before restarting
-                await Task.Delay(2000); 
+                if (!_isAnimating) break;
+                await Task.Delay(600); // brief hold between sweeps
             }
         });
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Fades every live skeleton block to <paramref name="opacity"/> in lockstep and waits for
+    /// the whole set to finish, keeping the pulse uniform.
+    /// </summary>
+    private static async Task AnimatePulseAsync(List<Border> elements, double opacity)
+    {
+        try
+        {
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                var animations = new List<Task>(elements.Count);
+                foreach (var element in elements)
+                {
+                    if (element.Parent != null)
+                        animations.Add(element.FadeToAsync(opacity, 700, Easing.SinInOut));
+                }
+
+                if (animations.Count > 0)
+                    await Task.WhenAll(animations);
+            });
+        }
+        catch
+        {
+            // Ignore animation failures (e.g. a block detached mid-sweep).
+        }
     }
 
     private static List<Border> GetSkeletonElements(Layout layout)

@@ -502,6 +502,7 @@ public class MainActivity : MauiAppCompatActivity
     }
 
     private global::Android.Views.View? _persistentTabBar;
+    private Platforms.TabBarBackdropView? _tabBarBackdrop;
 
     /// <summary>
     /// Show or hide the persistent tab bar overlay.
@@ -511,10 +512,13 @@ public class MainActivity : MauiAppCompatActivity
     {
         MainThread.BeginInvokeOnMainThread(() =>
         {
+            var state = visible
+                ? global::Android.Views.ViewStates.Visible
+                : global::Android.Views.ViewStates.Gone;
             if (_persistentTabBar != null)
-                _persistentTabBar.Visibility = visible
-                    ? global::Android.Views.ViewStates.Visible
-                    : global::Android.Views.ViewStates.Gone;
+                _persistentTabBar.Visibility = state;
+            if (_tabBarBackdrop != null)
+                _tabBarBackdrop.Visibility = state;
         });
     }
 
@@ -535,13 +539,53 @@ public class MainActivity : MauiAppCompatActivity
                                   ?.Handler?.MauiContext);
             if (mauiContext == null) return;
 
+            float density  = Resources!.DisplayMetrics!.Density;
+            int   tabBarPx = (int)(80 * density);
+            _persistentTabBarHeightPx = tabBarPx;
+
+            // How far the floating bar is inset from its 80dp slot (matches BarRoot's
+            // Margin="30,8,30,8" in CustomTabBar.xaml) and its corner radius.
+            int  sidePadPx = (int)(30 * density);
+            int  vertPadPx = (int)(8 * density);
+            const float cornerDip = 28f;
+
+            // Frosted glass: a real blur of whatever the page renders behind the bar.
+            // GPU blur needs Android 12+. Tell the bar before it inflates so it picks the
+            // lighter glass tint; otherwise it keeps its near-solid fallback tint.
+            bool frosted = OperatingSystem.IsAndroidVersionAtLeast(31);
+            Controls.CustomTabBar.BackdropBlurAvailable = frosted;
+
             var tabBar = new Controls.CustomTabBar();
             var nativeTabBar = tabBar.ToPlatform(mauiContext);
             _persistentTabBar = nativeTabBar;
 
-            float density  = Resources!.DisplayMetrics!.Density;
-            int   tabBarPx = (int)(72 * density);
-            _persistentTabBarHeightPx = tabBarPx;
+            if (frosted)
+            {
+                var sources = new List<global::Android.Views.View>();
+                for (int i = 0; i < decorContent.ChildCount; i++)
+                    if (decorContent.GetChildAt(i) is { } child)
+                        sources.Add(child);
+
+                var backdrop = new Platforms.TabBarBackdropView(this, blurRadiusDip: 20f, cornerRadiusDip: cornerDip);
+                backdrop.SetSources(sources);
+
+                // Match the *visible* pill, not the 80dp slot: BarRoot is inset 8dp top/bottom
+                // (Margin="20,8,20,8"), so the glass is 64dp tall and floats 8dp above the nav bar.
+                int glassHeightPx = tabBarPx - (vertPadPx * 2);
+
+                var blurLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MatchParent, glassHeightPx, GravityFlags.Bottom)
+                {
+                    LeftMargin   = sidePadPx,
+                    RightMargin  = sidePadPx,
+                    BottomMargin = vertPadPx,
+                };
+                decorContent.AddView(backdrop, blurLp);
+                _tabBarBackdrop = backdrop;
+
+                ViewCompat.SetOnApplyWindowInsetsListener(backdrop,
+                    new WindowInsetsCallback(this, blurLp, backdrop, glassHeightPx, vertPadPx));
+            }
 
             var lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MatchParent,
@@ -562,14 +606,16 @@ public class MainActivity : MauiAppCompatActivity
         private readonly MainActivity _activity;
         private readonly FrameLayout.LayoutParams _lp;
         private readonly global::Android.Views.View _view;
-        private readonly int _tabBarPx;
+        private readonly int _heightPx;
+        private readonly int _extraBottomPx;
 
-        public WindowInsetsCallback(MainActivity activity, FrameLayout.LayoutParams lp, global::Android.Views.View view, int tabBarPx)
+        public WindowInsetsCallback(MainActivity activity, FrameLayout.LayoutParams lp, global::Android.Views.View view, int heightPx, int extraBottomPx = 0)
         {
-            _activity = activity;
-            _lp       = lp;
-            _view     = view;
-            _tabBarPx = tabBarPx;
+            _activity     = activity;
+            _lp           = lp;
+            _view         = view;
+            _heightPx     = heightPx;
+            _extraBottomPx = extraBottomPx;
         }
 
         public AndroidX.Core.View.WindowInsetsCompat? OnApplyWindowInsets(
@@ -582,9 +628,9 @@ public class MainActivity : MauiAppCompatActivity
             int navBarHeight = navInsets?.Bottom ?? 0;
             _activity._systemNavBarInsetPx = navBarHeight;
 
-            // Sit the tab bar just above the system navigation bar
-            _lp.BottomMargin       = navBarHeight;
-            _lp.Height             = _tabBarPx;
+            // Sit the tab bar (or its glass backdrop) just above the system navigation bar
+            _lp.BottomMargin       = navBarHeight + _extraBottomPx;
+            _lp.Height             = _heightPx;
             _view.LayoutParameters = _lp;
 
             return insets;

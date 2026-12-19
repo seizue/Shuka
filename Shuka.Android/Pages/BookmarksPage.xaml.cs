@@ -104,7 +104,7 @@ public partial class BookmarksPage : ContentPage
         BuildFilterChips();
     }
 
-    protected override void OnAppearing()
+    protected override async void OnAppearing()
     {
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(true);
@@ -113,8 +113,20 @@ public partial class BookmarksPage : ContentPage
         long currentVersion = BookmarkService.Instance.MutationVersion;
         if (!_hasLoadedOnce || currentVersion != _loadedMutationVersion)
         {
-            BuildFilterChips();   // refresh source chips in case bookmarks changed
-            BuildBookmarksList();
+            // Yield one frame so the Shell push transition starts before we build the source
+            // chips and the card list on the UI thread. Building inline on the first appearance
+            // stalled the transition; deferred by a single message-loop turn it stays smooth.
+            await Task.Yield();
+
+            try
+            {
+                BuildFilterChips();   // refresh source chips in case bookmarks changed
+                BuildBookmarksList();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[BookmarksPage] OnAppearing build error: {ex.Message}");
+            }
         }
     }
 

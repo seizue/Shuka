@@ -4,6 +4,12 @@ namespace Shuka.Android.Behaviors;
 /// Plays a directional slide-in animation on the page content when switching tabs.
 /// The tab bar and header are NOT animated — only the content view slides.
 ///
+/// The motion mirrors Mochy-Music's tab transition (Jetpack Compose):
+///   enter = fadeIn(tween(250)) + slideInHorizontally { it / 2 }
+/// i.e. the incoming page slides in from the side by roughly half the screen while it fades
+/// up, over a gentle CubicOut settle. Shell only ever attaches the incoming page, so the
+/// page slides in over the page background (the classic single-page slide).
+///
 /// Usage in OnAppearing:
 ///
 ///   protected override async void OnAppearing()
@@ -17,7 +23,10 @@ namespace Shuka.Android.Behaviors;
 /// </summary>
 public static class TabTransition
 {
-    private static int _targetIndex     = 0;
+    /// <summary>Shared slide duration so every tab switch (and matching motion) keeps the same cadence.</summary>
+    public const uint SlideDurationMs = 250;
+
+    private static int  _targetIndex   = 0;
     private static bool _goingRight    = true;
     private static bool _shouldAnimate = false;
 
@@ -38,6 +47,24 @@ public static class TabTransition
     public static void SetTargetIndex(int index)
     {
         _targetIndex = index;
+    }
+
+    /// <summary>
+    /// Lateral travel for the slide — roughly half the screen width, matching Mochy's
+    /// slideInHorizontally { it / 2 } so the motion reads the same on phones and tablets.
+    /// </summary>
+    private static double SlideDistance()
+    {
+        try
+        {
+            var info = DeviceDisplay.Current.MainDisplayInfo;
+            double widthDp = info.Width / info.Density;
+            return Math.Clamp(widthDp * 0.5, 220, 520);
+        }
+        catch
+        {
+            return 240;
+        }
     }
 
     /// <summary>
@@ -65,6 +92,7 @@ public static class TabTransition
             _shouldAnimate = false;
             contentView.Opacity = 0;
             contentView.TranslationX = 0;
+            contentView.Scale = 1.0;
             return;
         }
 
@@ -83,14 +111,16 @@ public static class TabTransition
         _goingRight    = to > from;
         _shouldAnimate = true;
 
-        // Apply starting states synchronously to prevent layout flashing
+        // Apply the starting state synchronously to prevent layout flashing. Slide from the
+        // direction of travel and start faded out, so the page slides in as it fades up.
         contentView.Opacity      = 0;
-        contentView.TranslationX = _goingRight ? 180 : -180; // Premium lateral slide distance
-        contentView.Scale        = 1.0;                      // Keep scale static for a pure sliding transition
+        contentView.TranslationX = _goingRight ? SlideDistance() : -SlideDistance();
+        contentView.Scale        = 1.0;
     }
 
     /// <summary>
-    /// Animates the view into place with a premium fast-fade and smooth-slide.
+    /// Animates the view into place: a half-width horizontal slide paired with a fade at the
+    /// same duration and easing, so it reads as one continuous glide (Mochy's tab transition).
     /// </summary>
     public static async Task SlideInAsync(View contentView)
     {
@@ -98,19 +128,19 @@ public static class TabTransition
 
         try
         {
-            // Wait one brief frame to allow the renderer to process the initial state
+            // Wait one brief frame to allow the renderer to process the initial state.
             await Task.Delay(16);
 
-            // Native feel: fast fade (140ms) to feel solid, paired with a smooth cubic deceleration slide (220ms)
             await Task.WhenAll(
-                contentView.TranslateToAsync(0, 0, 220, Easing.CubicOut),
-                contentView.FadeToAsync(1.0, 140, Easing.Linear)
+                contentView.TranslateToAsync(0, 0, SlideDurationMs, Easing.CubicOut),
+                contentView.FadeToAsync(1.0, SlideDurationMs, Easing.CubicOut)
             );
         }
         finally
         {
             contentView.Opacity = 1.0;
             contentView.TranslationX = 0;
+            contentView.Scale = 1.0;
         }
     }
 }
