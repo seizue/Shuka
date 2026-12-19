@@ -19,6 +19,9 @@ public class ShubaBrowse : IBrowsableAdapter
     public string IconGlyph        => "\uE894"; // language (globe)
     public bool   RequiresCfBypass => true;
 
+    /// <summary>Ranking pages always contain exactly this many entries.</summary>
+    private const int PageSize = 50;
+
     public string HomeUrl => "https://www.69shuba.com/novels/monthvisit_0_0_1.htm";
 
     public string GetRecentUrl(int page = 1) =>
@@ -30,18 +33,21 @@ public class ShubaBrowse : IBrowsableAdapter
     public string GetSearchUrl(string query, int page = 1) =>
         $"https://www.69shuba.com/search.htm?searchkey={Uri.EscapeDataString(query)}&page={page}";
 
+    // Category codes are the site's /novels/monthvisit_{cat}_0_{page}.htm ids:
+    // 1 玄幻魔法 2 修真武侠 3 言情小说 4 历史军事 5 游戏竞技 6 科幻空间
+    // 7 悬疑惊悚 8 同人小说 9 都市小说 10 官场职场 11 穿越时空 12 青春校园
     public IReadOnlyList<SourceFilter>? Filters => new SourceFilter[]
     {
         new("Monthly Rankings",     page => $"https://www.69shuba.com/novels/monthvisit_0_0_{page}.htm"),
-        new("Romance",              page => $"https://www.69shuba.com/novels/monthvisit_3_0_{page}.htm"),
-        new("Cultivation & Wuxia",  page => $"https://www.69shuba.com/novels/monthvisit_2_0_{page}.htm"),
         new("Fantasy",              page => $"https://www.69shuba.com/novels/monthvisit_1_0_{page}.htm"),
-        new("Urban",                page => $"https://www.69shuba.com/novels/monthvisit_4_0_{page}.htm"),
-        new("Sci-Fi",               page => $"https://www.69shuba.com/novels/monthvisit_7_0_{page}.htm"),
-        new("History & Military",   page => $"https://www.69shuba.com/novels/monthvisit_5_0_{page}.htm"),
-        new("Gaming & Sports",      page => $"https://www.69shuba.com/novels/monthvisit_6_0_{page}.htm"),
-        new("Mystery & Horror",     page => $"https://www.69shuba.com/novels/monthvisit_8_0_{page}.htm"),
-        new("Fanfiction",           page => $"https://www.69shuba.com/novels/monthvisit_9_0_{page}.htm"),
+        new("Cultivation & Wuxia",  page => $"https://www.69shuba.com/novels/monthvisit_2_0_{page}.htm"),
+        new("Romance",              page => $"https://www.69shuba.com/novels/monthvisit_3_0_{page}.htm"),
+        new("History & Military",   page => $"https://www.69shuba.com/novels/monthvisit_4_0_{page}.htm"),
+        new("Gaming & Sports",      page => $"https://www.69shuba.com/novels/monthvisit_5_0_{page}.htm"),
+        new("Sci-Fi",               page => $"https://www.69shuba.com/novels/monthvisit_6_0_{page}.htm"),
+        new("Mystery & Horror",     page => $"https://www.69shuba.com/novels/monthvisit_7_0_{page}.htm"),
+        new("Fanfiction",           page => $"https://www.69shuba.com/novels/monthvisit_8_0_{page}.htm"),
+        new("Urban",                page => $"https://www.69shuba.com/novels/monthvisit_9_0_{page}.htm"),
     };
 
     public ListingPage ParseListing(string html, string pageUrl)
@@ -157,28 +163,16 @@ public class ShubaBrowse : IBrowsableAdapter
             }
         }
 
-        // Pagination: ranking pages use /novels/monthvisit_{cat}_0_{page}.htm.
-        // Parse the current page first, then only treat a monthvisit link whose page
-        // number is greater than the current page as a "next page" signal — otherwise
-        // the current page's own links are counted as evidence of a next page.
+        // Pagination: ranking pages ship no "next" link and no pager markup at all,
+        // so the only reliable signal is a full results page. Every page holds
+        // PageSize entries, so a full page implies another one exists.
         int currentPage = 1;
         var pageM = Regex.Match(pageUrl, @"_(\d+)\.htm$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
-        bool hasNext = html.Contains("下一页");
-        if (!hasNext)
-        {
-            foreach (Match nm in Regex.Matches(html, @"monthvisit_\d+_\d+_(\d+)\.htm", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
-            {
-                if (int.TryParse(nm.Groups[1].Value, out int np) && np > currentPage)
-                {
-                    hasNext = true;
-                    break;
-                }
-            }
-        }
+        bool hasNext = html.Contains("下一页") || novels.Count >= PageSize;
 
-        return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
+        return new ListingPage(novels, hasNext, currentPage);
     }
 
     private static (int? count, string? text) ExtractChapterMeta(string window)
