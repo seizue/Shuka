@@ -61,7 +61,11 @@ public class NoveldexBrowse : IBrowsableAdapter
             // Specific CF challenge patterns (not just the word "challenge"):
             html.Contains("cf-challenge", StringComparison.OrdinalIgnoreCase) ||
             html.Contains("cf_chl_", StringComparison.OrdinalIgnoreCase) ||
-            html.Contains("just a moment", StringComparison.OrdinalIgnoreCase) ||
+            // Cloudflare's interstitial is identified by its <title>, so match the tag form only.
+            // The bare phrase also occurs in legitimate content — e.g. a novel titled
+            // "Just a Moment, Like This... I'll Sleep" in the listing payload — which made every
+            // browse page look "blocked" and render empty.
+            html.Contains("<title>Just a moment", StringComparison.OrdinalIgnoreCase) ||
             html.Contains("checking your browser", StringComparison.OrdinalIgnoreCase) ||
             // Cloudflare ray ID is only present on error/block pages:
             (html.Contains("Cloudflare", StringComparison.OrdinalIgnoreCase) &&
