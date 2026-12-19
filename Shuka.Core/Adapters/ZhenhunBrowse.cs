@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Shuka.Core.Adapters;
@@ -6,44 +5,69 @@ namespace Shuka.Core.Adapters;
 /// <summary>
 /// Browse/discover support for zhenhunxiaoshuo.com (镇魂小说网).
 ///
-/// Recent:  https://www.zhenhunxiaoshuo.com/newbook/           (page 1)
-///          https://www.zhenhunxiaoshuo.com/newbook/{page}.html (page 2+)
-/// Popular: https://www.zhenhunxiaoshuo.com/paihangbang/        (page 1)
-///          https://www.zhenhunxiaoshuo.com/paihangbang/{page}.html (page 2+)
-/// Search:  https://www.zhenhunxiaoshuo.com/search/             (POST: keyboard={query})
+/// The site's old listing pages (…/newbook/, …/paihangbang/, …/search/) now 404.
+/// The only server-rendered listings left are the category pages, and they are
+/// the browse filters this adapter exposes:
+///
+///   纯爱小说  https://www.zhenhunxiaoshuo.com/chunai/    page &gt; 1: /chunai{n}/
+///   言情小说  https://www.zhenhunxiaoshuo.com/yanqing/   page &gt; 1: /yanqing{n}/
+///   百合小说  https://www.zhenhunxiaoshuo.com/baihexiaoshuo/  (single page)
 ///
 /// Book URLs: https://www.zhenhunxiaoshuo.com/{slug}/
 /// No Cloudflare protection.
 /// </summary>
 public class ZhenhunBrowse : IBrowsableAdapter
 {
+    private const string Host = "https://www.zhenhunxiaoshuo.com";
+
     public string SiteName        => "zhenhunxiaoshuo.com";
     public string Description     => "Chinese novels";
     public string IconGlyph       => "\uE894"; // language (globe)
     public bool   RequiresCfBypass => false;
 
-    // Navigate to the site root — /newbook/ and /new/ are 404-prone landing paths
-    public string HomeUrl => "https://www.zhenhunxiaoshuo.com/";
+    // The site root still serves a landing page (with the latest updates list).
+    public string HomeUrl => $"{Host}/";
 
-    public string GetRecentUrl(int page = 1) =>
-        page == 1
-            ? "https://www.zhenhunxiaoshuo.com/newbook/"
-            : $"https://www.zhenhunxiaoshuo.com/newbook/{page}.html";
+    /// <summary>
+    /// Category listings are the only browse endpoints the site still serves,
+    /// so they replace the standard Recent/Popular pills.
+    /// </summary>
+    public IReadOnlyList<SourceFilter>? Filters =>
+    [
+        new("Romance", page => CategoryUrl("yanqing", page)),   
+        new("BL",      page => CategoryUrl("chunai", page)),
+        new("GL",      page => CategoryUrl("baihexiaoshuo", page)),
+    ];
 
-    public string GetPopularUrl(int page = 1) =>
-        page == 1
-            ? "https://www.zhenhunxiaoshuo.com/paihangbang/"
-            : $"https://www.zhenhunxiaoshuo.com/paihangbang/{page}.html";
+    private static string CategoryUrl(string slug, int page) =>
+        page <= 1 ? $"{Host}/{slug}/" : $"{Host}/{slug}{page}/";
 
-    public string GetSearchUrl(string query, int page = 1) =>
-        "https://www.zhenhunxiaoshuo.com/search/";
+    // Kept for the IBrowsableAdapter contract / browser entry point.
+    public string GetRecentUrl(int page = 1) => CategoryUrl("chunai", page);
 
-    public (string postBody, string charset)? GetSearchPostBody(string query, int page = 1)
+    public string GetPopularUrl(int page = 1) => CategoryUrl("yanqing", page);
+
+    // The site no longer offers a server-side search (its search UI is a
+    // client-side Google CSE / Bing widget), so point at the search page which
+    // simply yields no parseable results rather than 404-ing.
+    public string GetSearchUrl(string query, int page = 1) => $"{Host}/chaxun.html";
+
+    /// <summary>Category slugs (optionally paged, e.g. chunai2) are listings, never books.</summary>
+    private static readonly HashSet<string> NonBookSlugs = new(StringComparer.OrdinalIgnoreCase)
     {
-        // Try UTF-8 form POST first; site may also accept GBK — use UTF-8 percent-encoding
-        string encoded = Uri.EscapeDataString(query);
-        return ($"keyboard={encoded}", "utf-8");
-    }
+        "newbook", "paihangbang", "search", "tag", "author", "authors", "zuozhe",
+        "category", "categories", "list", "complete", "update", "img", "css", "js",
+        "about", "contact", "sitemap", "notice", "chunai", "yanqing", "baihe",
+        "baihexiaoshuo", "danmei", "gl", "bl", "home", "index", "page", "chaxun"
+    };
+
+    private static readonly Regex PagedCategoryRe = new(
+        @"^(?:chunai|yanqing|baihexiaoshuo)\d+$",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        AdapterHelpers.RegexTimeout);
+
+    private static bool IsListingSlug(string slug) =>
+        NonBookSlugs.Contains(slug) || PagedCategoryRe.IsMatch(slug);
 
     public ListingPage ParseListing(string html, string pageUrl)
     {
@@ -56,19 +80,10 @@ public class ZhenhunBrowse : IBrowsableAdapter
             RegexOptions.Compiled | RegexOptions.IgnoreCase,
             AdapterHelpers.RegexTimeout);
 
-        // Blacklist path segments that are site navigation / category filters, not books
-        var skipSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "newbook", "paihangbang", "search", "tag", "author", "authors", "zuozhe",
-            "category", "categories", "list", "complete", "update", "img", "css", "js",
-            "about", "contact", "sitemap", "notice", "chunai", "yanqing", "baihe",
-            "danmei", "gl", "bl", "home", "index", "page"
-        };
-
         var skipTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "纯爱小说", "言情小说", "百合小说", "耽美小说", "作者", "首页", "排行榜",
-            "最新小说", "完结小说", "分类", "标签", "搜索", "全本", "目录",
+            "最新小说", "完结小说", "分类", "标签", "搜索", "全本", "目录", "查询",
             "纯爱", "言情", "百合", "耽美"
         };
 
@@ -77,11 +92,10 @@ public class ZhenhunBrowse : IBrowsableAdapter
             string attrs = m.Groups[1].Value;
             string slug = m.Groups[2].Value;
             string innerHtml = m.Groups[3].Value;
-            if (skipSlugs.Contains(slug)) continue;
-            if (slug.StartsWith("page", StringComparison.OrdinalIgnoreCase)) continue;
+            if (IsListingSlug(slug)) continue;
             if (!seen.Add(slug)) continue;
 
-            string url = $"https://www.zhenhunxiaoshuo.com/{slug}/";
+            string url = $"{Host}/{slug}/";
 
             // Grab a context window around the link for metadata extraction
             int winStart = Math.Max(0, m.Index - 600);
@@ -133,7 +147,7 @@ public class ZhenhunBrowse : IBrowsableAdapter
             if (imgM.Success)
             {
                 cover = imgM.Groups[1].Value.Trim();
-                cover = AdapterHelpers.ResolveUrl("https://www.zhenhunxiaoshuo.com/", cover);
+                cover = AdapterHelpers.ResolveUrl($"{Host}/", cover);
             }
 
             // Description
@@ -151,14 +165,20 @@ public class ZhenhunBrowse : IBrowsableAdapter
             novels.Add(new NovelEntry(title, author, url, cover, desc, null, chMeta.count, chMeta.text));
         }
 
-        // Pagination: look for 下一页 or next-page link
-        bool hasNext = html.Contains("下一页") ||
-                       Regex.IsMatch(html, @"href=[""'][^""']*(?:newbook|paihangbang)/\d+\.html[""']",
-                           RegexOptions.Compiled | RegexOptions.IgnoreCase,
-                           AdapterHelpers.RegexTimeout);
+        // Pagination: the pager links "下一页" back to the current page on the last
+        // page, so a next page exists only when that link points somewhere else.
+        bool hasNext = false;
+        var nextM = Regex.Match(html, @"<a\b[^>]*\bhref=[""']([^""']+)[""'][^>]*>\s*下一页\s*</a>",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+        if (nextM.Success)
+        {
+            string nextUrl = AdapterHelpers.ResolveUrl(pageUrl, nextM.Groups[1].Value);
+            hasNext = !string.Equals(nextUrl.TrimEnd('/'), pageUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        }
 
+        // Current page from paged category URLs (/chunai/ → 1, /chunai6/ → 6)
         int currentPage = 1;
-        var pageM = Regex.Match(pageUrl, @"/(\d+)\.html$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout);
+        var pageM = Regex.Match(pageUrl, @"^https?://[^/]+/[a-z]+(\d+)/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
         if (pageM.Success) int.TryParse(pageM.Groups[1].Value, out currentPage);
 
         return new ListingPage(novels, hasNext && novels.Count > 0, currentPage);
