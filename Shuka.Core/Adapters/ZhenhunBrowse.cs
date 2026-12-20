@@ -9,8 +9,8 @@ namespace Shuka.Core.Adapters;
 /// The only server-rendered listings left are the category pages, and they are
 /// the browse filters this adapter exposes:
 ///
-///   纯爱小说  https://www.zhenhunxiaoshuo.com/chunai/    page &gt; 1: /chunai{n}/
 ///   言情小说  https://www.zhenhunxiaoshuo.com/yanqing/   page &gt; 1: /yanqing{n}/
+///   纯爱小说  https://www.zhenhunxiaoshuo.com/chunai/    page &gt; 1: /chunai{n}/
 ///   百合小说  https://www.zhenhunxiaoshuo.com/baihexiaoshuo/  (single page)
 ///
 /// Book URLs: https://www.zhenhunxiaoshuo.com/{slug}/
@@ -34,7 +34,7 @@ public class ZhenhunBrowse : IBrowsableAdapter
     /// </summary>
     public IReadOnlyList<SourceFilter>? Filters =>
     [
-        new("Romance", page => CategoryUrl("yanqing", page)),   
+        new("Romance", page => CategoryUrl("yanqing", page)),
         new("BL",      page => CategoryUrl("chunai", page)),
         new("GL",      page => CategoryUrl("baihexiaoshuo", page)),
     ];

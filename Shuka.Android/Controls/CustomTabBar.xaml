@@ -2,7 +2,7 @@
 <Grid xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
       xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
       x:Class="Shuka.Android.Controls.CustomTabBar"
-      HeightRequest="80"
+      HeightRequest="76"
       VerticalOptions="End"
       InputTransparent="True"
       CascadeInputTransparent="False">
@@ -12,7 +12,7 @@
          background is a translucent theme colour (see ApplyColors); MainActivity places a
          blurred backdrop of the page content behind the bar so it reads as frosted glass. -->
     <Grid x:Name="BarRoot"
-          Margin="30,8,30,8"
+          Margin="34,8,34,8"
           InputTransparent="True"
           CascadeInputTransparent="False">
 
@@ -36,8 +36,8 @@
                     StrokeShape="RoundRectangle 23"
                     HorizontalOptions="Start"
                     VerticalOptions="Center"
-                    WidthRequest="68"
-                    HeightRequest="46"
+                    WidthRequest="70"
+                    HeightRequest="42"
                     InputTransparent="True"
                     BackgroundColor="Transparent" />
 

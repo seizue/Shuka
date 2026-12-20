@@ -148,7 +148,7 @@ public partial class CustomTabBar : Grid
 
         // Size the capsule to the icon with a comfortable, even gap each side so it stays
         // clear of the bar's rounded ends (this is what read as "uneven" before).
-        double pillW = Math.Clamp(colWidth - 14, 54, 82);
+        double pillW = Math.Clamp(colWidth - 12, 54, 96);
         ActivePill.WidthRequest = pillW;
 
         // BarInner centres each icon in its column; place the capsule on the same centre.

@@ -540,12 +540,12 @@ public class MainActivity : MauiAppCompatActivity
             if (mauiContext == null) return;
 
             float density  = Resources!.DisplayMetrics!.Density;
-            int   tabBarPx = (int)(80 * density);
+            int   tabBarPx = (int)(76 * density);
             _persistentTabBarHeightPx = tabBarPx;
 
-            // How far the floating bar is inset from its 80dp slot (matches BarRoot's
-            // Margin="30,8,30,8" in CustomTabBar.xaml) and its corner radius.
-            int  sidePadPx = (int)(30 * density);
+            // How far the floating bar is inset from its 76dp slot (matches BarRoot's
+            // Margin="34,8,34,8" in CustomTabBar.xaml) and its corner radius.
+            int  sidePadPx = (int)(34 * density);
             int  vertPadPx = (int)(8 * density);
             const float cornerDip = 28f;
 
@@ -569,8 +569,8 @@ public class MainActivity : MauiAppCompatActivity
                 var backdrop = new Platforms.TabBarBackdropView(this, blurRadiusDip: 20f, cornerRadiusDip: cornerDip);
                 backdrop.SetSources(sources);
 
-                // Match the *visible* pill, not the 80dp slot: BarRoot is inset 8dp top/bottom
-                // (Margin="20,8,20,8"), so the glass is 64dp tall and floats 8dp above the nav bar.
+                // Match the *visible* pill, not the 72dp slot: BarRoot is inset 10dp top/bottom
+                // (Margin="30,10,30,10"), so the glass is 52dp tall and floats 10dp above the nav bar.
                 int glassHeightPx = tabBarPx - (vertPadPx * 2);
 
                 var blurLp = new FrameLayout.LayoutParams(

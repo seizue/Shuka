@@ -83,9 +83,9 @@ public class ZhenhunBrowseTests
 
         Assert.NotNull(filters);
         Assert.Equal(3, filters!.Count);
-        Assert.Equal("https://www.zhenhunxiaoshuo.com/chunai/", filters[0].UrlGenerator(1));
-        Assert.Equal("https://www.zhenhunxiaoshuo.com/chunai2/", filters[0].UrlGenerator(2));
-        Assert.Equal("https://www.zhenhunxiaoshuo.com/yanqing/", filters[1].UrlGenerator(1));
+        Assert.Equal("https://www.zhenhunxiaoshuo.com/yanqing/", filters[0].UrlGenerator(1));
+        Assert.Equal("https://www.zhenhunxiaoshuo.com/yanqing2/", filters[0].UrlGenerator(2));
+        Assert.Equal("https://www.zhenhunxiaoshuo.com/chunai/", filters[1].UrlGenerator(1));
         Assert.Equal("https://www.zhenhunxiaoshuo.com/baihexiaoshuo/", filters[2].UrlGenerator(1));
     }
 
