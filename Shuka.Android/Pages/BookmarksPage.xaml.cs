@@ -86,7 +86,7 @@ public partial class BookmarksPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
-        MainActivity.Instance?.SetTabBarVisible(true);
+        MainActivity.Instance?.SetTabBarVisible(false);
         UpdateSheetBottomMargins();
 
         long currentVersion = BookmarkService.Instance.MutationVersion;
@@ -163,6 +163,26 @@ public partial class BookmarksPage : ContentPage
             return true;
         }
         return base.OnBackButtonPressed();
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+
+        var navStack = Navigation?.NavigationStack ?? Shell.Current?.Navigation?.NavigationStack;
+        bool isPopped = Navigation == null || !Navigation.NavigationStack.Contains(this);
+        if (!isPopped) return;
+
+        var previousPage = navStack?.LastOrDefault(p => p != this);
+        if (previousPage == null ||
+            (previousPage is not AboutPage &&
+             previousPage is not BookmarksPage &&
+             previousPage is not SourceBrowsePage &&
+             previousPage is not WebBrowsePage &&
+             previousPage is not ShukaQuestPage))
+        {
+            MainActivity.Instance?.SetTabBarVisible(true);
+        }
     }
 
     private async void OnBackTapped(object sender, TappedEventArgs e)

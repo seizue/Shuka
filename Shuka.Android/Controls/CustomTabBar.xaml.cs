@@ -12,7 +12,7 @@ namespace Shuka.Android.Controls;
 public partial class CustomTabBar : Grid
 {
     /// <summary>Duration of the highlight slide, kept in step with the page slide.</summary>
-    private const uint SlideMs = 250;
+    private const uint SlideMs = global::Shuka.Android.Behaviors.TabTransition.SlideDurationMs;
 
     /// <summary>Tint opacity of the bar when a frosted backdrop sits behind it.</summary>
     private const float FrostedBarOpacity = 0.6f;
@@ -181,7 +181,8 @@ public partial class CustomTabBar : Grid
         // Size the capsule to the icon with a comfortable, even gap each side so it stays
         // clear of the bar's rounded ends (this is what read as "uneven" before).
         double pillW = Math.Clamp(colWidth - 12, 54, 96);
-        ActivePill.WidthRequest = pillW;
+        if (Math.Abs(ActivePill.WidthRequest - pillW) > 0.5)
+            ActivePill.WidthRequest = pillW;
 
         // BarInner centres each icon in its column; place the capsule on the same centre.
         double targetX = ActiveIndex * colWidth + (colWidth - pillW) / 2.0;
@@ -189,7 +190,7 @@ public partial class CustomTabBar : Grid
         if (animate)
         {
             ActivePill.CancelAnimations();
-            _ = ActivePill.TranslateToAsync(targetX, 0, SlideMs, Easing.CubicOut);
+            _ = ActivePill.TranslateToAsync(targetX, 0, SlideMs, Easing.SinOut);
         }
         else
         {
@@ -216,28 +217,47 @@ public partial class CustomTabBar : Grid
 
     // ── Taps ──────────────────────────────────────────────────────────────────
 
-    private async void OnHomeTapped(object sender, TappedEventArgs e)
-        => await NavigateTo("//MainPage", 0);
+    private void OnHomeTapped(object sender, TappedEventArgs e)
+        => NavigateTo("//MainPage", 0);
 
-    private async void OnDownloadsTapped(object sender, TappedEventArgs e)
-        => await NavigateTo("//DownloadsPage", 1);
+    private void OnDownloadsTapped(object sender, TappedEventArgs e)
+        => NavigateTo("//DownloadsPage", 1);
 
-    private async void OnHistoryTapped(object sender, TappedEventArgs e)
-        => await NavigateTo("//HistoryPage", 2);
+    private void OnHistoryTapped(object sender, TappedEventArgs e)
+        => NavigateTo("//HistoryPage", 2);
 
-    private async void OnSettingsTapped(object sender, TappedEventArgs e)
-        => await NavigateTo("//SettingsPage", 3);
+    private void OnSettingsTapped(object sender, TappedEventArgs e)
+        => NavigateTo("//SettingsPage", 3);
 
-    private static async Task NavigateTo(string route, int index)
+    private static bool _isNavigating;
+
+    private static void NavigateTo(string route, int index)
     {
-        if (ActiveIndex == index) return;
-        // Update the highlight immediately on tap — it slides over while the page
-        // content slides in via each page's TabTransition. AppShell.LastTabIndex /
-        // ActiveTabIndex are updated by OnShellNavigating from GoToAsync.
-        SetActive(index);
-        // animate: false — suppress Shell's native fragment transition so it
-        // doesn't bounce/slide the header independently of our custom TabTransition
-        // body-only animation that runs in each page's OnAppearing.
-        await Shell.Current.GoToAsync(route, animate: false);
+        if (ActiveIndex == index || _isNavigating) return;
+        _isNavigating = true;
+        int prevIndex = ActiveIndex;
+
+        // Post out of the TapGestureRecognizer ACTION_UP dispatch so SetActive + GoToAsync
+        // execute in a clean UI turn, matching MainActivity.NavigateToTab's swipe path.
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            try
+            {
+                SetActive(index);
+                // animate: false — suppress Shell's native fragment transition so it
+                // doesn't bounce/slide the header independently of our custom TabTransition
+                // animation that runs in each page's OnAppearing.
+                await Shell.Current.GoToAsync(route, animate: false);
+            }
+            catch
+            {
+                SetActive(prevIndex);
+            }
+            finally
+            {
+                await Task.Delay((int)SlideMs);
+                _isNavigating = false;
+            }
+        });
     }
 }

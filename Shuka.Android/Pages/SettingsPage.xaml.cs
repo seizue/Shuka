@@ -45,6 +45,12 @@ public partial class SettingsPage : ContentPage
         RefreshTranslationSection();
     }
 
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        TabTransition.PrepareForTabLeave(myTabIndex: 3, RootGrid);
+    }
+
     private async Task AnimateIn()
     {
         RootGrid.Opacity      = 1;

@@ -17,16 +17,21 @@ public class ObservableCollectionEx<T> : ObservableCollection<T>
     }
 
     /// <summary>
-    /// Adds a range of items to the collection and fires a single Reset notification at the end.
+    /// Adds a range of items to the collection and fires a single Add notification at the end
+    /// so CollectionView inserts only the newly appended rows instead of resetting all cells.
     /// </summary>
     public void AddRange(IEnumerable<T> items)
     {
         if (items == null) return;
 
+        var added = items as List<T> ?? items.ToList();
+        if (added.Count == 0) return;
+
+        int startIndex = Count;
         _suppressNotification = true;
         try
         {
-            foreach (var item in items)
+            foreach (var item in added)
             {
                 Add(item);
             }
@@ -34,7 +39,8 @@ public class ObservableCollectionEx<T> : ObservableCollection<T>
         finally
         {
             _suppressNotification = false;
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(
+                NotifyCollectionChangedAction.Add, (System.Collections.IList)added, startIndex));
         }
     }
 

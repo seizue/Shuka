@@ -131,7 +131,6 @@ public partial class MainPage : ContentPage
         BookmarkService.Instance.BookmarksChanged += OnBookmarksChanged;
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 0);
-        var slideTask = TabTransition.SlideInAsync(RootGrid);
 
         _suppressDraftWrites = true;
         try
@@ -165,7 +164,7 @@ public partial class MainPage : ContentPage
             _suppressDraftWrites = false;
         }
 
-        await slideTask;
+        await TabTransition.SlideInAsync(RootGrid);
 
         _ = Task.Run(async () =>
         {
@@ -184,6 +183,7 @@ public partial class MainPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        TabTransition.PrepareForTabLeave(myTabIndex: 0, RootGrid);
         SourceStatusService.Instance.StatusUpdated -= OnSourceStatusUpdated;
         BookmarkService.Instance.BookmarksChanged -= OnBookmarksChanged;
         Preferences.Default.Set("draft_url", UrlEntry.Text ?? "");

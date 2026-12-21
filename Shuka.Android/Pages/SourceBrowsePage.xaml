@@ -180,7 +180,8 @@
                          RefreshColor="{DynamicResource AccentLight}">
                 <CollectionView x:Name="NovelCollectionView"
                                 SelectionMode="None"
-                                Margin="16,0,16,0"
+                                ItemSizingStrategy="MeasureFirstItem"
+                                Margin="16,12,16,0"
                                 RemainingItemsThreshold="6"
                                 RemainingItemsThresholdReached="OnRemainingItemsThresholdReached">
                     <CollectionView.ItemsLayout>
@@ -190,9 +191,6 @@
                                          HorizontalItemSpacing="6"
                                          VerticalItemSpacing="10" />
                     </CollectionView.ItemsLayout>
-                    <CollectionView.Header>
-                        <BoxView HeightRequest="12" Color="Transparent" />
-                    </CollectionView.Header>
                     <CollectionView.Footer>
                         <ContentView x:Name="LoadMoreFooter"
                                      Padding="0,12,0,32" />

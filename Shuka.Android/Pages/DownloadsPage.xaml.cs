@@ -51,16 +51,13 @@ public partial class DownloadsPage : ContentPage
         _isVisible = true;
         MainActivity.Instance?.SetTabBarVisible(true);
 
-        // Prepare and start the slide before any list work so the transition begins on the
-        // next frame. Doing the refresh first left the page invisible (XAML Opacity="0") while
-        // the main thread churned, which is what made Home → Downloads feel laggy.
+        // Prepare the off-screen start state and lightweight subscriptions before starting
+        // the slide; defer heavy list filtering until after the slide completes.
         TabTransition.Prepare(RootGrid, myTabIndex: 1);
-        var slideTask = TabTransition.SlideInAsync(RootGrid);
-
         SubscribeDownloadEvents();
         UpdateCategorySelectorUI(_activeCategory);
 
-        await slideTask;
+        await TabTransition.SlideInAsync(RootGrid);
 
         RefreshUI(immediate: true);
 
@@ -125,6 +122,7 @@ public partial class DownloadsPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+        TabTransition.PrepareForTabLeave(myTabIndex: 1, RootGrid);
         CancelPendingRefresh();
         UnsubscribeDownloadEvents();
     }

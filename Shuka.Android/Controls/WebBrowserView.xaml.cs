@@ -189,6 +189,7 @@ public partial class WebBrowserView : ContentView
             var previousPage = navStack?.LastOrDefault(p => p != _hostPage);
             if (previousPage == null ||
                 (previousPage is not Pages.AboutPage &&
+                 previousPage is not Pages.BookmarksPage &&
                  previousPage is not Pages.SourceBrowsePage &&
                  previousPage is not Pages.WebBrowsePage &&
                  previousPage is not Pages.ShukaQuestPage))

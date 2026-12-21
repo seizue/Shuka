@@ -35,6 +35,7 @@ public partial class AboutPage : ContentPage
             var previousPage = navStack?.LastOrDefault(p => p != this);
             if (previousPage == null || 
                 (previousPage is not AboutPage &&
+                 previousPage is not BookmarksPage &&
                  previousPage is not SourceBrowsePage &&
                  previousPage is not WebBrowsePage &&
                  previousPage is not ShukaQuestPage))

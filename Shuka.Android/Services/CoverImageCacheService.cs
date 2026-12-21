@@ -7,9 +7,19 @@ namespace Shuka.Android.Services;
 public static class CoverImageCacheService
 {
     private const int MaxCachedCovers = 150;
+    private const int MaxCachedThumbnails = 200;
+    public const int BrowseThumbMaxWidth = 180;
+    public const int BrowseThumbMaxHeight = 260;
+
     private static readonly Dictionary<string, byte[]> _coverBytesCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> _coverCacheOrder = new();
     private static readonly object _coverImageLock = new();
+
+    private static readonly Dictionary<string, (string Path, ImageSource Source)> _thumbnailFileCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> _thumbnailCacheOrder = new();
+    private static readonly object _thumbnailLock = new();
+    private static volatile bool _thumbDirEnsured;
+
     private static readonly SemaphoreSlim _coverHttpSemaphore = new(3, 3);
 
     private static readonly HttpClient _coverHttp = new(new HttpClientHandler
@@ -46,6 +56,172 @@ public static class CoverImageCacheService
     {
         var bytes = GetCachedBytes(coverUrl);
         return bytes != null ? ImageSource.FromStream(() => new MemoryStream(bytes)) : null;
+    }
+
+    /// <summary>
+    /// Fast O(1) memory lookup returning a file-backed <see cref="ImageSource"/> for a previously
+    /// cached browse thumbnail so Android Glide caches the decoded Bitmap by file path across recycles.
+    /// </summary>
+    public static ImageSource? GetCachedThumbnailImage(string? coverUrl)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl))
+            return null;
+
+        lock (_thumbnailLock)
+        {
+            if (_thumbnailFileCache.TryGetValue(coverUrl, out var entry))
+            {
+                _thumbnailCacheOrder.Remove(coverUrl);
+                _thumbnailCacheOrder.AddLast(coverUrl);
+                return entry.Source;
+            }
+            return null;
+        }
+    }
+
+    private static string? TryGetCachedThumbnailPath(string? coverUrl)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl))
+            return null;
+
+        lock (_thumbnailLock)
+        {
+            if (_thumbnailFileCache.TryGetValue(coverUrl, out var entry))
+            {
+                _thumbnailCacheOrder.Remove(coverUrl);
+                _thumbnailCacheOrder.AddLast(coverUrl);
+                return entry.Path;
+            }
+            return null;
+        }
+    }
+
+    private static string GetThumbnailCacheFilePath(string coverUrl)
+    {
+        var hash = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(coverUrl));
+        string hex = Convert.ToHexString(hash).ToLowerInvariant();
+        string dir = Path.Combine(FileSystem.CacheDirectory, "browse_covers");
+        if (!_thumbDirEnsured)
+        {
+            Directory.CreateDirectory(dir);
+            _thumbDirEnsured = true;
+        }
+        return Path.Combine(dir, $"{hex}_{BrowseThumbMaxWidth}x{BrowseThumbMaxHeight}.jpg");
+    }
+
+    private static ImageSource RegisterThumbnailPath(string coverUrl, string path)
+    {
+        string? evictedPath = null;
+        ImageSource source;
+        lock (_thumbnailLock)
+        {
+            if (_thumbnailFileCache.TryGetValue(coverUrl, out var existing))
+            {
+                _thumbnailCacheOrder.Remove(coverUrl);
+                _thumbnailCacheOrder.AddLast(coverUrl);
+                if (string.Equals(existing.Path, path, StringComparison.Ordinal))
+                    return existing.Source;
+                source = ImageSource.FromFile(path);
+                _thumbnailFileCache[coverUrl] = (path, source);
+                return source;
+            }
+
+            while (_thumbnailCacheOrder.Count >= MaxCachedThumbnails)
+            {
+                var oldest = _thumbnailCacheOrder.First?.Value;
+                if (oldest == null) break;
+                _thumbnailCacheOrder.RemoveFirst();
+                if (_thumbnailFileCache.Remove(oldest, out var oldEntry) &&
+                    !string.Equals(oldEntry.Path, path, StringComparison.Ordinal))
+                    evictedPath = oldEntry.Path;
+            }
+
+            source = ImageSource.FromFile(path);
+            _thumbnailCacheOrder.AddLast(coverUrl);
+            _thumbnailFileCache[coverUrl] = (path, source);
+        }
+
+        if (evictedPath != null)
+        {
+            try { if (File.Exists(evictedPath)) File.Delete(evictedPath); } catch { }
+        }
+
+        return source;
+    }
+
+    /// <summary>
+    /// Fetches and downsamples a browse cover thumbnail (non-HD) on a worker thread, persists it
+    /// to a bounded cache file for Glide bitmap reuse, and returns the cached <see cref="ImageSource"/>.
+    /// </summary>
+    public static async Task<ImageSource?> GetOrFetchThumbnailImageAsync(
+        string coverUrl,
+        string? referrerUrl = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(coverUrl) || !Uri.TryCreate(coverUrl, UriKind.Absolute, out var coverUri))
+            return null;
+
+        var memHit = GetCachedThumbnailImage(coverUrl);
+        if (memHit != null)
+            return memHit;
+
+        bool acquired = false;
+        try
+        {
+            await _coverHttpSemaphore.WaitAsync(cancellationToken);
+            acquired = true;
+
+            if (cancellationToken.IsCancellationRequested)
+                return null;
+
+            memHit = GetCachedThumbnailImage(coverUrl);
+            if (memHit != null)
+                return memHit;
+
+            string targetPath = GetThumbnailCacheFilePath(coverUrl);
+            if (File.Exists(targetPath))
+                return RegisterThumbnailPath(coverUrl, targetPath);
+
+            byte[]? rawBytes = GetCachedBytes(coverUrl);
+            if (rawBytes == null)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
+                if (!string.IsNullOrWhiteSpace(referrerUrl))
+                {
+                    try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
+                }
+
+                using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
+                if (!resp.IsSuccessStatusCode)
+                    return null;
+
+                string? mediaType = resp.Content.Headers.ContentType?.MediaType;
+                if (!string.IsNullOrEmpty(mediaType) &&
+                    !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                    return null;
+
+                rawBytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
+            }
+
+            if (rawBytes == null || rawBytes.Length == 0 || cancellationToken.IsCancellationRequested)
+                return null;
+
+            var thumbBytes = TryDownsampleRasterBytes(rawBytes, BrowseThumbMaxWidth, BrowseThumbMaxHeight);
+            if (thumbBytes == null || thumbBytes.Length == 0 || cancellationToken.IsCancellationRequested)
+                return null;
+
+            string tmpPath = targetPath + ".tmp";
+            File.WriteAllBytes(tmpPath, thumbBytes);
+            File.Move(tmpPath, targetPath, overwrite: true);
+
+            return RegisterThumbnailPath(coverUrl, targetPath);
+        }
+        finally
+        {
+            if (acquired)
+                _coverHttpSemaphore.Release();
+        }
     }
 
     /// <summary>
@@ -115,7 +291,7 @@ public static class CoverImageCacheService
     }
 
 #if ANDROID
-    public static byte[] DownsampleBytes(byte[] rawBytes, int maxWidth = 260, int maxHeight = 380)
+    public static byte[]? TryDownsampleRasterBytes(byte[] rawBytes, int maxWidth = 260, int maxHeight = 380)
     {
         try
         {
@@ -128,7 +304,7 @@ public static class CoverImageCacheService
             int origWidth = options.OutWidth;
             int origHeight = options.OutHeight;
             if (origWidth <= 0 || origHeight <= 0)
-                return rawBytes;
+                return null;
 
             if (origWidth <= maxWidth && origHeight <= maxHeight)
                 return rawBytes;
@@ -144,19 +320,47 @@ public static class CoverImageCacheService
             options.InSampleSize = inSampleSize;
             options.InPreferredConfig = global::Android.Graphics.Bitmap.Config.Rgb565;
 
-            using var bmp = global::Android.Graphics.BitmapFactory.DecodeByteArray(rawBytes, 0, rawBytes.Length, options);
-            if (bmp == null) return rawBytes;
+            using var decoded = global::Android.Graphics.BitmapFactory.DecodeByteArray(rawBytes, 0, rawBytes.Length, options);
+            if (decoded == null) return null;
 
-            using var ms = new MemoryStream();
-            bmp.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 80, ms);
-            return ms.ToArray();
+            // Power-of-2 inSampleSize leaves e.g. 500x700 images untouched at 260x380 or 350x500;
+            // explicitly scale down to maxWidth/maxHeight so grid cards never decode/upload HD covers.
+            global::Android.Graphics.Bitmap? scaled = null;
+            var outputBmp = decoded;
+            if (decoded.Width > maxWidth || decoded.Height > maxHeight)
+            {
+                float ratio = Math.Min((float)maxWidth / decoded.Width, (float)maxHeight / decoded.Height);
+                int dstW = Math.Max(1, (int)Math.Round(decoded.Width * ratio));
+                int dstH = Math.Max(1, (int)Math.Round(decoded.Height * ratio));
+                if (dstW < decoded.Width || dstH < decoded.Height)
+                {
+                    scaled = global::Android.Graphics.Bitmap.CreateScaledBitmap(decoded, dstW, dstH, true);
+                    if (scaled != null)
+                        outputBmp = scaled;
+                }
+            }
+
+            try
+            {
+                using var ms = new MemoryStream();
+                outputBmp.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 78, ms);
+                return ms.ToArray();
+            }
+            finally
+            {
+                scaled?.Dispose();
+            }
         }
         catch
         {
-            return rawBytes;
+            return null;
         }
     }
+
+    public static byte[] DownsampleBytes(byte[] rawBytes, int maxWidth = 260, int maxHeight = 380)
+        => TryDownsampleRasterBytes(rawBytes, maxWidth, maxHeight) ?? rawBytes;
 #else
+    public static byte[]? TryDownsampleRasterBytes(byte[] rawBytes, int maxWidth = 260, int maxHeight = 380) => rawBytes;
     public static byte[] DownsampleBytes(byte[] rawBytes, int maxWidth = 260, int maxHeight = 380) => rawBytes;
 #endif
 

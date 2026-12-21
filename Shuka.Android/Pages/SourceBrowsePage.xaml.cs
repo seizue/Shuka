@@ -30,6 +30,7 @@ public partial class SourceBrowsePage : ContentPage
     private double _cardHeight = 160;
     private CancellationTokenSource? _browseCts;
     private bool _openedWebViewForCf;
+    private View? _loadMoreButton;
 
     private readonly ObservableCollectionEx<BrowseNovelDisplayItem> _displayNovels = new();
     private readonly List<NovelEntry> _loadedNovels = new();
@@ -88,9 +89,11 @@ public partial class SourceBrowsePage : ContentPage
         private readonly Action<NovelEntry> _onLongPress;
         private BrowseNovelDisplayItem? _item;
         private CancellationTokenSource? _coverCts;
+        private string? _activeCoverUrl;
 
         public BrowseNovelCard(
             string? referrerUrl,
+            double initialHeight,
             Func<NovelEntry, Task> onTapAsync,
             Action<NovelEntry> onLongPress)
         {
@@ -162,6 +165,7 @@ public partial class SourceBrowsePage : ContentPage
                 StrokeThickness = 1,
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
                 Padding = new Thickness(0),
+                HeightRequest = initialHeight,
                 HorizontalOptions = LayoutOptions.Fill,
                 Content = cardGrid,
             };
@@ -207,6 +211,7 @@ public partial class SourceBrowsePage : ContentPage
             _item = next;
             if (_item == null)
             {
+                _activeCoverUrl = null;
                 _coverImg.Source = null;
                 _coverImg.Opacity = 0;
                 _placeholderGrid.Opacity = 1;
@@ -249,22 +254,31 @@ public partial class SourceBrowsePage : ContentPage
             string? coverUrl = novel?.CoverUrl;
             if (string.IsNullOrWhiteSpace(coverUrl) || !Uri.TryCreate(coverUrl, UriKind.Absolute, out _))
             {
-                _coverImg.Source = null;
+                _activeCoverUrl = null;
+                if (_coverImg.Source != null)
+                    _coverImg.Source = null;
                 _coverImg.Opacity = 0;
                 _placeholderGrid.Opacity = 1;
                 return;
             }
 
-            var cached = CoverImageCacheService.GetCachedImage(coverUrl);
+            if (string.Equals(_activeCoverUrl, coverUrl, StringComparison.Ordinal) && _coverImg.Source != null)
+                return;
+
+            _activeCoverUrl = coverUrl;
+
+            var cached = CoverImageCacheService.GetCachedThumbnailImage(coverUrl);
             if (cached != null)
             {
-                _coverImg.Source = cached;
+                if (!ReferenceEquals(_coverImg.Source, cached))
+                    _coverImg.Source = cached;
                 _coverImg.Opacity = 1;
                 _placeholderGrid.Opacity = 0;
                 return;
             }
 
-            _coverImg.Source = null;
+            if (_coverImg.Source != null)
+                _coverImg.Source = null;
             _coverImg.Opacity = 0;
             _placeholderGrid.Opacity = 1;
 
@@ -277,18 +291,23 @@ public partial class SourceBrowsePage : ContentPage
             {
                 try
                 {
-                    if (!Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri)) return;
-                    var data = await CoverImageCacheService.FetchBytesAsync(uri, _referrerUrl, token);
-                    if (data == null || data.Length == 0 || token.IsCancellationRequested) return;
-
-                    var downsampled = CoverImageCacheService.DownsampleBytes(data);
-                    CoverImageCacheService.CacheBytes(coverUrl, downsampled);
+                    // Brief yield lets fast fling scrolls cancel off-screen cards before
+                    // claiming a network/decode slot.
+                    await Task.Delay(20, token);
+                    var thumbSource = await CoverImageCacheService.GetOrFetchThumbnailImageAsync(
+                        coverUrl, _referrerUrl, token);
+                    if (thumbSource == null || token.IsCancellationRequested)
+                        return;
 
                     MainThread.BeginInvokeOnMainThread(() =>
                     {
-                        if (token.IsCancellationRequested || !ReferenceEquals(_item?.Novel, expectedNovel))
+                        if (token.IsCancellationRequested ||
+                            !ReferenceEquals(_item?.Novel, expectedNovel) ||
+                            !string.Equals(_activeCoverUrl, coverUrl, StringComparison.Ordinal))
                             return;
-                        _coverImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+
+                        if (!ReferenceEquals(_coverImg.Source, thumbSource))
+                            _coverImg.Source = thumbSource;
                         _coverImg.Opacity = 1;
                         _placeholderGrid.Opacity = 0;
                     });
@@ -378,15 +397,29 @@ public partial class SourceBrowsePage : ContentPage
         RefreshViewToggle();
         RefreshTranslateToggle();
 
+        UpdateGridMetrics(GetFallbackDisplayWidth());
+
+        NovelCollectionView.HandlerChanged += (_, _) =>
+        {
+#if ANDROID
+            if (NovelCollectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+            {
+                rv.SetItemAnimator(null);
+                rv.HasFixedSize = true;
+                rv.SetItemViewCacheSize(18);
+            }
+#endif
+        };
+
         NovelCollectionView.ItemTemplate = new DataTemplate(() => new BrowseNovelCard(
             _source.HomeUrl,
+            _cardHeight,
             HandleCardTapAsync,
             n => _ = _sheets.ShowImageContextMenuAsync(
                 string.IsNullOrWhiteSpace(n.CoverUrl) ? null : n.CoverUrl.Trim(),
                 n.Title,
                 n.Url)));
         NovelCollectionView.ItemsSource = _displayNovels;
-        UpdateGridMetrics(GetFallbackDisplayWidth());
 
         _ = LoadPageAsync(reset: true);
     }
@@ -422,6 +455,7 @@ public partial class SourceBrowsePage : ContentPage
         var previousPage = navStack?.LastOrDefault(p => p != this);
         if (previousPage == null ||
             (previousPage is not AboutPage &&
+             previousPage is not BookmarksPage &&
              previousPage is not SourceBrowsePage &&
              previousPage is not WebBrowsePage &&
              previousPage is not ShukaQuestPage))
@@ -791,7 +825,9 @@ public partial class SourceBrowsePage : ContentPage
                     else
                         _displayNovels.AddRange(newItems);
 
-                    LoadMoreFooter.Content = _hasMore ? BuildLoadMoreButton() : null;
+                    var targetFooter = _hasMore ? (_loadMoreButton ??= BuildLoadMoreButton()) : null;
+                    if (!ReferenceEquals(LoadMoreFooter.Content, targetFooter))
+                        LoadMoreFooter.Content = targetFooter;
 
                     if (_translateTitles)
                         _ = TranslateAllTitlesAsync();

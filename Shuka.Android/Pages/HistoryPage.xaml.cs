@@ -104,6 +104,7 @@ public partial class HistoryPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+        TabTransition.PrepareForTabLeave(myTabIndex: 2, RootGrid);
         HistoryService.Instance.Entries.CollectionChanged -= OnCollectionChanged;
 
         if (_isRemoveSheetOpen || _removeSheetTcs != null)

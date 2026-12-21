@@ -116,4 +116,46 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("DownloadStatus.Paused", src);
         Assert.Contains("Paused (restored from backup)", src);
     }
+
+    [Fact]
+    public void TabTransition_hides_outgoing_tabs_guards_pending_slide_and_blocks_reentrant_taps()
+    {
+        string tabTransition = Read("Shuka.Android/Behaviors/TabTransition.cs");
+        string customTabBar  = Read("Shuka.Android/Controls/CustomTabBar.xaml.cs");
+        string mainPage      = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+
+        Assert.Contains("_hasPendingSlide", tabTransition);
+        Assert.Contains("PrepareForTabLeave", tabTransition);
+        Assert.Contains("_isNavigating", customTabBar);
+        Assert.Contains("PrepareForTabLeave", mainPage);
+        Assert.Contains("TranslateToAsync(targetX, 0, SlideMs", customTabBar);
+    }
+
+    [Fact]
+    public void BookmarksPage_hides_custom_tab_bar_and_restores_on_pop()
+    {
+        string bookmarks = Read("Shuka.Android/Pages/BookmarksPage.xaml.cs");
+        string webView   = Read("Shuka.Android/Controls/WebBrowserView.xaml.cs");
+
+        Assert.Contains("SetTabBarVisible(false)", bookmarks);
+        Assert.Contains("SetTabBarVisible(true)", bookmarks);
+        Assert.Contains("is not Pages.BookmarksPage", webView);
+    }
+
+    [Fact]
+    public void SourceBrowsePage_downscales_and_caches_non_hd_thumbnails_and_appends_incrementally()
+    {
+        string cacheService = Read("Shuka.Android/Services/CoverImageCacheService.cs");
+        string collectionEx = Read("Shuka.Android/Services/ObservableCollectionEx.cs");
+        string sourceBrowse = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string sourceXaml   = Read("Shuka.Android/Pages/SourceBrowsePage.xaml");
+
+        Assert.Contains("CreateScaledBitmap", cacheService);
+        Assert.Contains("GetOrFetchThumbnailImageAsync", cacheService);
+        Assert.Contains("NotifyCollectionChangedAction.Add", collectionEx);
+        Assert.Contains("GetOrFetchThumbnailImageAsync", sourceBrowse);
+        Assert.Contains("GetCachedThumbnailImage", sourceBrowse);
+        Assert.Contains("SetItemAnimator(null)", sourceBrowse);
+        Assert.Contains("ItemSizingStrategy=\"MeasureFirstItem\"", sourceXaml);
+    }
 }
