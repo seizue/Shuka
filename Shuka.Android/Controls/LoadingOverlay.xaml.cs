@@ -2,7 +2,8 @@ namespace Shuka.Android.Controls;
 
 public partial class LoadingOverlay : ContentView
 {
-    private bool _isAnimating = false;
+    private volatile bool _isAnimating = false;
+    private int _animGeneration;
 
     public LoadingOverlay()
     {
@@ -42,24 +43,37 @@ public partial class LoadingOverlay : ContentView
         IsVisible = false;
     }
 
+    protected override void OnParentSet()
+    {
+        base.OnParentSet();
+        if (Parent == null)
+            StopLoadingAnimation();
+    }
+
     private void StartLoadingAnimation()
     {
         _isAnimating = true;
-        
+        int gen = Interlocked.Increment(ref _animGeneration);
+
         _ = Task.Run(async () =>
         {
-            // Also stop once the overlay is detached (page popped) — HideAsync may never run,
-            // and otherwise this loop would keep marshaling to the UI thread forever.
-            while (_isAnimating && Parent != null)
+            while (_isAnimating && gen == Volatile.Read(ref _animGeneration))
             {
-                await MainThread.InvokeOnMainThreadAsync(async () =>
+                bool shouldContinue = await MainThread.InvokeOnMainThreadAsync(async () =>
                 {
-                    if (LoadingIcon.Parent != null)
-                    {
-                        await LoadingIcon.RotateToAsync(360, 1000, Easing.Linear);
-                        LoadingIcon.Rotation = 0;
-                    }
+                    if (!_isAnimating || gen != Volatile.Read(ref _animGeneration) || Parent == null || !IsVisible)
+                        return false;
+
+                    if (LoadingIcon.Parent == null)
+                        return false;
+
+                    await LoadingIcon.RotateToAsync(360, 1000, Easing.Linear);
+                    LoadingIcon.Rotation = 0;
+                    return _isAnimating && gen == Volatile.Read(ref _animGeneration) && Parent != null && IsVisible;
                 });
+
+                if (!shouldContinue)
+                    break;
             }
         });
     }
@@ -67,6 +81,7 @@ public partial class LoadingOverlay : ContentView
     private void StopLoadingAnimation()
     {
         _isAnimating = false;
+        Interlocked.Increment(ref _animGeneration);
     }
 
     public void UpdateProgress(string title, string subtitle = "")

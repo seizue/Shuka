@@ -106,7 +106,7 @@ public partial class App : Application
                 if (goToSettings)
                 {
                     // Navigate to Settings tab — the user can tap the folder row there
-                    await Shell.Current.GoToAsync("//settings");
+                    await Shell.Current.GoToAsync("//SettingsPage", animate: false);
                 }
             });
         }

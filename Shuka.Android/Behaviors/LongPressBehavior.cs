@@ -7,9 +7,14 @@ namespace Shuka.Android.Behaviors;
 public sealed class LongPressHandle
 {
     private bool _triggered;
+    private Action? _cancel;
 
     internal void MarkTriggered() => _triggered = true;
     internal void Reset() => _triggered = false;
+    internal void AttachCancel(Action cancel) => _cancel = cancel;
+
+    /// <summary>Cancels any pending long-press timer.</summary>
+    public void Cancel() => _cancel?.Invoke();
 
     /// <summary>
     /// Returns <see langword="true"/> once if a long-press occurred during the current touch,
@@ -150,6 +155,9 @@ public class LongPressBehavior : Behavior<View>
                 try
                 {
                     await Task.Delay(delayMs(), cts.Token);
+                    if (Interlocked.CompareExchange(ref lpCts, null, cts) != cts)
+                        return;
+
                     handle.MarkTriggered();
 
                     if (enableHaptic())
@@ -158,6 +166,11 @@ public class LongPressBehavior : Behavior<View>
                     MainThread.BeginInvokeOnMainThread(onTriggered);
                 }
                 catch (OperationCanceledException) { }
+                finally
+                {
+                    Interlocked.CompareExchange(ref lpCts, null, cts);
+                    try { cts.Dispose(); } catch { }
+                }
             }
             catch (Exception ex)
             {
@@ -237,13 +250,14 @@ public static class LongPressExtensions
         bool vibrate = true)
     {
         var handle = new LongPressHandle();
-        var (recognizer, _) = LongPressBehavior.BuildRecognizer(
+        var (recognizer, cancel) = LongPressBehavior.BuildRecognizer(
             target,
             handle,
             () => delayMs,
             () => moveThreshold,
             () => vibrate,
             onLongPress);
+        handle.AttachCancel(cancel);
         target.GestureRecognizers.Add(recognizer);
         return handle;
     }

@@ -2,7 +2,8 @@ namespace Shuka.Android.Controls;
 
 public partial class HistoryLoadingSkeleton : ContentView
 {
-    private bool _isAnimating = false;
+    private volatile bool _isAnimating = false;
+    private int _animGeneration;
 
     public HistoryLoadingSkeleton()
     {
@@ -12,16 +13,21 @@ public partial class HistoryLoadingSkeleton : ContentView
     protected override async void OnParentSet()
     {
         base.OnParentSet();
-        
-        if (Parent != null && !_isAnimating)
+
+        if (Parent != null && IsVisible && !_isAnimating)
         {
             await StartShimmerAnimation();
+        }
+        else if (Parent == null)
+        {
+            StopAnimation();
         }
     }
 
     private Task StartShimmerAnimation()
     {
         _isAnimating = true;
+        int gen = Interlocked.Increment(ref _animGeneration);
 
         // Get all skeleton elements
         var skeletonElements = GetSkeletonElements(SkeletonContainer);
@@ -31,13 +37,14 @@ public partial class HistoryLoadingSkeleton : ContentView
         // in and out of phase with the others.
         _ = Task.Run(async () =>
         {
-            while (_isAnimating && Parent != null)
+            while (_isAnimating && gen == Volatile.Read(ref _animGeneration))
             {
-                await AnimatePulseAsync(skeletonElements, 0.4);
-                if (!_isAnimating) break;
-                await AnimatePulseAsync(skeletonElements, 1.0);
+                bool shouldContinue = await AnimatePulseAsync(skeletonElements, 0.4, gen);
+                if (!shouldContinue || !_isAnimating || gen != Volatile.Read(ref _animGeneration)) break;
 
-                if (!_isAnimating) break;
+                shouldContinue = await AnimatePulseAsync(skeletonElements, 1.0, gen);
+                if (!shouldContinue || !_isAnimating || gen != Volatile.Read(ref _animGeneration)) break;
+
                 await Task.Delay(600); // brief hold between sweeps
             }
         });
@@ -47,14 +54,17 @@ public partial class HistoryLoadingSkeleton : ContentView
 
     /// <summary>
     /// Fades every live skeleton block to <paramref name="opacity"/> in lockstep and waits for
-    /// the whole set to finish, keeping the pulse uniform.
+    /// the whole set to finish, keeping the pulse uniform. Returns false if detached or hidden.
     /// </summary>
-    private static async Task AnimatePulseAsync(List<Border> elements, double opacity)
+    private async Task<bool> AnimatePulseAsync(List<Border> elements, double opacity, int gen)
     {
         try
         {
-            await MainThread.InvokeOnMainThreadAsync(async () =>
+            return await MainThread.InvokeOnMainThreadAsync(async () =>
             {
+                if (!_isAnimating || gen != Volatile.Read(ref _animGeneration) || Parent == null || !IsVisible)
+                    return false;
+
                 var animations = new List<Task>(elements.Count);
                 foreach (var element in elements)
                 {
@@ -64,11 +74,13 @@ public partial class HistoryLoadingSkeleton : ContentView
 
                 if (animations.Count > 0)
                     await Task.WhenAll(animations);
+                return _isAnimating && gen == Volatile.Read(ref _animGeneration) && Parent != null && IsVisible;
             });
         }
         catch
         {
             // Ignore animation failures (e.g. a block detached mid-sweep).
+            return false;
         }
     }
 
@@ -94,6 +106,7 @@ public partial class HistoryLoadingSkeleton : ContentView
     public void StopAnimation()
     {
         _isAnimating = false;
+        Interlocked.Increment(ref _animGeneration);
     }
 
     public async Task FadeOut()

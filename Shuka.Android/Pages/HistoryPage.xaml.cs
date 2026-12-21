@@ -577,6 +577,7 @@ public partial class HistoryPage : ContentPage
 
         EmptyState.IsVisible     = !hasEntries;
         NoResultsState.IsVisible = hasEntries && !hasResults;
+        LoadingSkeletonView.StopAnimation();
         LoadingSkeletonView.IsVisible = false;
 
         HistoryListCollectionView.IsVisible = hasResults && !_isCompactView;

@@ -125,7 +125,16 @@ public partial class DownloadsPage : ContentPage
     {
         base.OnDisappearing();
         _isVisible = false;
+        CancelPendingRefresh();
         UnsubscribeDownloadEvents();
+    }
+
+    private void CancelPendingRefresh()
+    {
+        var cts = Interlocked.Exchange(ref _refreshCts, null);
+        if (cts == null) return;
+        try { cts.Cancel(); } catch { }
+        try { cts.Dispose(); } catch { }
     }
 
     // ── Collection / Property Changes ──────────────────────────────────────────
@@ -197,8 +206,7 @@ public partial class DownloadsPage : ContentPage
         if (!_isVisible && !immediate)
             return;
 
-        _refreshCts?.Cancel();
-        _refreshCts = null;
+        CancelPendingRefresh();
 
         if (immediate)
         {
@@ -212,17 +220,30 @@ public partial class DownloadsPage : ContentPage
         _refreshCts = cts;
         var token = cts.Token;
 
-        Task.Delay(100, token).ContinueWith(t =>
+        _ = DebouncedRefreshAsync(cts, token);
+    }
+
+    private async Task DebouncedRefreshAsync(System.Threading.CancellationTokenSource cts, CancellationToken token)
+    {
+        try
         {
-            if (t.IsCanceled) return;
+            await Task.Delay(100, token);
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                if (token.IsCancellationRequested) return;
+                if (token.IsCancellationRequested || !_isVisible) return;
                 UpdateCategoryCounts();
                 RefreshSummary();
                 _ = FilterListAsync(_activeCategory);
             });
-        });
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _refreshCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
+        }
     }
 
     private void UpdateCategoryCounts()
@@ -258,16 +279,20 @@ public partial class DownloadsPage : ContentPage
 
     private async Task FilterListAsync(DownloadCategory category)
     {
+        // Snapshot the UI-bound ObservableCollection on the main thread before filtering off-thread.
+        var snapshot = MainThread.IsMainThread
+            ? DownloadManager.Instance.Downloads.ToList()
+            : await MainThread.InvokeOnMainThreadAsync(() => DownloadManager.Instance.Downloads.ToList());
+
         var filteredList = await Task.Run(() =>
         {
-            var all = DownloadManager.Instance.Downloads.ToList();
             return category switch
             {
-                DownloadCategory.Downloading => all.Where(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Resuming).ToList(),
-                DownloadCategory.Queued      => all.Where(d => d.Status == DownloadStatus.Pending).ToList(),
-                DownloadCategory.Paused      => all.Where(d => d.Status is DownloadStatus.Paused or DownloadStatus.WaitingForCF).ToList(),
-                DownloadCategory.Completed   => all.Where(d => d.Status == DownloadStatus.Completed).ToList(),
-                DownloadCategory.Failed      => all.Where(d => d.Status is DownloadStatus.Failed or DownloadStatus.Cancelled).ToList(),
+                DownloadCategory.Downloading => snapshot.Where(d => d.Status is DownloadStatus.Downloading or DownloadStatus.Resuming).ToList(),
+                DownloadCategory.Queued      => snapshot.Where(d => d.Status == DownloadStatus.Pending).ToList(),
+                DownloadCategory.Paused      => snapshot.Where(d => d.Status is DownloadStatus.Paused or DownloadStatus.WaitingForCF).ToList(),
+                DownloadCategory.Completed   => snapshot.Where(d => d.Status == DownloadStatus.Completed).ToList(),
+                DownloadCategory.Failed      => snapshot.Where(d => d.Status is DownloadStatus.Failed or DownloadStatus.Cancelled).ToList(),
                 _ => new List<DownloadItem>()
             };
         });
