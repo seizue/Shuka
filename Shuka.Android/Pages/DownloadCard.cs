@@ -43,6 +43,7 @@ public class DownloadCard : ContentView
     private readonly Border _verifyCfBtn;
     private readonly Grid   _trackContainer;
     private string? _lastStrokeKey;
+    private bool? _lastStatusTextIsWarning;
 
     public DownloadCard(DownloadItem item)
     {
@@ -254,8 +255,9 @@ public class DownloadCard : ContentView
         {
             HeightRequest     = 6,
             CornerRadius      = 3,
-            HorizontalOptions = LayoutOptions.Start,
-            WidthRequest      = 0
+            HorizontalOptions = LayoutOptions.Fill,
+            AnchorX           = 0,
+            ScaleX            = 0
         };
         _progressFill.SetDynamicResource(BoxView.ColorProperty, "AccentLight");
 
@@ -264,11 +266,6 @@ public class DownloadCard : ContentView
             HeightRequest   = 6,
             VerticalOptions = LayoutOptions.Center,
             Children        = { progressTrack, _progressFill }
-        };
-
-        _trackContainer.SizeChanged += (s, e) =>
-        {
-            UpdateProgressFill();
         };
 
         _pctLabel = new Label
@@ -353,10 +350,62 @@ public class DownloadCard : ContentView
 
     private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        MainThread.BeginInvokeOnMainThread(() =>
+        switch (e.PropertyName)
         {
-            Refresh();
-        });
+            case nameof(DownloadItem.Progress):
+                MainThread.BeginInvokeOnMainThread(UpdateProgressOnly);
+                break;
+            case nameof(DownloadItem.StatusText):
+            case nameof(DownloadItem.QueuePosition):
+                MainThread.BeginInvokeOnMainThread(UpdateStatusTextOnly);
+                break;
+            case nameof(DownloadItem.Title):
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (_item != null && _titleLabel.Text != _item.Title)
+                        _titleLabel.Text = _item.Title;
+                });
+                break;
+            case nameof(DownloadItem.Author):
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (_item == null) return;
+                    if (_authorLabel.Text != _item.Author)
+                        _authorLabel.Text = _item.Author;
+                    bool authorVisible = !string.IsNullOrEmpty(_item.Author);
+                    if (_authorLabel.IsVisible != authorVisible)
+                        _authorLabel.IsVisible = authorVisible;
+                });
+                break;
+            case nameof(DownloadItem.Status):
+            case nameof(DownloadItem.UntranslatedCount):
+            case nameof(DownloadItem.HasFailedChapters):
+            case nameof(DownloadItem.EpubPath):
+                MainThread.BeginInvokeOnMainThread(Refresh);
+                break;
+            // Ignore LogText and derived notifications (ProgressPct, IsRunning, IsDone, etc.)
+            default:
+                break;
+        }
+    }
+
+    private void UpdateProgressOnly()
+    {
+        if (_item == null) return;
+        string pct = _item.ProgressPct;
+        if (_pctLabel.Text != pct)
+            _pctLabel.Text = pct;
+        UpdateProgressFill();
+    }
+
+    private void UpdateStatusTextOnly()
+    {
+        if (_item == null) return;
+        string statusText = _item.Status == DownloadStatus.Pending
+            ? $"Queued — position #{_item.QueuePosition}"
+            : _item.StatusText;
+        if (_statusTextLabel.Text != statusText)
+            _statusTextLabel.Text = statusText;
     }
 
     private void Refresh()
@@ -396,13 +445,14 @@ public class DownloadCard : ContentView
         bool waitingCf = _item.Status == DownloadStatus.WaitingForCF;
 
         bool hasFailed = done && _item.HasFailedChapters;
-        if (hasFailed || waitingCf)
+        bool isWarning = hasFailed || waitingCf;
+        if (_lastStatusTextIsWarning != isWarning)
         {
-            _statusTextLabel.TextColor = Color.FromArgb("#FF9F0A");
-        }
-        else
-        {
-            _statusTextLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            _lastStatusTextIsWarning = isWarning;
+            if (isWarning)
+                _statusTextLabel.TextColor = Color.FromArgb("#FF9F0A");
+            else
+                _statusTextLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
         }
 
         if (_retranslateBtn.IsVisible != hasFailed)
@@ -436,18 +486,11 @@ public class DownloadCard : ContentView
 
     private void UpdateProgressFill()
     {
-        if (_item == null) return;
-        double trackWidth = _trackContainer.Width;
-        if (trackWidth <= 0) return;
+        if (_item == null || !_progressSection.IsVisible) return;
 
-        if (_progressSection.IsVisible)
-        {
-            double newWidth = Math.Max(0, trackWidth * _item.Progress);
-            if (Math.Abs(_progressFill.WidthRequest - newWidth) > 0.5)
-            {
-                _progressFill.WidthRequest = newWidth;
-            }
-        }
+        double targetScale = Math.Clamp(_item.Progress, 0, 1);
+        if (Math.Abs(_progressFill.ScaleX - targetScale) > 0.002)
+            _progressFill.ScaleX = targetScale;
     }
 
     private static Border CreateActionPillButton(string iconGlyph, string labelText, Action onTap)

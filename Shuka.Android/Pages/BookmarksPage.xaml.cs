@@ -17,7 +17,6 @@ public partial class BookmarksPage : ContentPage
     private const string UntaggedFilterKey = "__untagged__";
     private const int InitialBatchSize = 40;
     private const int IncrementalBatchSize = 40;
-    private const int MaxCachedCovers = 150;
 
     private string? _filterSiteName;  // Changed to non-readonly to allow dynamic filtering
     private string? _filterTag;       // null = All Tags, UntaggedFilterKey = Untagged, else tag name
@@ -47,26 +46,6 @@ public partial class BookmarksPage : ContentPage
     private long _loadedMutationVersion = -1;
     private bool _hasLoadedOnce = false;
     private CancellationTokenSource? _searchDebounceCts;
-
-    // ── Cover image loading (with header support for hotlink-protected CDNs) ─
-    private static readonly HttpClient _coverHttp = new(new HttpClientHandler
-    {
-        AutomaticDecompression = System.Net.DecompressionMethods.All,
-        AllowAutoRedirect = true,
-        MaxAutomaticRedirections = 5,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-        DefaultRequestHeaders =
-        {
-            { "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" },
-            { "Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" }
-        }
-    };
-    private static readonly Dictionary<string, byte[]> _coverBytesCache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly LinkedList<string> _coverCacheOrder = new();
-    private static readonly object _coverCacheLock = new();
-    private static readonly SemaphoreSlim _coverHttpSemaphore = new(4, 4);
 
 
     /// <summary>
@@ -977,58 +956,11 @@ public partial class BookmarksPage : ContentPage
         return Uri.IsWellFormedUriString(url, UriKind.Absolute) ? url : null;
     }
 
-    private static byte[]? TryGetCachedCoverBytes(string coverUrl)
-    {
-        lock (_coverCacheLock)
-        {
-            if (_coverBytesCache.TryGetValue(coverUrl, out var bytes))
-            {
-                _coverCacheOrder.Remove(coverUrl);
-                _coverCacheOrder.AddLast(coverUrl);
-                return bytes;
-            }
-            return null;
-        }
-    }
-
-    private static void CacheCoverBytes(string coverUrl, byte[] bytes)
-    {
-        if (bytes == null || bytes.Length == 0)
-            return;
-
-        lock (_coverCacheLock)
-        {
-            if (_coverBytesCache.ContainsKey(coverUrl))
-            {
-                _coverCacheOrder.Remove(coverUrl);
-                _coverCacheOrder.AddLast(coverUrl);
-                _coverBytesCache[coverUrl] = bytes;
-                return;
-            }
-
-            while (_coverCacheOrder.Count >= MaxCachedCovers)
-            {
-                var oldest = _coverCacheOrder.First?.Value;
-                if (oldest != null)
-                {
-                    _coverCacheOrder.RemoveFirst();
-                    _coverBytesCache.Remove(oldest);
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            _coverCacheOrder.AddLast(coverUrl);
-            _coverBytesCache[coverUrl] = bytes;
-        }
-    }
-
     /// <summary>
     /// Downloads a cover image with proper browser headers so hotlink-protected
     /// CDNs (e.g. media.noveldex.io) return the real image instead of a 403.
-    /// Uses a bounded LRU memory cache + disk cache and respects cell-recycling cancellation.
+    /// Shares the bounded LRU memory cache and HttpClient with <see cref="CoverImageCacheService"/>,
+    /// adds a disk cache, and respects cell-recycling cancellation.
     /// </summary>
     internal static void LoadBookmarkCoverAsync(
         Image targetImg,
@@ -1046,8 +978,8 @@ public partial class BookmarksPage : ContentPage
             return;
         }
 
-        // Check bounded LRU memory cache first
-        var cached = TryGetCachedCoverBytes(coverUrl);
+        // Check shared bounded LRU memory cache first
+        var cached = CoverImageCacheService.GetCachedBytes(coverUrl);
         if (cached != null)
         {
             if (isStillValid == null || isStillValid())
@@ -1073,7 +1005,7 @@ public partial class BookmarksPage : ContentPage
             if (diskBytes != null)
             {
                 var downsampledDisk = CoverImageCacheService.DownsampleBytes(diskBytes);
-                CacheCoverBytes(coverUrl, downsampledDisk);
+                CoverImageCacheService.CacheBytes(coverUrl, downsampledDisk);
 
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
@@ -1086,32 +1018,8 @@ public partial class BookmarksPage : ContentPage
                 return;
             }
 
-            bool acquired = false;
             try
             {
-                await _coverHttpSemaphore.WaitAsync(cancellationToken);
-                acquired = true;
-
-                if (cancellationToken.IsCancellationRequested)
-                    return;
-
-                // Re-check memory cache after waiting in queue
-                var queuedCached = TryGetCachedCoverBytes(coverUrl);
-                if (queuedCached != null)
-                {
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
-                            return;
-                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(queuedCached));
-                        targetImg.IsVisible = true;
-                        if (placeholderView != null) placeholderView.IsVisible = false;
-                    });
-                    return;
-                }
-
-                using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-
                 // Set Referer to the page origin so CDN hotlink checks pass.
                 // For noveldex CDN (media.noveldex.io), referer must be https://noveldex.io/
                 string referer = (siteName?.Contains("noveldex", StringComparison.OrdinalIgnoreCase) == true ||
@@ -1119,27 +1027,21 @@ public partial class BookmarksPage : ContentPage
                     ? "https://noveldex.io/"
                     : $"{uri.Scheme}://{uri.Host}/";
 
-                try { req.Headers.Referrer = new Uri(referer); } catch { }
-
-                using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
-                if (resp.IsSuccessStatusCode)
+                var data = await CoverImageCacheService.FetchBytesAsync(uri, referer, cancellationToken);
+                if (data != null && data.Length > 0)
                 {
-                    var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
-                    if (data != null && data.Length > 0)
-                    {
-                        var downsampled = CoverImageCacheService.DownsampleBytes(data);
-                        CacheCoverBytes(coverUrl, downsampled);
-                        SaveToDiskCache(coverUrl, downsampled);
+                    var downsampled = CoverImageCacheService.DownsampleBytes(data);
+                    CoverImageCacheService.CacheBytes(coverUrl, downsampled);
+                    SaveToDiskCache(coverUrl, downsampled);
 
-                        MainThread.BeginInvokeOnMainThread(() =>
-                        {
-                            if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
-                                return;
-                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
-                            targetImg.IsVisible = true;
-                            if (placeholderView != null) placeholderView.IsVisible = false;
-                        });
-                    }
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
+                            return;
+                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+                        targetImg.IsVisible = true;
+                        if (placeholderView != null) placeholderView.IsVisible = false;
+                    });
                 }
             }
             catch (OperationCanceledException)
@@ -1149,11 +1051,6 @@ public partial class BookmarksPage : ContentPage
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Cover load failed for {coverUrl}: {ex.Message}");
-            }
-            finally
-            {
-                if (acquired)
-                    _coverHttpSemaphore.Release();
             }
         }, cancellationToken);
     }

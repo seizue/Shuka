@@ -56,8 +56,6 @@ public partial class ShukaQuestPage : ContentPage
         catch (ArgumentException ex) when (ex.Message.Contains("already exists in this NameScope"))
         {
             Microsoft.Maui.Controls.Internals.NameScope.SetNameScope(this, null);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
             Microsoft.Maui.Controls.Internals.NameScope.SetNameScope(
                 this, new Microsoft.Maui.Controls.Internals.NameScope());
             InitializeComponent();

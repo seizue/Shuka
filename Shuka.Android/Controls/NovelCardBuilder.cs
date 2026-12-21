@@ -215,7 +215,7 @@ public static class NovelCardBuilder
             height: coverHeight,
             cornerRadius: new CornerRadius(12, 12, 0, 0),
             placeholderSize: 36,
-            useCachedLoader: false);
+            useCachedLoader: true);
 
         if (BookmarkService.Instance.IsBookmarked(novel.Url, source.SiteName))
         {

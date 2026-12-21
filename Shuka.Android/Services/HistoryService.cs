@@ -16,7 +16,7 @@ public class HistoryService
 
     public ObservableCollectionEx<HistoryEntry> Entries { get; } = new();
 
-    private static readonly Dictionary<string, ImageSource> _coverImageCache = new();
+    private static readonly Dictionary<string, ImageSource?> _coverImageCache = new();
     private static readonly object _coverImageLock = new();
 
     // Covers are stored at full resolution (often 100 KB – 1 MB) and MAUI decodes the bitmap on
@@ -31,28 +31,41 @@ public class HistoryService
         Path.Combine(FileSystem.AppDataDirectory, $"covers_thumbs_{CoverThumbnailMaxEdge}");
 
     /// <summary>
+    /// Returns a cached ImageSource for the local cover path, or null if unavailable.
+    /// Caches the existence check per original path so recycled CollectionView cells never
+    /// run synchronous File.Exists() calls on the UI thread during scrolling.
+    /// </summary>
+    public static ImageSource? TryGetCoverImageSource(string? localPath)
+    {
+        if (string.IsNullOrWhiteSpace(localPath))
+            return null;
+
+        lock (_coverImageLock)
+        {
+            if (_coverImageCache.TryGetValue(localPath, out var cached))
+                return cached;
+        }
+
+        string path = ThumbnailPathFor(localPath);
+        if (!File.Exists(path))
+            path = File.Exists(localPath) ? localPath : "";
+
+        ImageSource? source = string.IsNullOrEmpty(path) ? null : ImageSource.FromFile(path);
+
+        lock (_coverImageLock)
+        {
+            _coverImageCache[localPath] = source;
+        }
+
+        return source;
+    }
+
+    /// <summary>
     /// Returns a cached ImageSource for the local cover path, or the default cover. Prefers the
     /// downsampled thumbnail when one has been generated.
     /// </summary>
     public static ImageSource GetCoverImageSource(string? localPath)
-    {
-        if (string.IsNullOrWhiteSpace(localPath))
-            return ImageSource.FromFile("lily.png");
-
-        string path = ThumbnailPathFor(localPath);
-        if (!File.Exists(path))
-            path = localPath;
-
-        lock (_coverImageLock)
-        {
-            if (_coverImageCache.TryGetValue(path, out var source))
-                return source;
-
-            source = ImageSource.FromFile(path);
-            _coverImageCache[path] = source;
-            return source;
-        }
-    }
+        => TryGetCoverImageSource(localPath) ?? ImageSource.FromFile("lily.png");
 
     /// <summary>
     /// Generates any missing cover thumbnails off the UI thread so grid cells bind small bitmaps.
@@ -119,6 +132,13 @@ public class HistoryService
             bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 82, stream);
 
         File.Move(tempPath, thumbnailPath, overwrite: true);
+
+        // Swap the cached ImageSource to the newly generated thumbnail.
+        var thumbSource = ImageSource.FromFile(thumbnailPath);
+        lock (_coverImageLock)
+        {
+            _coverImageCache[coverPath] = thumbSource;
+        }
     }
 
     private static string ThumbnailPathFor(string coverPath)

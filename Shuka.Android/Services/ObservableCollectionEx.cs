@@ -62,4 +62,28 @@ public class ObservableCollectionEx<T> : ObservableCollection<T>
             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         }
     }
+
+    /// <summary>
+    /// Replaces all items in the collection and fires a single Reset notification.
+    /// </summary>
+    public void Reset(IEnumerable<T> items)
+    {
+        _suppressNotification = true;
+        try
+        {
+            Clear();
+            if (items != null)
+            {
+                foreach (var item in items)
+                {
+                    Add(item);
+                }
+            }
+        }
+        finally
+        {
+            _suppressNotification = false;
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
 }

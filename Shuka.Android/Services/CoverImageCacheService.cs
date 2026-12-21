@@ -25,7 +25,7 @@ public static class CoverImageCacheService
         }
     };
 
-    public static ImageSource? GetCachedImage(string? coverUrl)
+    public static byte[]? GetCachedBytes(string? coverUrl)
     {
         if (string.IsNullOrWhiteSpace(coverUrl))
             return null;
@@ -36,9 +36,50 @@ public static class CoverImageCacheService
             {
                 _coverCacheOrder.Remove(coverUrl);
                 _coverCacheOrder.AddLast(coverUrl);
-                return ImageSource.FromStream(() => new MemoryStream(bytes));
+                return bytes;
             }
             return null;
+        }
+    }
+
+    public static ImageSource? GetCachedImage(string? coverUrl)
+    {
+        var bytes = GetCachedBytes(coverUrl);
+        return bytes != null ? ImageSource.FromStream(() => new MemoryStream(bytes)) : null;
+    }
+
+    /// <summary>
+    /// Downloads raw image bytes using the shared HttpClient and concurrency semaphore.
+    /// </summary>
+    public static async Task<byte[]?> FetchBytesAsync(
+        Uri coverUri,
+        string? referrerUrl = null,
+        CancellationToken cancellationToken = default)
+    {
+        bool acquired = false;
+        try
+        {
+            await _coverHttpSemaphore.WaitAsync(cancellationToken);
+            acquired = true;
+
+            if (cancellationToken.IsCancellationRequested) return null;
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
+            if (!string.IsNullOrWhiteSpace(referrerUrl))
+            {
+                try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
+            }
+
+            using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            if (!resp.IsSuccessStatusCode) return null;
+
+            var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
+            return data != null && data.Length > 0 ? data : null;
+        }
+        finally
+        {
+            if (acquired)
+                _coverHttpSemaphore.Release();
         }
     }
 

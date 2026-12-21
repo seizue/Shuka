@@ -469,7 +469,9 @@ public partial class MainPage : ContentPage
         else
         {
             var historyEntry = HistoryService.Instance.FindMatching(url, chapters, chapterFrom, translate);
-            if (historyEntry != null && EpubOpener.IsAccessible(historyEntry.EpubPath))
+            bool historyAccessible = historyEntry != null &&
+                await Task.Run(() => EpubOpener.IsAccessible(historyEntry.EpubPath));
+            if (historyEntry != null && historyAccessible)
             {
                 var tempItem = new DownloadItem
                 {

@@ -150,15 +150,26 @@ public partial class DownloadsPage : ContentPage
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        if (e.OldItems != null)
+        if (e.Action == NotifyCollectionChangedAction.Reset)
         {
-            foreach (DownloadItem item in e.OldItems)
+            foreach (var item in DownloadManager.Instance.Downloads)
+            {
                 item.PropertyChanged -= OnItemPropertyChanged;
-        }
-        if (e.NewItems != null)
-        {
-            foreach (DownloadItem item in e.NewItems)
                 item.PropertyChanged += OnItemPropertyChanged;
+            }
+        }
+        else
+        {
+            if (e.OldItems != null)
+            {
+                foreach (DownloadItem item in e.OldItems)
+                    item.PropertyChanged -= OnItemPropertyChanged;
+            }
+            if (e.NewItems != null)
+            {
+                foreach (DownloadItem item in e.NewItems)
+                    item.PropertyChanged += OnItemPropertyChanged;
+            }
         }
 
         if (!_isVisible) return;
@@ -429,12 +440,18 @@ public partial class DownloadsPage : ContentPage
     internal void HandleRetryRequested(DownloadItem item) => DownloadManager.Instance.Retry(item);
     internal void HandleDismissRequested(DownloadItem item) => DownloadManager.Instance.Dismiss(item);
 
-    internal void HandleShareRequested(DownloadItem item)
+    internal void HandleShareRequested(DownloadItem item) => _ = HandleShareRequestedAsync(item);
+
+    private async Task HandleShareRequestedAsync(DownloadItem item)
     {
-        if (item.EpubPath == null || !EpubOpener.IsAccessible(item.EpubPath)) return;
+        string? epubPath = item.EpubPath;
+        if (string.IsNullOrEmpty(epubPath)) return;
+
+        bool accessible = await Task.Run(() => EpubOpener.IsAccessible(epubPath));
+        if (!accessible) return;
         try
         {
-            EpubOpener.Share(item.EpubPath, item.Title);
+            EpubOpener.Share(epubPath, item.Title);
         }
         catch (Exception ex)
         {
@@ -442,9 +459,19 @@ public partial class DownloadsPage : ContentPage
         }
     }
 
-    internal void HandleOpenRequested(DownloadItem item)
+    internal void HandleOpenRequested(DownloadItem item) => _ = HandleOpenRequestedAsync(item);
+
+    private async Task HandleOpenRequestedAsync(DownloadItem item)
     {
-        string? epubPath = EpubOpener.ResolveAccessiblePath(item.EpubPath, item.Title, item.Url);
+        string? storedPath = item.EpubPath;
+        string title = item.Title;
+        string url = item.Url;
+
+        string? epubPath = await Task.Run(() =>
+        {
+            string? resolved = EpubOpener.ResolveAccessiblePath(storedPath, title, url);
+            return resolved != null ? EpubOpener.PreferFilesystemPath(resolved) : null;
+        });
         if (epubPath == null) return;
 
         // Heal the stored path if it changed (e.g. file was moved)
@@ -465,7 +492,6 @@ public partial class DownloadsPage : ContentPage
             _ = HistoryService.Instance.SaveAsync();
         }
 
-        epubPath = EpubOpener.PreferFilesystemPath(epubPath);
         System.Diagnostics.Debug.WriteLine($"[DownloadsPage] Opening existing EPUB at: {epubPath} for '{item.Title}'");
         try
         {
@@ -512,12 +538,12 @@ public partial class DownloadsPage : ContentPage
         OptionsSheetRedownloadBtn.IsVisible = isCompleted;
 
         // Regenerate EPUB: offer it when the download/translation finished (or failed) but the
-        // EPUB is missing, and the chapter checkpoint is still on disk. This lets the user
-        // rebuild the EPUB — e.g. after a storage-permission error — without re-downloading.
-        bool hasSavedChapters = DownloadManager.Instance.HasRegeneratableCheckpoint(item);
-        OptionsSheetRegenerateBtn.IsVisible = hasSavedChapters &&
-            (item.Status is DownloadStatus.Failed or DownloadStatus.Cancelled
-             || (isCompleted && !item.HasEpub));
+        // EPUB is missing, and the chapter checkpoint is still on disk. Check off the UI thread.
+        bool canOfferRegenerate = item.Status is DownloadStatus.Failed or DownloadStatus.Cancelled
+            || (isCompleted && !item.HasEpub);
+        bool hasSavedChapters = canOfferRegenerate &&
+            await Task.Run(() => DownloadManager.Instance.HasRegeneratableCheckpoint(item));
+        OptionsSheetRegenerateBtn.IsVisible = hasSavedChapters;
 
         OptionsSheetDismissBtn.IsVisible = isCompleted || item.Status == DownloadStatus.Failed || item.Status == DownloadStatus.Cancelled;
 

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 using Shuka.Android.Behaviors;
 using Shuka.Android.Controls;
 using Shuka.Android.Platform;
@@ -20,15 +22,282 @@ public partial class SourceBrowsePage : ContentPage
     private bool _hasMore = true;
     private string _query = "";
 
+    private static readonly HttpClient _translateHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
+
     private readonly bool _cardViewMode = true;
     private bool _translateTitles;
     private double _pageWidth;
+    private double _cardHeight = 160;
     private CancellationTokenSource? _browseCts;
-    private long _lastScrollCheckTicks;
     private bool _openedWebViewForCf;
 
+    private readonly ObservableCollectionEx<BrowseNovelDisplayItem> _displayNovels = new();
     private readonly List<NovelEntry> _loadedNovels = new();
     private readonly Dictionary<string, string> _translatedTitles = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed class BrowseNovelDisplayItem : INotifyPropertyChanged
+    {
+        private string _displayTitle;
+        private double _cardHeight;
+
+        public NovelEntry Novel { get; }
+
+        public string DisplayTitle
+        {
+            get => _displayTitle;
+            set
+            {
+                if (_displayTitle == value) return;
+                _displayTitle = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public double CardHeight
+        {
+            get => _cardHeight;
+            set
+            {
+                if (Math.Abs(_cardHeight - value) < 0.1) return;
+                _cardHeight = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public BrowseNovelDisplayItem(NovelEntry novel, string displayTitle, double cardHeight)
+        {
+            Novel = novel;
+            _displayTitle = displayTitle;
+            _cardHeight = cardHeight;
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    }
+
+    private sealed class BrowseNovelCard : ContentView
+    {
+        private readonly Border _card;
+        private readonly Image _coverImg;
+        private readonly Grid _placeholderGrid;
+        private readonly Label _titleLbl;
+        private readonly string? _referrerUrl;
+        private readonly Func<NovelEntry, Task> _onTapAsync;
+        private readonly Action<NovelEntry> _onLongPress;
+        private BrowseNovelDisplayItem? _item;
+        private CancellationTokenSource? _coverCts;
+
+        public BrowseNovelCard(
+            string? referrerUrl,
+            Func<NovelEntry, Task> onTapAsync,
+            Action<NovelEntry> onLongPress)
+        {
+            _referrerUrl = referrerUrl;
+            _onTapAsync = onTapAsync;
+            _onLongPress = onLongPress;
+
+            var lily = new Image
+            {
+                Source = ImageSource.FromFile("lily.png"),
+                Aspect = Aspect.AspectFit,
+                WidthRequest = 28,
+                HeightRequest = 28,
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center,
+                Opacity = 0.4,
+            };
+
+            _placeholderGrid = new Grid
+            {
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+            };
+            _placeholderGrid.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
+            _placeholderGrid.Add(lily);
+
+            _coverImg = new Image
+            {
+                Aspect = Aspect.AspectFill,
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+                Opacity = 0,
+            };
+
+            _titleLbl = new Label
+            {
+                FontSize = 10,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = Colors.White,
+                LineBreakMode = LineBreakMode.TailTruncation,
+                MaxLines = 2,
+                Margin = new Thickness(4, 2),
+            };
+
+            var titleOverlay = new Border
+            {
+                StrokeThickness = 0,
+                BackgroundColor = Color.FromRgba(0, 0, 0, 170),
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle
+                {
+                    CornerRadius = new CornerRadius(0, 0, 9, 9)
+                },
+                VerticalOptions = LayoutOptions.End,
+                HorizontalOptions = LayoutOptions.Fill,
+                Content = _titleLbl,
+            };
+
+            var cardGrid = new Grid
+            {
+                HorizontalOptions = LayoutOptions.Fill,
+                VerticalOptions = LayoutOptions.Fill,
+            };
+            cardGrid.Add(_placeholderGrid);
+            cardGrid.Add(_coverImg);
+            cardGrid.Add(titleOverlay);
+
+            _card = new Border
+            {
+                StrokeThickness = 1,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+                Padding = new Thickness(0),
+                HorizontalOptions = LayoutOptions.Fill,
+                Content = cardGrid,
+            };
+            _card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+            _card.SetDynamicResource(Border.StrokeProperty, "Stroke");
+
+            var longPress = _card.AttachLongPress(() =>
+            {
+                if (_item != null)
+                    _onLongPress(_item.Novel);
+            }, delayMs: 500);
+
+            _card.GestureRecognizers.Add(new TapGestureRecognizer
+            {
+                Command = new Command(async () =>
+                {
+                    if (longPress.ConsumeLongPress() || _item == null) return;
+                    var novel = _item.Novel;
+                    await _card.ScaleToAsync(0.95, 55, Easing.CubicOut);
+                    await _card.ScaleToAsync(1.0, 55, Easing.SpringOut);
+                    await _onTapAsync(novel);
+                })
+            });
+
+            Content = _card;
+        }
+
+        protected override void OnBindingContextChanged()
+        {
+            base.OnBindingContextChanged();
+
+            var next = BindingContext as BrowseNovelDisplayItem;
+            if (ReferenceEquals(_item, next))
+                return;
+
+            if (_item != null)
+                _item.PropertyChanged -= OnItemPropertyChanged;
+
+            _coverCts?.Cancel();
+            _coverCts?.Dispose();
+            _coverCts = null;
+
+            _item = next;
+            if (_item == null)
+            {
+                _coverImg.Source = null;
+                _coverImg.Opacity = 0;
+                _placeholderGrid.Opacity = 1;
+                return;
+            }
+
+            _item.PropertyChanged += OnItemPropertyChanged;
+            ApplyHeight();
+            ApplyTitle();
+            LoadCover();
+        }
+
+        private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (_item == null) return;
+                if (e.PropertyName == nameof(BrowseNovelDisplayItem.DisplayTitle))
+                    ApplyTitle();
+                else if (e.PropertyName == nameof(BrowseNovelDisplayItem.CardHeight))
+                    ApplyHeight();
+            });
+        }
+
+        private void ApplyTitle()
+        {
+            if (_item != null && _titleLbl.Text != _item.DisplayTitle)
+                _titleLbl.Text = _item.DisplayTitle;
+        }
+
+        private void ApplyHeight()
+        {
+            if (_item != null && _item.CardHeight > 0 && Math.Abs(_card.HeightRequest - _item.CardHeight) > 0.1)
+                _card.HeightRequest = _item.CardHeight;
+        }
+
+        private void LoadCover()
+        {
+            var novel = _item?.Novel;
+            string? coverUrl = novel?.CoverUrl;
+            if (string.IsNullOrWhiteSpace(coverUrl) || !Uri.TryCreate(coverUrl, UriKind.Absolute, out _))
+            {
+                _coverImg.Source = null;
+                _coverImg.Opacity = 0;
+                _placeholderGrid.Opacity = 1;
+                return;
+            }
+
+            var cached = CoverImageCacheService.GetCachedImage(coverUrl);
+            if (cached != null)
+            {
+                _coverImg.Source = cached;
+                _coverImg.Opacity = 1;
+                _placeholderGrid.Opacity = 0;
+                return;
+            }
+
+            _coverImg.Source = null;
+            _coverImg.Opacity = 0;
+            _placeholderGrid.Opacity = 1;
+
+            var cts = new CancellationTokenSource();
+            _coverCts = cts;
+            var token = cts.Token;
+            var expectedNovel = novel;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (!Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri)) return;
+                    var data = await CoverImageCacheService.FetchBytesAsync(uri, _referrerUrl, token);
+                    if (data == null || data.Length == 0 || token.IsCancellationRequested) return;
+
+                    var downsampled = CoverImageCacheService.DownsampleBytes(data);
+                    CoverImageCacheService.CacheBytes(coverUrl, downsampled);
+
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (token.IsCancellationRequested || !ReferenceEquals(_item?.Novel, expectedNovel))
+                            return;
+                        _coverImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+                        _coverImg.Opacity = 1;
+                        _placeholderGrid.Opacity = 0;
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch { }
+            }, token);
+        }
+    }
 
     private SourceFilter? _activeFilter;
     private readonly List<(Border Pill, SourceFilter Filter)> _customFilterPills = new();
@@ -108,7 +377,17 @@ public partial class SourceBrowsePage : ContentPage
         RefreshPills();
         RefreshViewToggle();
         RefreshTranslateToggle();
-        ListScroll.Scrolled += OnListScrolled;
+
+        NovelCollectionView.ItemTemplate = new DataTemplate(() => new BrowseNovelCard(
+            _source.HomeUrl,
+            HandleCardTapAsync,
+            n => _ = _sheets.ShowImageContextMenuAsync(
+                string.IsNullOrWhiteSpace(n.CoverUrl) ? null : n.CoverUrl.Trim(),
+                n.Title,
+                n.Url)));
+        NovelCollectionView.ItemsSource = _displayNovels;
+        UpdateGridMetrics(GetFallbackDisplayWidth());
+
         _ = LoadPageAsync(reset: true);
     }
 
@@ -216,22 +495,26 @@ public partial class SourceBrowsePage : ContentPage
         if (_translateTitles)
             await TranslateAllTitlesAsync();
         else
-            RebuildNovelGrid();
+            UpdateDisplayTitles();
     }
 
     private async Task TranslateAllTitlesAsync()
     {
         if (_loadedNovels.Count == 0) return;
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-        var translator = new Translator(http);
+        var translator = new Translator(_translateHttp);
 
         var untranslated = _loadedNovels
             .Where(n => !string.IsNullOrWhiteSpace(n.Title) && !_translatedTitles.ContainsKey(n.Title))
             .ToList();
 
-        if (untranslated.Count == 0) return;
+        if (untranslated.Count == 0)
+        {
+            UpdateDisplayTitles();
+            return;
+        }
 
+        bool anyTranslated = false;
         foreach (var novel in untranslated)
         {
             if (!_translateTitles) break;
@@ -242,13 +525,33 @@ public partial class SourceBrowsePage : ContentPage
                     !string.Equals(translated, novel.Title, StringComparison.OrdinalIgnoreCase))
                 {
                     _translatedTitles[novel.Title] = translated;
+                    anyTranslated = true;
                 }
             }
             catch { }
             await Task.Delay(50);
         }
 
-        RebuildNovelGrid();
+        if (anyTranslated)
+            UpdateDisplayTitles();
+    }
+
+    private string GetDisplayTitle(NovelEntry novel)
+    {
+        string? translated = _translateTitles && !string.IsNullOrWhiteSpace(novel.Title) &&
+                             _translatedTitles.TryGetValue(novel.Title, out var tr)
+            ? tr
+            : null;
+        return NovelCardBuilder.CleanDisplayTitle(novel.Title, translated);
+    }
+
+    private void UpdateDisplayTitles()
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            foreach (var item in _displayNovels)
+                item.DisplayTitle = GetDisplayTitle(item.Novel);
+        });
     }
 
     // ── Adaptive grid layout ─────────────────────────────────────────────────
@@ -259,28 +562,34 @@ public partial class SourceBrowsePage : ContentPage
         if (width > 0 && Math.Abs(width - _pageWidth) > 1)
         {
             _pageWidth = width;
-            if (NovelList.Children.Count > 0)
-                RebuildNovelGrid();
+            UpdateGridMetrics(width);
         }
     }
 
-    private void RebuildNovelGrid()
+    private void UpdateGridMetrics(double effectiveWidth)
     {
-        MainThread.BeginInvokeOnMainThread(() =>
+        int cols = effectiveWidth switch
         {
-            NovelList.BatchBegin();
-            try
-            {
-                NovelList.Children.Clear();
-                RenderNovelsIntoGrid(new List<NovelEntry>(_loadedNovels));
-                if (_hasMore)
-                    NovelList.Children.Add(BuildLoadMoreButton());
-            }
-            finally
-            {
-                NovelList.BatchCommit();
-            }
-        });
+            > 750 => 6,
+            > 550 => 5,
+            > 420 => 4,
+            _ => 3,
+        };
+
+        const double colSpacing = 6;
+        const double horizontalPadding = 32;
+        double cardWidth = effectiveWidth > horizontalPadding
+            ? Math.Max(60, (effectiveWidth - horizontalPadding - (cols - 1) * colSpacing) / cols)
+            : 100;
+        double newHeight = Math.Round(cardWidth * 1.5);
+
+        NovelGridLayout.Span = cols;
+        if (Math.Abs(_cardHeight - newHeight) > 0.5)
+        {
+            _cardHeight = newHeight;
+            foreach (var item in _displayNovels)
+                item.CardHeight = newHeight;
+        }
     }
 
     private static double GetFallbackDisplayWidth()
@@ -295,65 +604,6 @@ public partial class SourceBrowsePage : ContentPage
         catch
         {
             return 360;
-        }
-    }
-
-    private void RenderNovelsIntoGrid(IEnumerable<NovelEntry> novels)
-    {
-        double effectiveWidth = _pageWidth > 0
-            ? _pageWidth
-            : (Width > 0 ? Width : (ListScroll.Width > 0 ? ListScroll.Width : GetFallbackDisplayWidth()));
-
-        int cols = effectiveWidth switch
-        {
-            > 750 => 6,
-            > 550 => 5,
-            > 420 => 4,
-            _ => 3,
-        };
-
-        const double colSpacing = 6;
-        const double horizontalPadding = 32; // NovelList Padding="16,12,16,40"
-        double? cardWidth = effectiveWidth > horizontalPadding
-            ? Math.Max(60, (effectiveWidth - horizontalPadding - (cols - 1) * colSpacing) / cols)
-            : null;
-
-        var list = novels.ToList();
-        var token = _browseCts?.Token ?? CancellationToken.None;
-        var rows = NovelCardBuilder.BuildAdaptiveGridRows(
-            list,
-            cols,
-            columnSpacing: colSpacing,
-            novel =>
-            {
-                string? translated = _translateTitles && !string.IsNullOrWhiteSpace(novel.Title) &&
-                                     _translatedTitles.TryGetValue(novel.Title, out var tr)
-                    ? tr
-                    : null;
-
-                return NovelCardBuilder.BuildCompactBrowseCard(
-                    novel,
-                    translated,
-                    _source.HomeUrl,
-                    token,
-                    HandleCardTapAsync,
-                    n => _ = _sheets.ShowImageContextMenuAsync(
-                        string.IsNullOrWhiteSpace(n.CoverUrl) ? null : n.CoverUrl.Trim(),
-                        n.Title,
-                        n.Url),
-                    cardWidth);
-            },
-            padLastRowWithFiller: false);
-
-        NovelList.BatchBegin();
-        try
-        {
-            foreach (var r in rows)
-                NovelList.Children.Add(r);
-        }
-        finally
-        {
-            NovelList.BatchCommit();
         }
     }
 
@@ -478,7 +728,10 @@ public partial class SourceBrowsePage : ContentPage
             MainThread.BeginInvokeOnMainThread(() =>
             {
                 _loadedNovels.Clear();
-                NovelList.Children.Clear();
+                _displayNovels.Reset(Array.Empty<BrowseNovelDisplayItem>());
+                LoadMoreFooter.Content = null;
+                FallbackStateHost.Children.Clear();
+                FallbackStateScroll.IsVisible = false;
                 LoadingState.IsVisible = true;
                 EmptyState.IsVisible = false;
                 ListRefreshView.IsVisible = false;
@@ -520,29 +773,25 @@ public partial class SourceBrowsePage : ContentPage
                     {
                         EmptyState.IsVisible = true;
                         ListRefreshView.IsVisible = false;
+                        FallbackStateScroll.IsVisible = false;
                         return;
                     }
 
+                    FallbackStateScroll.IsVisible = false;
                     ListRefreshView.IsVisible = true;
                     EmptyState.IsVisible = false;
 
-                    NovelList.BatchBegin();
-                    try
-                    {
-                        var oldLoadMore = NovelList.Children.LastOrDefault(
-                            c => c is Border b && b.AutomationId == "LoadMoreBtn");
-                        if (oldLoadMore != null) NovelList.Children.Remove(oldLoadMore);
+                    _loadedNovels.AddRange(result.Novels);
+                    var newItems = result.Novels
+                        .Select(n => new BrowseNovelDisplayItem(n, GetDisplayTitle(n), _cardHeight))
+                        .ToList();
 
-                        _loadedNovels.AddRange(result.Novels);
-                        RenderNovelsIntoGrid(result.Novels);
+                    if (reset)
+                        _displayNovels.Reset(newItems);
+                    else
+                        _displayNovels.AddRange(newItems);
 
-                        if (_hasMore)
-                            NovelList.Children.Add(BuildLoadMoreButton());
-                    }
-                    finally
-                    {
-                        NovelList.BatchCommit();
-                    }
+                    LoadMoreFooter.Content = _hasMore ? BuildLoadMoreButton() : null;
 
                     if (_translateTitles)
                         _ = TranslateAllTitlesAsync();
@@ -562,15 +811,15 @@ public partial class SourceBrowsePage : ContentPage
                 {
                     LoadingState.IsVisible = false;
                     if ((ex is CloudflareExpiredException || ex.InnerException is CloudflareExpiredException) &&
-                        NovelList.Children.Count == 0)
+                        _displayNovels.Count == 0)
                     {
                         ShowWebViewOnlyState();
                         return;
                     }
 
-                    EmptyState.IsVisible = NovelList.Children.Count == 0;
-                    ListRefreshView.IsVisible = NovelList.Children.Count > 0;
-                    if (NovelList.Children.Count == 0)
+                    EmptyState.IsVisible = _displayNovels.Count == 0;
+                    ListRefreshView.IsVisible = _displayNovels.Count > 0;
+                    if (_displayNovels.Count == 0)
                     {
                         var errLabel = new Label
                         {
@@ -580,8 +829,10 @@ public partial class SourceBrowsePage : ContentPage
                             Margin = new Thickness(16),
                         };
                         errLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
-                        NovelList.Children.Add(errLabel);
-                        ListRefreshView.IsVisible = true;
+                        FallbackStateHost.Children.Clear();
+                        FallbackStateHost.Children.Add(errLabel);
+                        FallbackStateScroll.IsVisible = true;
+                        ListRefreshView.IsVisible = false;
                         EmptyState.IsVisible = false;
                     }
                 }
@@ -608,8 +859,9 @@ public partial class SourceBrowsePage : ContentPage
     private void ShowWebViewOnlyState()
     {
         EmptyState.IsVisible = false;
-        ListRefreshView.IsVisible = true;
-        NovelList.Children.Clear();
+        ListRefreshView.IsVisible = false;
+        FallbackStateScroll.IsVisible = true;
+        FallbackStateHost.Children.Clear();
 
         var icon = new Label
         {
@@ -719,7 +971,7 @@ public partial class SourceBrowsePage : ContentPage
             })
         });
 
-        NovelList.Children.Add(new VerticalStackLayout
+        FallbackStateHost.Children.Add(new VerticalStackLayout
         {
             Spacing = 14,
             HorizontalOptions = LayoutOptions.Center,
@@ -759,18 +1011,10 @@ public partial class SourceBrowsePage : ContentPage
         });
     }
 
-    private void OnListScrolled(object? sender, ScrolledEventArgs e)
+    private void OnRemainingItemsThresholdReached(object? sender, EventArgs e)
     {
         if (Interlocked.CompareExchange(ref _isLoadingPage, 0, 0) != 0 || !_hasMore) return;
-
-        long now = Environment.TickCount64;
-        if (now - _lastScrollCheckTicks < 80) return;
-        _lastScrollCheckTicks = now;
-
-        double scrollBottom = e.ScrollY + ListScroll.Height;
-        double contentHeight = ListScroll.ContentSize.Height;
-        if (contentHeight > 0 && scrollBottom >= contentHeight - 500)
-            _ = LoadPageAsync(reset: false);
+        _ = LoadPageAsync(reset: false);
     }
 
     private async void OnListRefreshing(object? sender, EventArgs e)
@@ -807,7 +1051,7 @@ public partial class SourceBrowsePage : ContentPage
         {
             Command = new Command(async () =>
             {
-                NovelList.Children.Remove(btn);
+                LoadMoreFooter.Content = null;
                 await LoadPageAsync(reset: false);
             })
         });

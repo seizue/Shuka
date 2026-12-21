@@ -29,6 +29,7 @@ public partial class HistoryPage : ContentPage
     private bool _isPageActionsSheetOpen;
     private bool _isCompactView; // true => grid layout
     private bool _isVisible;
+    private bool _needsReload = true;
     private double _lastWidth = -1;
     private double _gridCardHeight = 120;
 
@@ -90,7 +91,8 @@ public partial class HistoryPage : ContentPage
             // Smoothly auto-reconcile any EPUB files moved to another folder
             _ = ReconcileMissingFilesAsync();
 
-            await LoadInitialBatch();
+            if (_needsReload || _displayEntries.Count != HistoryService.Instance.Entries.Count && string.IsNullOrEmpty(_searchQuery))
+                await LoadInitialBatch();
         }
         catch (Exception ex)
         {
@@ -284,9 +286,8 @@ public partial class HistoryPage : ContentPage
                         gridCardHeight: _gridCardHeight));
                 }
 
-                if (_displayEntries.Count > 0)
-                    _displayEntries.Clear();
-                _displayEntries.AddRange(items); // one Reset notification
+                _displayEntries.Reset(items); // single Reset notification
+                _needsReload = false;
 
                 await HideLoadingSkeleton();
                 UpdateCountLabel();
@@ -311,6 +312,7 @@ public partial class HistoryPage : ContentPage
 
     private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        _needsReload = true;
         if (!_isVisible) return;
 
         MainThread.BeginInvokeOnMainThread(async () =>
@@ -792,8 +794,12 @@ public partial class HistoryPage : ContentPage
             // folder (incl. SD card) is found on the first tap, before resolving the path.
             await EpubOpener.WarmEpubIndexAsync();
 
-            // Resolve the best accessible path — never enqueue a download from here.
-            string? epubPath = EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
+            // Resolve the best accessible path off the UI thread — never enqueue a download from here.
+            string storedPath = entry.EpubPath ?? "";
+            string title = entry.Title;
+            string url = entry.Url;
+            string? epubPath = await Task.Run(() =>
+                EpubOpener.ResolveAccessiblePath(storedPath, title, url));
 
             if (epubPath != null && epubPath != entry.EpubPath)
             {
@@ -820,13 +826,18 @@ public partial class HistoryPage : ContentPage
                 return;
             }
 
-            // Prefer a real filesystem path for external readers (Moon+ etc.)
-            epubPath = EpubOpener.PreferFilesystemPath(epubPath);
+            // Prefer a real filesystem path for external readers (Moon+ etc.) and verify accessibility off the UI thread.
+            var (preferredPath, isAccessible) = await Task.Run(() =>
+            {
+                string preferred = EpubOpener.PreferFilesystemPath(epubPath);
+                return (preferred, EpubOpener.IsAccessible(preferred));
+            });
+            epubPath = preferredPath;
 
             // Never open a missing/stale file in an external reader: re-verify the resolved path
             // is still reachable and offer to locate the file instead of launching an app that
             // would show nothing (or an old imported copy).
-            if (!EpubOpener.IsAccessible(epubPath))
+            if (!isAccessible)
             {
                 System.Diagnostics.Debug.WriteLine(
                     $"[HistoryPage] Resolved path no longer accessible — not opening: '{epubPath}'");

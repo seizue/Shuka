@@ -173,17 +173,40 @@
                        HorizontalOptions="Center" />
             </VerticalStackLayout>
 
-            <!-- Scrollable novel grid with pull-to-refresh -->
+            <!-- Scrollable virtualized novel grid with pull-to-refresh -->
             <RefreshView x:Name="ListRefreshView"
                          IsVisible="False"
                          Refreshing="OnListRefreshing"
                          RefreshColor="{DynamicResource AccentLight}">
-                <ScrollView x:Name="ListScroll">
-                    <VerticalStackLayout x:Name="NovelList"
-                                         Padding="16,12,16,40"
-                                         Spacing="10" />
-                </ScrollView>
+                <CollectionView x:Name="NovelCollectionView"
+                                SelectionMode="None"
+                                Margin="16,0,16,0"
+                                RemainingItemsThreshold="6"
+                                RemainingItemsThresholdReached="OnRemainingItemsThresholdReached">
+                    <CollectionView.ItemsLayout>
+                        <GridItemsLayout x:Name="NovelGridLayout"
+                                         Orientation="Vertical"
+                                         Span="3"
+                                         HorizontalItemSpacing="6"
+                                         VerticalItemSpacing="10" />
+                    </CollectionView.ItemsLayout>
+                    <CollectionView.Header>
+                        <BoxView HeightRequest="12" Color="Transparent" />
+                    </CollectionView.Header>
+                    <CollectionView.Footer>
+                        <ContentView x:Name="LoadMoreFooter"
+                                     Padding="0,12,0,32" />
+                    </CollectionView.Footer>
+                </CollectionView>
             </RefreshView>
+
+            <!-- Fallback state for CF-protected / error messages -->
+            <ScrollView x:Name="FallbackStateScroll" IsVisible="False">
+                <VerticalStackLayout x:Name="FallbackStateHost"
+                                     Padding="16,12,16,40"
+                                     Spacing="12"
+                                     VerticalOptions="Center" />
+            </ScrollView>
 
             <!-- Image context menu (long-press on cover) — same actions as Shuka Quest -->
             <Grid x:Name="ImageContextMenuOverlay"

@@ -19,7 +19,9 @@ public class DownloadManager
 {
     public static readonly DownloadManager Instance = new();
 
-    public ObservableCollection<DownloadItem> Downloads { get; } = new();
+    public ObservableCollectionEx<DownloadItem> Downloads { get; } = new();
+
+    private bool _suppressAutoSave;
 
     // Lock for queue processing to ensure serialized checks
     private readonly SemaphoreSlim _queueLock = new(1, 1);
@@ -46,7 +48,8 @@ public class DownloadManager
                 foreach (DownloadItem item in e.NewItems)
                     RegisterItemChange(item);
             }
-            _ = SaveQueueAsync(includeExternalBackup: true);
+            if (!_suppressAutoSave)
+                _ = SaveQueueAsync(includeExternalBackup: true);
             UpdateQueuePositions();
         };
 
@@ -123,10 +126,19 @@ public class DownloadManager
 
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                foreach (var item in list)
+                _suppressAutoSave = true;
+                try
                 {
-                    item.Cts = new CancellationTokenSource();
-                    Downloads.Add(item);
+                    foreach (var item in list)
+                    {
+                        item.Cts = new CancellationTokenSource();
+                        RegisterItemChange(item);
+                    }
+                    Downloads.AddRange(list);
+                }
+                finally
+                {
+                    _suppressAutoSave = false;
                 }
             });
 
@@ -141,6 +153,9 @@ public class DownloadManager
             try { await Platforms.Android.EpubOpener.WarmEpubIndexAsync(); } catch { }
 #endif
 
+            // Re-queue unfinished items on the UI thread, then resolve any existing EPUB paths
+            // off the UI thread before applying adoptions back on the main thread.
+            var candidatesToAdopt = new List<DownloadItem>();
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
                 foreach (var item in list)
@@ -165,19 +180,36 @@ public class DownloadManager
                         item.CfRetryCount = 0;
                         item.ForceRebuild = false;
                     }
-                }
 
-                foreach (var item in list.Where(i => i.Status == DownloadStatus.Pending))
-                {
-                    if (TryAdoptExistingEpub(item))
-                    {
-                        System.Diagnostics.Debug.WriteLine(
-                            $"[DownloadManager] LoadQueueAsync adopted existing EPUB for '{item.Title}'");
-                    }
+                    if (item.Status == DownloadStatus.Pending && !item.ForceRebuild)
+                        candidatesToAdopt.Add(item);
                 }
 
                 UpdateQueuePositions();
             });
+
+            var adoptions = new List<(DownloadItem Item, HistoryEntry? Existing, string Path)>();
+            foreach (var item in candidatesToAdopt)
+            {
+                var (existing, path) = ResolveExistingEpubForAdoption(item);
+                if (path != null)
+                    adoptions.Add((item, existing, path));
+            }
+
+            if (adoptions.Count > 0)
+            {
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    foreach (var (item, existing, path) in adoptions)
+                    {
+                        ApplyExistingEpubAdoption(item, existing, path);
+                        System.Diagnostics.Debug.WriteLine(
+                            $"[DownloadManager] LoadQueueAsync adopted existing EPUB for '{item.Title}'");
+                    }
+
+                    UpdateQueuePositions();
+                });
+            }
 
             // Reconcile: completed downloads that have no history entry are added to history now.
             // This covers novels that were downloaded before history.json existed, or whose
@@ -247,13 +279,9 @@ public class DownloadManager
         });
     }
 
-    /// <summary>
-    /// If an accessible EPUB already exists for this item's URL, range, and translation mode,
-    /// mark it completed without downloading. Returns true when an existing file was adopted.
-    /// </summary>
-    public bool TryAdoptExistingEpub(DownloadItem item)
+    private static (HistoryEntry? Existing, string? Path) ResolveExistingEpubForAdoption(DownloadItem item)
     {
-        if (item.ForceRebuild) return false;
+        if (item.ForceRebuild) return (null, null);
 
         var existing = HistoryService.Instance.FindMatching(
             item.Url, item.Chapters, item.ChapterFrom, item.Translate);
@@ -282,8 +310,14 @@ public class DownloadManager
             }
         }
 
-        if (path == null) return false;
+        return (existing, path);
+#else
+        return (existing, null);
+#endif
+    }
 
+    private static void ApplyExistingEpubAdoption(DownloadItem item, HistoryEntry? existing, string path)
+    {
         System.Diagnostics.Debug.WriteLine(
             $"[DownloadManager] TryAdoptExistingEpub: adopting '{path}' for URL={item.Url}");
 
@@ -310,10 +344,19 @@ public class DownloadManager
         item.Progress   = 1.0;
         item.StatusText = "Done";
         item.Status     = DownloadStatus.Completed;
+    }
+
+    /// <summary>
+    /// If an accessible EPUB already exists for this item's URL, range, and translation mode,
+    /// mark it completed without downloading. Returns true when an existing file was adopted.
+    /// </summary>
+    public bool TryAdoptExistingEpub(DownloadItem item)
+    {
+        var (existing, path) = ResolveExistingEpubForAdoption(item);
+        if (path == null) return false;
+
+        ApplyExistingEpubAdoption(item, existing, path);
         return true;
-#else
-        return false;
-#endif
     }
 
     private static bool ResolveTranslate(string url, bool? translate) =>
@@ -371,11 +414,14 @@ public class DownloadManager
                     Author        = hist.Author ?? "",
                     TotalChapters = hist.ChapterCount,
                 };
-                // Insert synchronously (marshalled to the UI thread) so the item is in the
-                // collection before we return — otherwise an immediate FindExisting() lookup
-                // on the caller's thread can miss it.
-                MainThread.InvokeOnMainThreadAsync(() => Downloads.Insert(0, adopted))
-                    .GetAwaiter().GetResult();
+                // Insert synchronously (marshalled to the UI thread when needed) so the item
+                // is in the collection before we return — otherwise an immediate FindExisting()
+                // lookup on the caller's thread can miss it.
+                if (MainThread.IsMainThread)
+                    Downloads.Insert(0, adopted);
+                else
+                    MainThread.InvokeOnMainThreadAsync(() => Downloads.Insert(0, adopted))
+                        .GetAwaiter().GetResult();
                 return adopted;
             }
         }
@@ -393,14 +439,22 @@ public class DownloadManager
             EnqueuedAt   = DateTime.UtcNow
         };
 
-        // Insert synchronously (marshalled to the UI thread) so the item is in the collection
-        // before we return — otherwise an immediate FindExisting() lookup on the caller's
-        // thread can miss it.
-        MainThread.InvokeOnMainThreadAsync(() =>
+        // Insert synchronously (marshalled to the UI thread when needed) so the item is in the
+        // collection before we return — otherwise an immediate FindExisting() lookup on the
+        // caller's thread can miss it.
+        if (MainThread.IsMainThread)
         {
             Downloads.Insert(0, item);
             _ = ProcessQueueAsync();
-        }).GetAwaiter().GetResult();
+        }
+        else
+        {
+            MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                Downloads.Insert(0, item);
+                _ = ProcessQueueAsync();
+            }).GetAwaiter().GetResult();
+        }
         return item;
     }
 
@@ -759,14 +813,7 @@ public class DownloadManager
                     break;
             }
 
-            for (int i = 0; i < sorted.Count; i++)
-            {
-                int oldIndex = Downloads.IndexOf(sorted[i]);
-                if (oldIndex != i)
-                {
-                    Downloads.Move(oldIndex, i);
-                }
-            }
+            Downloads.Reset(sorted);
 
             _ = ProcessQueueAsync();
         });
@@ -778,8 +825,11 @@ public class DownloadManager
         MainThread.BeginInvokeOnMainThread(() =>
         {
             var finished = Downloads.Where(d => d.IsFinished).ToList();
+            if (finished.Count == 0) return;
+
             foreach (var item in finished)
-                Downloads.Remove(item);
+                item.PropertyChanged -= OnItemPropertyChanged;
+            Downloads.RemoveRange(finished);
         });
     }
 
@@ -1160,14 +1210,13 @@ public class DownloadManager
 #if ANDROID
             if (!item.ForceRebuild)
             {
-                // RunAsync executes on a thread-pool thread (Task.Run), but
-                // TryAdoptExistingEpub mutates bound properties (Title, Status,
-                // Progress...). Marshal to the UI thread so PropertyChanged
-                // fires there, matching the rest of the pipeline.
-                bool adopted = false;
-                await MainThread.InvokeOnMainThreadAsync(() => adopted = TryAdoptExistingEpub(item));
-                if (adopted)
+                // Resolve the EPUB path on the background thread (RunAsync runs on Task.Run),
+                // then marshal only the property mutations to the UI thread.
+                var (existing, path) = ResolveExistingEpubForAdoption(item);
+                if (path != null)
                 {
+                    await MainThread.InvokeOnMainThreadAsync(() =>
+                        ApplyExistingEpubAdoption(item, existing, path));
                     System.Diagnostics.Debug.WriteLine(
                         $"[DownloadManager.RunAsync] Early-adopted existing EPUB for URL={item.Url}");
                     return;

@@ -96,6 +96,8 @@ public class HistoryCard : ContentView
     private HistoryDisplayEntry? _display;
     private bool _fileExists;
     private string? _appliedStrokeKey;
+    private string? _appliedCoverBgKey;
+    private string? _appliedFileColorKey;
 
     public HistoryCard(bool isCompact)
     {
@@ -226,7 +228,7 @@ public class HistoryCard : ContentView
             Aspect            = Aspect.AspectFill,
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions   = LayoutOptions.Fill,
-            IsVisible         = false,
+            Opacity           = 0,
         };
 
         var lilyImg = new Image
@@ -422,30 +424,21 @@ public class HistoryCard : ContentView
         var entry = _display?.Entry;
         if (entry == null) return;
 
-        bool hasCover = entry.IsCoverAvailable &&
-                        !string.IsNullOrWhiteSpace(entry.CoverLocalPath) &&
-                        File.Exists(entry.CoverLocalPath);
+        var coverSource = entry.IsCoverAvailable
+            ? HistoryService.TryGetCoverImageSource(entry.CoverLocalPath)
+            : null;
+        bool hasCover = coverSource != null;
 
+        if (_coverImg != null && !ReferenceEquals(_coverImg.Source, coverSource))
+            _coverImg.Source = coverSource;
+
+        // Swap the fallback/cover by Opacity instead of IsVisible in both grid and list modes.
+        // Visibility changes force a measure/layout pass of the whole cell subtree during scroll;
+        // opacity is a paint-only change.
         if (_coverImg != null)
-            _coverImg.Source = hasCover ? HistoryService.GetCoverImageSource(entry.CoverLocalPath) : null;
-
-        if (_isCompact)
-        {
-            // Compact grid: swap the fallback/cover by Opacity instead of IsVisible. Visibility
-            // changes force a measure/layout pass of the whole cell subtree, which is the dominant
-            // cost when scrolling a 4-column grid; opacity is a paint-only change.
-            if (_coverImg != null)
-                _coverImg.Opacity = hasCover ? 1 : 0;
-            if (_coverFallbackBg != null)
-                _coverFallbackBg.Opacity = hasCover ? 0 : 1;
-        }
-        else
-        {
-            if (_coverImg != null)
-                _coverImg.IsVisible = hasCover;
-            if (_coverFallbackBg != null)
-                _coverFallbackBg.IsVisible = !hasCover;
-        }
+            _coverImg.Opacity = hasCover ? 1 : 0;
+        if (_coverFallbackBg != null)
+            _coverFallbackBg.Opacity = hasCover ? 0 : 1;
 
         if (_titleLabel != null && _titleLabel.Text != entry.Title)
             _titleLabel.Text = entry.Title;
@@ -456,25 +449,49 @@ public class HistoryCard : ContentView
         }
         else
         {
-            if (_coverBorder != null)
-                _coverBorder.SetDynamicResource(Border.BackgroundColorProperty, hasCover ? "BgInput" : "AccentContainer");
+            string coverBgKey = hasCover ? "BgInput" : "AccentContainer";
+            if (_coverBorder != null && _appliedCoverBgKey != coverBgKey)
+            {
+                _appliedCoverBgKey = coverBgKey;
+                _coverBorder.SetDynamicResource(Border.BackgroundColorProperty, coverBgKey);
+            }
 
             if (_authorLabel != null)
             {
-                _authorLabel.Text      = string.IsNullOrWhiteSpace(entry.Author) ? "" : entry.Author;
-                _authorLabel.IsVisible = !string.IsNullOrWhiteSpace(entry.Author);
+                string author = string.IsNullOrWhiteSpace(entry.Author) ? "" : entry.Author;
+                if (_authorLabel.Text != author)
+                    _authorLabel.Text = author;
+                bool showAuthor = author.Length > 0;
+                if (_authorLabel.IsVisible != showAuthor)
+                    _authorLabel.IsVisible = showAuthor;
             }
 
             if (_metaLabel != null)
-                _metaLabel.Text = $"{entry.ChapterCount} chapters  ·  {entry.CompletedAt:MMM d, yyyy}";
+            {
+                string meta = $"{entry.ChapterCount} chapters  ·  {entry.CompletedAt:MMM d, yyyy}";
+                if (_metaLabel.Text != meta)
+                    _metaLabel.Text = meta;
+            }
 
             _fileExists = entry.IsFileAvailable;
-            if (_fileLabel != null)
-                _fileLabel.SetDynamicResource(Label.TextColorProperty, _fileExists ? "Success" : "Warning");
+            string fileColorKey = _fileExists ? "Success" : "Warning";
+            if (_fileLabel != null && _appliedFileColorKey != fileColorKey)
+            {
+                _appliedFileColorKey = fileColorKey;
+                _fileLabel.SetDynamicResource(Label.TextColorProperty, fileColorKey);
+            }
             if (_fileIconSpan != null)
-                _fileIconSpan.Text = _fileExists ? "\uE876" : "\uE5CD";
+            {
+                string iconText = _fileExists ? "\uE876" : "\uE5CD";
+                if (_fileIconSpan.Text != iconText)
+                    _fileIconSpan.Text = iconText;
+            }
             if (_fileTextSpan != null)
-                _fileTextSpan.Text = _fileExists ? " File available" : " File missing / moved";
+            {
+                string fileText = _fileExists ? " File available" : " File missing / moved";
+                if (_fileTextSpan.Text != fileText)
+                    _fileTextSpan.Text = fileText;
+            }
         }
 
         ApplySelection();
