@@ -127,7 +127,15 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// </summary>
     public static async Task VerifyInteractivelyAsync(string url, CancellationToken ct = default)
     {
-        await _sem.WaitAsync(ct);
+        try
+        {
+            await _sem.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            MainThread.BeginInvokeOnMainThread(HidePersistentOverlay);
+            throw;
+        }
         try
         {
             var helper = new WebViewCloudflareBypass(interactiveOnChallenge: true);
@@ -151,6 +159,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             try
             {
                 _interactiveDismissedBeforeFetch = false;
+                _interactiveLoadingPending = true;
                 EnsurePersistentOverlayCreated();
                 EnsurePersistentAttachedToCurrentPage();
                 ConfigureAndroidWebView(_persistentWebView);
@@ -217,6 +226,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// </summary>
     private static void HidePersistentOverlay()
     {
+        _interactiveLoadingPending = false;
         if (_persistentLoadingOverlay != null)
         {
             _persistentLoadingOverlay.IsVisible = false;
@@ -234,6 +244,16 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         }
     }
 
+    /// <summary>
+    /// Used by background silent fetches so they never dismiss an interactive loading
+    /// overlay that is already visible while waiting for the semaphore.
+    /// </summary>
+    private static void HidePersistentOverlayIfNotPending()
+    {
+        if (_interactiveLoadingPending) return;
+        HidePersistentOverlay();
+    }
+
     // Persistent WebView reused for Noveldex and 69shuba fetches.
     // Navigating one long-lived WebView avoids WebKit DOM accumulation that
     // causes Android to freeze after 15+ separate WebView instances.
@@ -244,6 +264,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     private static Label?     _persistentHeaderSub;
     private static CancellationTokenSource? _interactiveDismissCts;
     private static bool       _interactiveDismissedBeforeFetch;
+    private static bool       _interactiveLoadingPending;
 
     /// <summary>
     /// Returns cookies stored by Android's WebKit CookieManager for a given host.
@@ -511,8 +532,20 @@ public class WebViewCloudflareBypass : ICloudflareBypass
         MainThread.BeginInvokeOnMainThread(async () =>
         {
             using var interactiveCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            _interactiveDismissCts = interactiveCts;
+            if (_interactiveOnChallenge)
+            {
+                _interactiveLoadingPending = false;
+                _interactiveDismissCts = interactiveCts;
+            }
             var loopCt = interactiveCts.Token;
+
+            void HideOverlayForThisFetch()
+            {
+                if (_interactiveOnChallenge)
+                    HidePersistentOverlay();
+                else
+                    HidePersistentOverlayIfNotPending();
+            }
 
             try
             {
@@ -541,8 +574,9 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 }
                 else
                 {
-                    // Always hide any leftover overlay before starting a background navigation
-                    HidePersistentOverlay();
+                    // Hide any leftover overlay before starting a background navigation, unless
+                    // an interactive verification session is already waiting on the semaphore.
+                    HideOverlayForThisFetch();
                 }
 
                 // Navigate to the new chapter URL.
@@ -703,7 +737,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     (sawChallenge && !_interactiveOnChallenge && (string.IsNullOrEmpty(html) || html.Length < 300));
                 if (hasCfChallenge)
                 {
-                    HidePersistentOverlay();
+                    HideOverlayForThisFetch();
                     tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
                         new Uri(url).Host, url, false));
                     return;
@@ -748,11 +782,11 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         {
                             if (IsCloudflareChallenge(html) || (html != null && (html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) || html.Contains("cf-", StringComparison.OrdinalIgnoreCase))))
                             {
-                                HidePersistentOverlay();
+                                HideOverlayForThisFetch();
                                 tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(new Uri(url).Host, url, false));
                                 return;
                             }
-                            HidePersistentOverlay();
+                            HideOverlayForThisFetch();
                             tcs.TrySetException(new InvalidOperationException($"69shuba chapter content container (.txtnav) not found on {url}"));
                             return;
                         }
@@ -792,7 +826,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     // Re-check after site-specific waits
                     if (IsCloudflareChallenge(html))
                     {
-                        HidePersistentOverlay();
+                        HideOverlayForThisFetch();
                         tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
                             new Uri(url).Host, url, false));
                         return;
@@ -801,7 +835,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
 
                 if ((timedOut || waited >= MaxWaitMs) && (string.IsNullOrEmpty(html) || html.Length < 300))
                 {
-                    HidePersistentOverlay();
+                    HideOverlayForThisFetch();
                     tcs.TrySetException(new TimeoutException($"Page load timed out for {url}"));
                     return;
                 }
@@ -816,7 +850,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             }
             catch (OperationCanceledException)
             {
-                HidePersistentOverlay();
+                HideOverlayForThisFetch();
                 if (!ct.IsCancellationRequested && interactiveCts.IsCancellationRequested)
                 {
                     tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
@@ -829,7 +863,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass
             }
             catch (Exception ex)
             {
-                HidePersistentOverlay();
+                HideOverlayForThisFetch();
                 tcs.TrySetException(ex);
             }
             finally

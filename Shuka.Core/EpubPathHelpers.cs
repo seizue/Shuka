@@ -159,4 +159,26 @@ public static class EpubPathHelpers
         if (titleKey != null && nameKey.Contains(titleKey, StringComparison.Ordinal)) return 78;
         return 0;
     }
+
+    /// <summary>
+    /// Returns a base name (without extension) that does not collide with an existing file
+    /// according to <paramref name="fileExists"/>: <c>Title</c>, then <c>Title (2)</c>,
+    /// <c>Title (3)</c>, etc. Used when saving outputs with <c>overwrite: false</c>.
+    /// </summary>
+    public static string ResolveUniqueBaseName(string baseName, Func<string, bool> fileExists)
+    {
+        if (!fileExists(baseName))
+            return baseName;
+
+        int n = 2;
+        string candidate;
+        do
+        {
+            candidate = $"{baseName} ({n})";
+            n++;
+        }
+        while (fileExists(candidate));
+
+        return candidate;
+    }
 }

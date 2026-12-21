@@ -365,7 +365,7 @@ public class HistoryService
         entry.IsFileAvailable  = IsEpubAccessible(entry.EpubPath);
         entry.IsCoverAvailable = !string.IsNullOrWhiteSpace(entry.CoverLocalPath) && File.Exists(entry.CoverLocalPath);
 
-        MainThread.BeginInvokeOnMainThread(() => Entries.Insert(0, entry));
+        await MainThread.InvokeOnMainThreadAsync(() => Entries.Insert(0, entry));
         await SaveAsync();
     }
 

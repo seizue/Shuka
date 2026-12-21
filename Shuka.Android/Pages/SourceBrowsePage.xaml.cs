@@ -1067,6 +1067,7 @@ public partial class SourceBrowsePage : ContentPage
         bool? translateOverride = isEnglishSource ? false : null;
 
         var existing = Services.DownloadManager.Instance.FindExisting(novel.Url);
+        bool forceRebuild = false;
         if (existing != null)
         {
             switch (existing.Status)
@@ -1077,18 +1078,27 @@ public partial class SourceBrowsePage : ContentPage
                     return;
 
                 case Services.DownloadStatus.Paused:
-                    Services.DownloadManager.Instance.Retry(existing);
+                case Services.DownloadStatus.WaitingForCF:
+                    Services.DownloadManager.Instance.Resume(existing,
+                        interactiveCf: existing.Status == Services.DownloadStatus.WaitingForCF);
                     return;
 
                 case Services.DownloadStatus.Completed:
-                    Services.DownloadManager.Instance.Dismiss(existing);
+                    Services.DownloadManager.Instance.CancelAndDismiss(existing);
+                    forceRebuild = true;
+                    break;
+
+                case Services.DownloadStatus.Failed:
+                case Services.DownloadStatus.Cancelled:
+                    Services.DownloadManager.Instance.CancelAndDismiss(existing);
                     break;
             }
         }
 
         Services.DownloadManager.Instance.Enqueue(novel.Url, 0,
             string.IsNullOrWhiteSpace(novel.CoverUrl) ? null : novel.CoverUrl,
-            translate: translateOverride);
+            translate: translateOverride,
+            forceRebuild: forceRebuild);
     }
 
     // ── Bottom sheet XAML event forwarding ───────────────────────────────────

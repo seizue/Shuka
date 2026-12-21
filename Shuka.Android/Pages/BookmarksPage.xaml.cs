@@ -1409,12 +1409,15 @@ public partial class BookmarksPage : ContentPage
     private async Task DownloadBookmarkAsync(BookmarkItem bookmark)
     {
         var existing = DownloadManager.Instance.FindExisting(bookmark.Url);
+        bool forceRebuild = false;
         if (existing != null)
         {
             string title = string.IsNullOrWhiteSpace(existing.Title) || existing.Title == "Loading..."
                 ? "this novel" : $"\"{existing.Title}\"";
 
-            bool alreadyActive = existing.Status is DownloadStatus.Downloading or DownloadStatus.Pending or DownloadStatus.Resuming or DownloadStatus.Paused;
+            bool alreadyActive = existing.Status is DownloadStatus.Downloading
+                or DownloadStatus.Pending or DownloadStatus.Resuming
+                or DownloadStatus.Paused or DownloadStatus.WaitingForCF;
             string message = alreadyActive
                 ? $"Already downloading {title}."
                 : $"{title} was already downloaded.";
@@ -1429,11 +1432,11 @@ public partial class BookmarksPage : ContentPage
             }
             if (choice != "Download again") return;
 
-            if (existing.IsFinished)
-                DownloadManager.Instance.Dismiss(existing);
+            DownloadManager.Instance.CancelAndDismiss(existing);
+            forceRebuild = true;
         }
 
-        DownloadManager.Instance.Enqueue(bookmark.Url, 0, null);
+        DownloadManager.Instance.Enqueue(bookmark.Url, 0, null, forceRebuild: forceRebuild);
         await DisplayAlertAsync("Queued", $"\"{bookmark.Title}\" queued for download!", "OK");
     }
 

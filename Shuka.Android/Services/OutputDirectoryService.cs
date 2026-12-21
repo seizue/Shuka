@@ -88,8 +88,21 @@ internal static class OutputDirectoryService
                     }
                 }
 
-                // Try to find existing file first \u2014 pass the original tree URI
-                var docUri = FindFileInSafTree(cr, treeUri, fileName);
+                global::Android.Net.Uri? docUri;
+                if (overwrite)
+                {
+                    // Try to find existing file first — pass the original tree URI
+                    docUri = FindFileInSafTree(cr, treeUri, fileName);
+                }
+                else
+                {
+                    // Never overwrite an existing SAF document when overwrite is false;
+                    // choose a unique display name instead.
+                    docUri = null;
+                    baseName = EpubPathHelpers.ResolveUniqueBaseName(
+                        baseName,
+                        candidate => FindFileInSafTree(cr, treeUri, candidate + ".epub") != null);
+                }
 
                 if (docUri == null)
                 {
@@ -167,8 +180,15 @@ internal static class OutputDirectoryService
             }
         }
 
-        File.Move(sourcePath, finalPath, overwrite: true);
-        return finalPath;
+        if (overwrite)
+        {
+            File.Move(sourcePath, finalPath, overwrite: true);
+            return finalPath;
+        }
+
+        string uniquePath = ResolveUniqueFilePath(dir, baseName);
+        File.Move(sourcePath, uniquePath, overwrite: false);
+        return uniquePath;
     }
 
     /// <summary>
@@ -358,18 +378,9 @@ internal static class OutputDirectoryService
     /// </summary>
     private static string ResolveUniqueFilePath(string dir, string baseName)
     {
-        string candidate = Path.Combine(dir, baseName + ".epub");
-        if (!File.Exists(candidate))
-            return candidate;
-
-        int n = 2;
-        do
-        {
-            candidate = Path.Combine(dir, $"{baseName} ({n}).epub");
-            n++;
-        }
-        while (File.Exists(candidate));
-
-        return candidate;
+        string uniqueBase = EpubPathHelpers.ResolveUniqueBaseName(
+            baseName,
+            candidate => File.Exists(Path.Combine(dir, candidate + ".epub")));
+        return Path.Combine(dir, uniqueBase + ".epub");
     }
 }

@@ -1110,6 +1110,31 @@ public class DownloadManager
     }
 
     /// <summary>
+    /// Cancels an active or paused item if needed and removes it from <see cref="Downloads"/>
+    /// synchronously on the main thread so re-enqueuing the same book does not leave duplicates.
+    /// </summary>
+    public void CancelAndDismiss(DownloadItem item)
+    {
+        void Remove()
+        {
+            if (!item.IsFinished)
+            {
+                item.StatusText = "Cancelled";
+                item.Status     = DownloadStatus.Cancelled;
+                try { item.Cts.Cancel(); } catch { }
+            }
+            item.PropertyChanged -= OnItemPropertyChanged;
+            if (Downloads.Remove(item))
+                _ = ProcessQueueAsync();
+        }
+
+        if (MainThread.IsMainThread)
+            Remove();
+        else
+            MainThread.InvokeOnMainThreadAsync(Remove).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
     /// Redownload a completed novel from chapter 1.
     /// Clears the checkpoint so it starts fresh, preserves the cover URL,
     /// and forces a rebuild of the EPUB (bypasses any existing file).

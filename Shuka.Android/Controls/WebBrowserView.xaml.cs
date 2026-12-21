@@ -882,12 +882,14 @@ public partial class WebBrowserView : ContentView
 
         string url = _currentUrl;
         var existing = DownloadManager.Instance.FindExisting(url);
+        bool forceRebuild = false;
         if (existing != null && _hostPage != null)
         {
             string title = string.IsNullOrWhiteSpace(existing.Title) || existing.Title == "Loading..."
                 ? "this novel" : $"\"{existing.Title}\"";
             bool alreadyActive = existing.Status is DownloadStatus.Downloading
-                or DownloadStatus.Pending or DownloadStatus.Resuming or DownloadStatus.Paused;
+                or DownloadStatus.Pending or DownloadStatus.Resuming
+                or DownloadStatus.Paused or DownloadStatus.WaitingForCF;
             string message = alreadyActive
                 ? $"Already downloading {title}."
                 : $"{title} was already downloaded.";
@@ -901,10 +903,11 @@ public partial class WebBrowserView : ContentView
                 return;
             }
             if (choice != "Download again") return;
-            if (existing.IsFinished) DownloadManager.Instance.Dismiss(existing);
+            DownloadManager.Instance.CancelAndDismiss(existing);
+            forceRebuild = true;
         }
 
-        DownloadManager.Instance.Enqueue(url, 0, null);
+        DownloadManager.Instance.Enqueue(url, 0, null, forceRebuild: forceRebuild);
         await ShowQueuedToastAsync();
     }
 

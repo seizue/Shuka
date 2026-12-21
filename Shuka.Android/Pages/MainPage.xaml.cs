@@ -540,17 +540,19 @@ public partial class MainPage : ContentPage
             case DownloadStatus.Pending:
             case DownloadStatus.Resuming:
             case DownloadStatus.Paused:
+            case DownloadStatus.WaitingForCF:
             {
                 string? choice = await DisplayActionSheetAsync($"Already downloading {title}", "Cancel", null,
                     "Go to Downloads tab", "Download again anyway");
                 if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage", animate: false); return false; }
-                return choice == "Download again anyway";
+                if (choice == "Download again anyway") { DownloadManager.Instance.CancelAndDismiss(existing); return true; }
+                return false;
             }
             case DownloadStatus.Completed:
             {
                 string? choice = await DisplayActionSheetAsync($"{title} was already downloaded", "Cancel", null,
                     "Download again (re-translate)", "Open existing EPUB", "Go to Downloads tab");
-                if (choice == "Download again (re-translate)") return true;
+                if (choice == "Download again (re-translate)") { DownloadManager.Instance.CancelAndDismiss(existing); return true; }
                 if (choice == "Open existing EPUB" && existing.EpubPath != null && EpubOpener.IsAccessible(existing.EpubPath))
                 {
                     try { EpubOpener.Open(existing.EpubPath); }
@@ -570,7 +572,7 @@ public partial class MainPage : ContentPage
                 string statusWord = existing.Status == DownloadStatus.Failed ? "failed" : "cancelled";
                 string? choice = await DisplayActionSheetAsync($"A previous download of {title} {statusWord}",
                     "Cancel", null, "Download again", "Go to Downloads tab");
-                if (choice == "Download again") { DownloadManager.Instance.Dismiss(existing); return true; }
+                if (choice == "Download again") { DownloadManager.Instance.CancelAndDismiss(existing); return true; }
                 if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage", animate: false); return false; }
                 return false;
             }

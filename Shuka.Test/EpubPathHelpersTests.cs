@@ -338,4 +338,31 @@ public class EpubPathHelpersTests
     {
         Assert.Equal(95, EpubPathHelpers.ScoreEpubName("foo", "foo", "foo", null));
     }
+
+    // ── ResolveUniqueBaseName ───────────────────────────────────────────────
+
+    [Fact]
+    public void ResolveUniqueBaseName_NoCollision_ReturnsOriginal()
+    {
+        Assert.Equal("MyNovel", EpubPathHelpers.ResolveUniqueBaseName("MyNovel", _ => false));
+    }
+
+    [Fact]
+    public void ResolveUniqueBaseName_SingleCollision_AppendsNumberTwo()
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "MyNovel" };
+        Assert.Equal("MyNovel (2)", EpubPathHelpers.ResolveUniqueBaseName("MyNovel", existing.Contains));
+    }
+
+    [Fact]
+    public void ResolveUniqueBaseName_MultipleCollisions_PicksFirstUnusedNumber()
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "MyNovel",
+            "MyNovel (2)",
+            "MyNovel (3)",
+        };
+        Assert.Equal("MyNovel (4)", EpubPathHelpers.ResolveUniqueBaseName("MyNovel", existing.Contains));
+    }
 }
