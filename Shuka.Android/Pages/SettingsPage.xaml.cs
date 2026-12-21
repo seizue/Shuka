@@ -10,6 +10,7 @@ public partial class SettingsPage : ContentPage
 {
     private ReleaseInfo? _pendingRelease;
     private bool         _isUpdating;
+    private bool         _isCheckingUpdate;
 
     // ── Duplicate resolution sheet state ──────────────────────────────────────
     private bool                        _isDuplicateSheetOpen;
@@ -485,7 +486,7 @@ public partial class SettingsPage : ContentPage
         await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
         await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
 
-        if (_isUpdating) return;
+        if (_isUpdating || _isCheckingUpdate) return;
 
         // If we already fetched a pending release, go straight to install
         if (_pendingRelease != null && _pendingRelease.IsNewerThan(UpdateService.InstalledVersion))
@@ -495,9 +496,17 @@ public partial class SettingsPage : ContentPage
         }
 
         // ── Step 1: Check for updates ─────────────────────────────────────────
-        await SetUpdateUIWithAnimation(checking: true);
-
-        var release = await UpdateService.GetLatestReleaseAsync();
+        ReleaseInfo? release;
+        _isCheckingUpdate = true;
+        try
+        {
+            await SetUpdateUIWithAnimation(checking: true);
+            release = await UpdateService.GetLatestReleaseAsync();
+        }
+        finally
+        {
+            _isCheckingUpdate = false;
+        }
 
         if (release == null)
         {
@@ -1281,11 +1290,23 @@ public partial class SettingsPage : ContentPage
                 foreach (var item in toAdd)
                 {
                     item.Cts = new CancellationTokenSource();
-                    MainThread.BeginInvokeOnMainThread(() => DownloadManager.Instance.Downloads.Insert(0, item));
+                    if (item.Status is DownloadStatus.Downloading or DownloadStatus.Resuming
+                        or DownloadStatus.Pending or DownloadStatus.WaitingForCF)
+                    {
+                        item.Status = DownloadStatus.Paused;
+                        item.StatusText = "Paused (restored from backup)";
+                    }
                     dlAdded++;
                 }
                 if (toAdd.Count > 0)
+                {
+                    await MainThread.InvokeOnMainThreadAsync(() =>
+                    {
+                        foreach (var item in toAdd)
+                            DownloadManager.Instance.Downloads.Insert(0, item);
+                    });
                     await DownloadManager.Instance.SaveQueueAsync(includeExternalBackup: false);
+                }
             }
 
             // Pinned sources — merge with existing

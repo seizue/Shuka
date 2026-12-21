@@ -752,7 +752,7 @@ public partial class SourceBrowsePage : ContentPage
             ListingPage result = _mode switch
             {
                 BrowseMode.Popular => await _service.GetPopularAsync(_source, _page, ct: linkedCts.Token),
-                BrowseMode.Top500 => await GetTop500PageAsync(_source, _page),
+                BrowseMode.Top500 => await GetTop500PageAsync(_source, _page, linkedCts.Token),
                 BrowseMode.Search => await _service.SearchAsync(_source, _query, _page, ct: linkedCts.Token),
                 _ => _activeFilter != null
                     ? await _service.FetchPageAsync(_source, _activeFilter.UrlGenerator(_page), ct: linkedCts.Token)
@@ -849,11 +849,11 @@ public partial class SourceBrowsePage : ContentPage
         }
     }
 
-    private async Task<ListingPage> GetTop500PageAsync(IBrowsableAdapter source, int page)
+    private async Task<ListingPage> GetTop500PageAsync(IBrowsableAdapter source, int page, CancellationToken ct)
     {
         if (source is ShukuBrowse shuku)
-            return await _service.FetchPageAsync(source, shuku.GetTop500Url(page));
-        return await _service.GetPopularAsync(source, page);
+            return await _service.FetchPageAsync(source, shuku.GetTop500Url(page), ct: ct);
+        return await _service.GetPopularAsync(source, page, ct: ct);
     }
 
     private void ShowWebViewOnlyState()

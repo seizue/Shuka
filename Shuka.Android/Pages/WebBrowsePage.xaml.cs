@@ -88,13 +88,29 @@ public partial class WebBrowsePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        CancelBookInfoIfPopped();
         BrowserView.HandleDisappearing();
     }
 
     protected override void OnNavigatedFrom(NavigatedFromEventArgs args)
     {
         base.OnNavigatedFrom(args);
+        CancelBookInfoIfPopped();
         BrowserView.HandleNavigatedFrom();
+    }
+
+    private void CancelBookInfoIfPopped()
+    {
+        try
+        {
+            bool isPopped = Navigation == null || !Navigation.NavigationStack.Contains(this);
+            if (!isPopped) return;
+
+            _bookInfoCts?.Cancel();
+            _bookInfoCts?.Dispose();
+            _bookInfoCts = null;
+        }
+        catch { }
     }
 
     private Task OnBrowserNavigatedAsync(string currentUrl, string? title)

@@ -19,9 +19,10 @@ namespace Shuka.Android.Platforms.Android;
 [Service(ForegroundServiceType = global::Android.Content.PM.ForegroundService.TypeDataSync)]
 public class DownloadForegroundService : Service
 {
-    private const string ChannelId        = "shuka_download_channel";
-    private const string DoneChannelId    = "shuka_done_channel";
-    private const int    NotificationId   = 1001;
+    private const string ChannelId            = "shuka_download_channel";
+    private const string DoneChannelId        = "shuka_done_channel";
+    private const int    NotificationId       = 1001;
+    private const int    DoneNotificationBase = 20000;
 
     // PARTIAL_WAKE_LOCK prevents the CPU from deep-sleeping while the screen
     // is off. Without it, Task timers and HttpClient connections freeze after
@@ -84,6 +85,16 @@ public class DownloadForegroundService : Service
         RefreshNotification();
     }
 
+    private static Intent CreateDownloadsLaunchIntent(global::Android.Content.Context ctx)
+    {
+        var launchIntent = ctx.PackageManager
+            ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
+            ?.SetFlags(ActivityFlags.SingleTop)
+            ?? new Intent(ctx, typeof(global::Shuka.Android.MainActivity)).SetFlags(ActivityFlags.SingleTop);
+        launchIntent.PutExtra("navigate_to", "DownloadsPage");
+        return launchIntent;
+    }
+
     /// <summary>Builds the single ongoing notification from the live set of downloads and posts it.
     /// One download shows that book's title and chapter; several show an aggregate, so the
     /// notification stays stable instead of flickering between books.</summary>
@@ -92,11 +103,7 @@ public class DownloadForegroundService : Service
         var ctx = global::Android.App.Application.Context;
         EnsureProgressChannel(ctx);
 
-        var launchIntent = ctx.PackageManager
-            ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
-            ?.SetFlags(ActivityFlags.SingleTop)
-            ?? new Intent(ctx, typeof(DownloadForegroundService));
-        launchIntent.PutExtra("navigate_to", "DownloadsPage");
+        var launchIntent = CreateDownloadsLaunchIntent(ctx);
 
 #pragma warning disable CA1416
         var pendingFlags = Build.VERSION.SdkInt >= BuildVersionCodes.M
@@ -167,11 +174,7 @@ public class DownloadForegroundService : Service
         int idBase = DeriveId(itemId, title);
 
         // Main tap action: open the app
-        var launchIntent = ctx.PackageManager
-            ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
-            ?.SetFlags(ActivityFlags.SingleTop)
-            ?? new Intent(ctx, typeof(DownloadForegroundService));
-        launchIntent.PutExtra("navigate_to", "DownloadsPage");
+        var launchIntent = CreateDownloadsLaunchIntent(ctx);
         if (untranslatedCount > 0 && !string.IsNullOrEmpty(itemId))
         {
             launchIntent.PutExtra("retranslate_item_id", itemId);
@@ -250,18 +253,15 @@ public class DownloadForegroundService : Service
         // Add "Translate Again" action button if chapters were untranslated
         if (untranslatedCount > 0)
         {
-            var retransIntent = ctx.PackageManager
-                ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
-                ?.SetFlags(ActivityFlags.SingleTop);
-            if (retransIntent != null)
+            var retransIntent = CreateDownloadsLaunchIntent(ctx);
+            if (!string.IsNullOrEmpty(itemId))
+                retransIntent.PutExtra("retranslate_item_id", itemId);
+
+            var retransPending = PendingIntent.GetActivity(
+                ctx, idBase + 2, retransIntent, pendingFlags);
+
+            if (retransPending != null)
             {
-                retransIntent.PutExtra("navigate_to", "DownloadsPage");
-                if (!string.IsNullOrEmpty(itemId))
-                    retransIntent.PutExtra("retranslate_item_id", itemId);
-
-                var retransPending = PendingIntent.GetActivity(
-                    ctx, idBase + 2, retransIntent, pendingFlags);
-
                 builder.AddAction(
                     global::Android.Resource.Drawable.StatNotifySync,
                     "Translate Again",
@@ -281,8 +281,9 @@ public class DownloadForegroundService : Service
         var notification = builder.Build()!;
 
         var mgr = NotificationManagerCompat.From(ctx);
-        // Unique per item id so multiple completions don't collapse into one
-        mgr?.Notify((idBase % 9000) + 2000, notification);
+        // Unique per item id so multiple completions don't collapse into one, and disjoint
+        // from DownloadNotifier's CF alert range (3000..11999) and foreground id (1001).
+        mgr?.Notify(DoneNotificationBase + (idBase % 9000), notification);
     }
 
     /// <summary>
@@ -399,11 +400,7 @@ public class DownloadForegroundService : Service
     {
         var ctx = global::Android.App.Application.Context;
 
-        var launchIntent = ctx.PackageManager
-            ?.GetLaunchIntentForPackage(ctx.PackageName ?? "")
-            ?.SetFlags(ActivityFlags.SingleTop)
-            ?? new Intent(ctx, typeof(DownloadForegroundService));
-        launchIntent.PutExtra("navigate_to", "DownloadsPage");
+        var launchIntent = CreateDownloadsLaunchIntent(ctx);
 
 #pragma warning disable CA1416
         var pendingFlags = Build.VERSION.SdkInt >= BuildVersionCodes.M

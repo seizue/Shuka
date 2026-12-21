@@ -64,4 +64,56 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("EpubPathHelpers.ResolveUniqueBaseName", src);
         Assert.Contains("if (overwrite)", src);
     }
+
+    [Fact]
+    public void SourceBrowsePage_Top500_forwards_cancellation_token()
+    {
+        string src = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+
+        Assert.Contains("GetTop500PageAsync(_source, _page, linkedCts.Token)", src);
+        Assert.Contains("GetTop500PageAsync(IBrowsableAdapter source, int page, CancellationToken ct)", src);
+    }
+
+    [Fact]
+    public void NovelCardBuilder_checks_navigation_stack_before_creating_WebBrowsePage()
+    {
+        string src = Read("Shuka.Android/Controls/NovelCardBuilder.cs");
+        string normalized = src.Replace("\r\n", "\n");
+
+        int navCheck = normalized.IndexOf("if (nav != null && !(nav.NavigationStack?.LastOrDefault() is WebBrowsePage))", StringComparison.Ordinal);
+        int webCtor  = normalized.IndexOf("var webPage = new WebBrowsePage(novel.Url)", StringComparison.Ordinal);
+
+        Assert.True(navCheck >= 0);
+        Assert.True(webCtor > navCheck);
+    }
+
+    [Fact]
+    public void DownloadForegroundService_uses_MainActivity_fallback_and_disjoint_done_notification_ids()
+    {
+        string src = Read("Shuka.Android/Platforms/Android/DownloadForegroundService.cs");
+
+        Assert.DoesNotContain("?? new Intent(ctx, typeof(DownloadForegroundService))", src);
+        Assert.Contains("?? new Intent(ctx, typeof(global::Shuka.Android.MainActivity))", src);
+        Assert.Contains("DoneNotificationBase = 20000", src);
+    }
+
+    [Fact]
+    public void Browser_pages_cancel_BookInfoPanel_when_popped_and_lock_site_detection_cache()
+    {
+        string webBrowse = Read("Shuka.Android/Pages/WebBrowsePage.xaml.cs");
+        string webView   = Read("Shuka.Android/Controls/WebBrowserView.xaml.cs");
+
+        Assert.Contains("CancelBookInfoIfPopped", webBrowse);
+        Assert.Contains("_siteDetectionCacheLock", webView);
+    }
+
+    [Fact]
+    public void SettingsPage_guards_update_checks_and_normalizes_restored_download_statuses()
+    {
+        string src = Read("Shuka.Android/Pages/SettingsPage.xaml.cs");
+
+        Assert.Contains("_isCheckingUpdate", src);
+        Assert.Contains("DownloadStatus.Paused", src);
+        Assert.Contains("Paused (restored from backup)", src);
+    }
 }

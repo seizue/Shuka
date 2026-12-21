@@ -29,6 +29,7 @@ public partial class WebBrowserView : ContentView
     private string? _pendingNavBarUpdateUrl;
     private bool _isNavBarUpdateScheduled;
     private readonly object _navBarUpdateLock = new();
+    private readonly object _siteDetectionCacheLock = new();
     private string? _cachedSiteDetectionUrl;
     private string? _cachedSiteDetectionResult;
     private bool? _cachedNovelPageResult;
@@ -557,17 +558,31 @@ public partial class WebBrowserView : ContentView
         _ = Task.Run(() =>
         {
             bool onNovelPage;
-            if (_cachedSiteDetectionUrl == url)
+            bool cachedHit = false;
+            bool cachedValue = false;
+            lock (_siteDetectionCacheLock)
             {
-                onNovelPage = _cachedNovelPageResult ?? false;
+                if (_cachedSiteDetectionUrl == url)
+                {
+                    cachedHit = true;
+                    cachedValue = _cachedNovelPageResult ?? false;
+                }
+            }
+
+            if (cachedHit)
+            {
+                onNovelPage = cachedValue;
             }
             else
             {
                 var siteResult = WebBrowserSiteHelper.DetectSite(url);
                 onNovelPage = WebBrowserSiteHelper.IsNovelPage(url);
-                _cachedSiteDetectionUrl = url;
-                _cachedSiteDetectionResult = siteResult;
-                _cachedNovelPageResult = onNovelPage;
+                lock (_siteDetectionCacheLock)
+                {
+                    _cachedSiteDetectionUrl = url;
+                    _cachedSiteDetectionResult = siteResult;
+                    _cachedNovelPageResult = onNovelPage;
+                }
             }
 
             bool isTranslateActive = IsTranslateActive;
