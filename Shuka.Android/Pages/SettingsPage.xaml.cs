@@ -332,6 +332,7 @@ public partial class SettingsPage : ContentPage
     {
         // Subtle page flash to indicate theme change
         var mainContent = (Grid)Content;
+        mainContent.CancelAnimations();
         await mainContent.FadeToAsync(0.8, 100);
         await mainContent.FadeToAsync(1.0, 200);
     }

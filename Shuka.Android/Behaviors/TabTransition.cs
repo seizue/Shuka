@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Shuka.Android.Behaviors;
 
 /// <summary>
@@ -26,9 +28,15 @@ public static class TabTransition
     /// <summary>Shared slide duration so every tab switch (and matching motion) keeps the same cadence.</summary>
     public const uint SlideDurationMs = 250;
 
-    private static int  _targetIndex   = 0;
-    private static bool _goingRight    = true;
-    private static bool _shouldAnimate = false;
+    private sealed class TransitionState
+    {
+        public int Generation;
+        public bool ShouldAnimate;
+    }
+
+    private static readonly ConditionalWeakTable<View, TransitionState> _states = new();
+
+    private static int _targetIndex = 0;
 
     /// <summary>
     /// Resets static transition tracking back to tab 0 (Home).
@@ -36,8 +44,6 @@ public static class TabTransition
     public static void Reset()
     {
         _targetIndex = 0;
-        _goingRight = true;
-        _shouldAnimate = false;
     }
 
     /// <summary>
@@ -74,6 +80,10 @@ public static class TabTransition
     /// </summary>
     public static void Prepare(View contentView, int myTabIndex)
     {
+        var state = _states.GetOrCreateValue(contentView);
+        state.Generation++;
+        contentView.CancelAnimations();
+
         // If Shell's actual visible CurrentPage is already this tab, never leave it hidden
         // even if static _targetIndex fell out of sync (e.g. process reuse / non-shell nav).
         var currentPageName = Shell.Current?.CurrentPage?.GetType().Name;
@@ -89,7 +99,7 @@ public static class TabTransition
         // It is an intermediate tab being loaded sequentially by the renderer under the hood.
         if (myTabIndex != _targetIndex)
         {
-            _shouldAnimate = false;
+            state.ShouldAnimate = false;
             contentView.Opacity = 0;
             contentView.TranslationX = 0;
             contentView.Scale = 1.0;
@@ -101,20 +111,20 @@ public static class TabTransition
 
         if (from == to)
         {
-            _shouldAnimate = false;
+            state.ShouldAnimate = false;
             contentView.Opacity = 1.0;
             contentView.TranslationX = 0;
             contentView.Scale = 1.0;
             return;
         }
 
-        _goingRight    = to > from;
-        _shouldAnimate = true;
+        bool goingRight = to > from;
+        state.ShouldAnimate = true;
 
         // Apply the starting state synchronously to prevent layout flashing. Slide from the
         // direction of travel and start faded out, so the page slides in as it fades up.
         contentView.Opacity      = 0;
-        contentView.TranslationX = _goingRight ? SlideDistance() : -SlideDistance();
+        contentView.TranslationX = goingRight ? SlideDistance() : -SlideDistance();
         contentView.Scale        = 1.0;
     }
 
@@ -124,12 +134,15 @@ public static class TabTransition
     /// </summary>
     public static async Task SlideInAsync(View contentView)
     {
-        if (!_shouldAnimate) return;
+        if (!_states.TryGetValue(contentView, out var state) || !state.ShouldAnimate)
+            return;
+
+        int gen = state.Generation;
+        state.ShouldAnimate = false;
 
         try
         {
-            // Wait one brief frame to allow the renderer to process the initial state.
-            await Task.Delay(16);
+            contentView.CancelAnimations();
 
             await Task.WhenAll(
                 contentView.TranslateToAsync(0, 0, SlideDurationMs, Easing.CubicOut),
@@ -138,9 +151,13 @@ public static class TabTransition
         }
         finally
         {
-            contentView.Opacity = 1.0;
-            contentView.TranslationX = 0;
-            contentView.Scale = 1.0;
+            // Only snap to the final resting state if no newer transition has superseded this one.
+            if (state.Generation == gen)
+            {
+                contentView.Opacity = 1.0;
+                contentView.TranslationX = 0;
+                contentView.Scale = 1.0;
+            }
         }
     }
 }

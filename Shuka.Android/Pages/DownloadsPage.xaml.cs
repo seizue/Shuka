@@ -32,6 +32,7 @@ public partial class DownloadsPage : ContentPage
     private List<Guid>? _currentFilteredIds;
 
     private bool _isVisible;
+    private int _summaryAnimGen;
 
     public DownloadsPage()
     {
@@ -58,9 +59,10 @@ public partial class DownloadsPage : ContentPage
 
         SubscribeDownloadEvents();
         UpdateCategorySelectorUI(_activeCategory);
-        RefreshUI(immediate: true);
 
         await slideTask;
+
+        RefreshUI(immediate: true);
 
         // Check if navigated from CF notification — show the loading verification overlay
         // immediately so the user gets instant feedback while the challenge page loads.
@@ -367,6 +369,8 @@ public partial class DownloadsPage : ContentPage
 
         if (showPill && !SummaryPill.IsVisible)
         {
+            _summaryAnimGen++;
+            SummaryPill.CancelAnimations();
             SummaryPill.Opacity      = 0;
             SummaryPill.TranslationY = -10;
             SummaryPill.IsVisible    = true;
@@ -377,16 +381,30 @@ public partial class DownloadsPage : ContentPage
         }
         else if (!showPill && SummaryPill.IsVisible)
         {
-            _ = Task.WhenAll(
-                SummaryPill.FadeToAsync(0, 200, Easing.CubicIn),
-                SummaryPill.TranslateToAsync(0, -10, 200, Easing.CubicIn)
-            ).ContinueWith(_ => MainThread.BeginInvokeOnMainThread(() => SummaryPill.IsVisible = false));
+            int gen = ++_summaryAnimGen;
+            SummaryPill.CancelAnimations();
+            _ = HideSummaryPillAsync(gen);
         }
 
         RunningBadge.IsVisible = running > 0;
         RunningLabel.Text      = running == 1 ? "1 in progress" : $"{running} in progress";
         DoneBadge.IsVisible    = done > 0;
         DoneLabel.Text         = done == 1 ? "1 done" : $"{done} done";
+    }
+
+    private async Task HideSummaryPillAsync(int gen)
+    {
+        try
+        {
+            await Task.WhenAll(
+                SummaryPill.FadeToAsync(0, 200, Easing.CubicIn),
+                SummaryPill.TranslateToAsync(0, -10, 200, Easing.CubicIn));
+        }
+        finally
+        {
+            if (gen == _summaryAnimGen)
+                SummaryPill.IsVisible = false;
+        }
     }
 
     // ── Category Tab Switch Taps ────────────────────────────────────────────────

@@ -21,6 +21,8 @@ internal sealed class TabBarBackdropView : global::Android.Views.View
     private readonly int[] _srcLoc = new int[2];
 
     private RenderNode? _node;
+    private RenderEffect? _blurEffect;
+    private bool _isCapturing;
     private ViewTreeObserver? _observer;
     private PreDrawListener? _preDraw;
     private IReadOnlyList<global::Android.Views.View> _sources = [];
@@ -59,12 +61,23 @@ internal sealed class TabBarBackdropView : global::Android.Views.View
             _observer.RemoveOnPreDrawListener(_preDraw);
         _observer = null;
         _preDraw = null;
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            _node?.DiscardDisplayList();
+        }
+        _node = null;
+        _blurEffect?.Dispose();
+        _blurEffect = null;
         base.OnDetachedFromWindow();
     }
 
     protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
     {
         base.OnSizeChanged(w, h, oldw, oldh);
+        if (OperatingSystem.IsAndroidVersionAtLeast(31))
+        {
+            _node?.DiscardDisplayList();
+        }
         _node = null; // rebuilt at the next capture
         InvalidateOutline();
     }
@@ -77,38 +90,58 @@ internal sealed class TabBarBackdropView : global::Android.Views.View
     private void Capture()
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(31)) return;
+        if (_isCapturing) return;
 
         int w = Width, h = Height;
         if (w <= 0 || h <= 0 || _sources.Count == 0) return;
-        if (Visibility != ViewStates.Visible) return;
+        if (Visibility != ViewStates.Visible || Alpha <= 0f) return;
 
-        _node ??= new RenderNode("shuka-tabbar-backdrop");
-        _node.SetPosition(0, 0, w, h);
-        _node.SetRenderEffect(RenderEffect.CreateBlurEffect(
-            _blurRadiusPx, _blurRadiusPx, Shader.TileMode.Clamp!));
-
-        var canvas = _node.BeginRecording();
-        if (canvas == null) return;
-
-        canvas.Save();
-        canvas.ClipRect(0f, 0f, w, h);
-
-        // Shift each source by the delta between its window origin and ours, so the pixels
-        // that sit directly behind the bar land at (0, 0) in our local space. Using window
-        // coordinates keeps this correct regardless of where the sources sit in the parent
-        // (or how they are scrolled).
-        GetLocationInWindow(_selfLoc);
-        foreach (var src in _sources)
+        if (_node == null)
         {
-            src.GetLocationInWindow(_srcLoc);
-            int save = canvas.Save();
-            canvas.Translate(_srcLoc[0] - _selfLoc[0], _srcLoc[1] - _selfLoc[1]);
-            src.Draw(canvas);
-            canvas.RestoreToCount(save);
+            _blurEffect ??= RenderEffect.CreateBlurEffect(
+                _blurRadiusPx, _blurRadiusPx, Shader.TileMode.Clamp!);
+
+            _node = new RenderNode("shuka-tabbar-backdrop");
+            _node.SetPosition(0, 0, w, h);
+            _node.SetRenderEffect(_blurEffect);
         }
 
-        canvas.Restore();
-        _node.EndRecording();
+        _isCapturing = true;
+        RecordingCanvas? canvas = null;
+        try
+        {
+            canvas = _node.BeginRecording();
+            if (canvas == null) return;
+
+            canvas.Save();
+            canvas.ClipRect(0f, 0f, w, h);
+
+            // Shift each source by the delta between its window origin and ours, so the pixels
+            // that sit directly behind the bar land at (0, 0) in our local space. Using window
+            // coordinates keeps this correct regardless of where the sources sit in the parent
+            // (or how they are scrolled).
+            GetLocationInWindow(_selfLoc);
+            foreach (var src in _sources)
+            {
+                if (ReferenceEquals(src, this)) continue;
+                if (src.Visibility != ViewStates.Visible || src.Alpha <= 0f) continue;
+                if (src.Width <= 0 || src.Height <= 0) continue;
+
+                src.GetLocationInWindow(_srcLoc);
+                int save = canvas.Save();
+                canvas.Translate(_srcLoc[0] - _selfLoc[0], _srcLoc[1] - _selfLoc[1]);
+                src.Draw(canvas);
+                canvas.RestoreToCount(save);
+            }
+
+            canvas.Restore();
+        }
+        finally
+        {
+            if (canvas != null)
+                _node.EndRecording();
+            _isCapturing = false;
+        }
     }
 
     protected override void OnDraw(Canvas canvas)

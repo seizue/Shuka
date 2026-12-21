@@ -26,7 +26,9 @@ public partial class MainPage : ContentPage
     private readonly DiscoverSourcesController _sourcesController;
     private readonly DiscoverSearchController _searchController;
     private bool _discoverBuilt;
+    private bool _sourcesDirty = true;
     private bool _tabInitialized;
+    private bool _suppressDraftWrites;
 
     // Internal UI accessors for DiscoverSourcesController & DiscoverSearchController
     internal VerticalStackLayout UiDiscoverSourceList => DiscoverSourceList;
@@ -77,17 +79,22 @@ public partial class MainPage : ContentPage
                 UpdateTranslateOptionUi(false);
             }
 
-            Preferences.Default.Set("draft_url", e.NewTextValue ?? "");
+            if (!_suppressDraftWrites)
+                Preferences.Default.Set("draft_url", e.NewTextValue ?? "");
         };
 
         CoverEntry.TextChanged += (_, e) =>
         {
             CoverClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
-            Preferences.Default.Set("draft_cover", e.NewTextValue ?? "");
+            if (!_suppressDraftWrites)
+                Preferences.Default.Set("draft_cover", e.NewTextValue ?? "");
         };
 
         ChaptersEntry.TextChanged += (_, e) =>
-            Preferences.Default.Set("draft_chapters", e.NewTextValue ?? "0");
+        {
+            if (!_suppressDraftWrites)
+                Preferences.Default.Set("draft_chapters", e.NewTextValue ?? "0");
+        };
 
         GlobalSearchEntry.TextChanged += (_, e) =>
             GlobalSearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
@@ -106,8 +113,10 @@ public partial class MainPage : ContentPage
 
     private void OnSourceStatusUpdated(object? sender, EventArgs e)
     {
-        if (_discoverBuilt)
+        if (_discoverBuilt && DiscoverPanel.IsVisible)
             _sourcesController.RebuildSourceList();
+        else
+            _sourcesDirty = true;
     }
 
     protected override async void OnAppearing()
@@ -122,7 +131,9 @@ public partial class MainPage : ContentPage
         BookmarkService.Instance.BookmarksChanged += OnBookmarksChanged;
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 0);
+        var slideTask = TabTransition.SlideInAsync(RootGrid);
 
+        _suppressDraftWrites = true;
         try
         {
             string savedUrl = Preferences.Default.Get("draft_url", "");
@@ -137,7 +148,8 @@ public partial class MainPage : ContentPage
                 ChaptersEntry.Text = savedChapters;
 
             bool translate = Preferences.Default.Get("translate_to_english_enabled", true);
-            TranslateSwitch.IsToggled = translate;
+            if (TranslateSwitch.IsToggled != translate)
+                TranslateSwitch.IsToggled = translate;
             UpdateTranslateOptionUi(translate);
 
             SetActiveTab(DownloadPanel.IsVisible);
@@ -148,8 +160,12 @@ public partial class MainPage : ContentPage
         {
             System.Diagnostics.Debug.WriteLine($"[MainPage] OnAppearing setup error: {ex.Message}");
         }
+        finally
+        {
+            _suppressDraftWrites = false;
+        }
 
-        await TabTransition.SlideInAsync(RootGrid);
+        await slideTask;
 
         _ = Task.Run(async () =>
         {
@@ -182,8 +198,13 @@ public partial class MainPage : ContentPage
     private void OnTabDiscoverTapped(object sender, TappedEventArgs e)
     {
         SetActiveTab(download: false);
-        _sourcesController.RebuildSourceList();
-        _discoverBuilt = true;
+        if (!_discoverBuilt || _sourcesDirty)
+        {
+            _discoverBuilt = true;
+            _sourcesDirty = false;
+            // Let the panel switch animation begin before constructing the source cards.
+            Dispatcher.Dispatch(() => _sourcesController.RebuildSourceList());
+        }
     }
 
     private async void OnAllBookmarksTapped(object sender, TappedEventArgs e)
@@ -520,7 +541,7 @@ public partial class MainPage : ContentPage
             {
                 string? choice = await DisplayActionSheetAsync($"Already downloading {title}", "Cancel", null,
                     "Go to Downloads tab", "Download again anyway");
-                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage"); return false; }
+                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage", animate: false); return false; }
                 return choice == "Download again anyway";
             }
             case DownloadStatus.Completed:
@@ -538,7 +559,7 @@ public partial class MainPage : ContentPage
                     catch { }
                     return false;
                 }
-                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage"); return false; }
+                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage", animate: false); return false; }
                 return false;
             }
             case DownloadStatus.Failed:
@@ -548,7 +569,7 @@ public partial class MainPage : ContentPage
                 string? choice = await DisplayActionSheetAsync($"A previous download of {title} {statusWord}",
                     "Cancel", null, "Download again", "Go to Downloads tab");
                 if (choice == "Download again") { DownloadManager.Instance.Dismiss(existing); return true; }
-                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage"); return false; }
+                if (choice == "Go to Downloads tab") { await Shell.Current.GoToAsync("//DownloadsPage", animate: false); return false; }
                 return false;
             }
             default:
@@ -574,7 +595,8 @@ public partial class MainPage : ContentPage
 
     private void OnTranslateToggled(object sender, ToggledEventArgs e)
     {
-        Preferences.Default.Set("translate_to_english_enabled", e.Value);
+        if (!_suppressDraftWrites)
+            Preferences.Default.Set("translate_to_english_enabled", e.Value);
         UpdateTranslateOptionUi(e.Value);
     }
 
@@ -597,6 +619,8 @@ public partial class MainPage : ContentPage
             FileAccessSheet.Margin = new Thickness(12, 0, 12, activity.GetOverlayBottomInsetDip(14));
 #endif
 
+        FileAccessSheetOverlay.CancelAnimations();
+        FileAccessSheet.CancelAnimations();
         FileAccessSheetOverlay.IsVisible = true;
         FileAccessSheet.IsVisible = true;
         FileAccessSheet.TranslationY = 300;
@@ -613,6 +637,8 @@ public partial class MainPage : ContentPage
 
     private async Task HideFileAccessSheetAsync()
     {
+        FileAccessSheetOverlay.CancelAnimations();
+        FileAccessSheet.CancelAnimations();
         await Task.WhenAll(
             FileAccessSheetOverlay.FadeToAsync(0, 160, Easing.CubicIn),
             FileAccessSheet.FadeToAsync(0, 160, Easing.CubicIn),

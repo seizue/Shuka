@@ -1527,7 +1527,7 @@ public partial class BookmarksPage : ContentPage
 
             if (choice == "Go to Downloads")
             {
-                await Shell.Current.GoToAsync("//DownloadsPage");
+                await Shell.Current.GoToAsync("//DownloadsPage", animate: false);
                 return;
             }
             if (choice != "Download again") return;
@@ -2277,7 +2277,7 @@ public partial class BookmarksPage : ContentPage
         await HideCardActionSheetAsync();
         if (target == null) return;
         MainPage.Instance?.FillUrlFromWebView(target.Url);
-        await Shell.Current.GoToAsync("//MainPage");
+        await Shell.Current.GoToAsync("//MainPage", animate: false);
     }
 
     private async void OnCardActionTagTapped(object sender, TappedEventArgs e)

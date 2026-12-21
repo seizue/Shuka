@@ -13,16 +13,13 @@ public partial class AboutPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        
+
         // Ensure tab bar is hidden when this page appears
         // Use BeginInvokeOnMainThread to ensure it runs after navigation completes
         MainThread.BeginInvokeOnMainThread(() =>
         {
             MainActivity.Instance?.SetTabBarVisible(false);
         });
-        
-        // Force layout refresh to prevent blank page issue
-        this.ForceLayout();
     }
 
     protected override void OnDisappearing()
@@ -56,7 +53,6 @@ public partial class AboutPage : ContentPage
         {
             this.IsVisible = true;
             this.Opacity = 1.0;
-            MainActivity.Instance?.SetTabBarVisible(false);
         });
     }
 

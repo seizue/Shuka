@@ -127,7 +127,7 @@ internal sealed class SourceBrowseSheetsController
         if (string.IsNullOrWhiteSpace(url)) return;
 
         MainPage.Instance?.FillUrlFromWebView(url);
-        await Shell.Current.GoToAsync("//MainPage");
+        await Shell.Current.GoToAsync("//MainPage", animate: false);
     }
 
     public async Task CopyContextNovelUrlAsync()

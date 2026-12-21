@@ -897,7 +897,7 @@ public partial class WebBrowserView : ContentView
 
             if (choice == "Go to Downloads")
             {
-                await Shell.Current.GoToAsync("//DownloadsPage");
+                await Shell.Current.GoToAsync("//DownloadsPage", animate: false);
                 return;
             }
             if (choice != "Download again") return;

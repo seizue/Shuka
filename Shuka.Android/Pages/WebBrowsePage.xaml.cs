@@ -156,6 +156,7 @@ public partial class WebBrowsePage : ContentPage
         }
 
         _isBookInfoPanelOpen = true;
+        BookInfoPanel.CancelAnimations();
         BookInfoPanel.IsVisible = true;
         BookInfoPanel.TranslationY = 120;
         BookInfoPanel.Opacity = 0;
@@ -242,10 +243,12 @@ public partial class WebBrowsePage : ContentPage
         if (!_isBookInfoPanelOpen) return;
         _isBookInfoPanelOpen = false;
 
+        BookInfoPanel.CancelAnimations();
         await Task.WhenAll(
             BookInfoPanel.TranslateToAsync(0, 120, 180, Easing.CubicIn),
             BookInfoPanel.FadeToAsync(0, 160, Easing.CubicIn));
-        BookInfoPanel.IsVisible = false;
+        if (!_isBookInfoPanelOpen)
+            BookInfoPanel.IsVisible = false;
     }
 
     private async void OnBookInfoPanelCloseTapped(object sender, TappedEventArgs e)

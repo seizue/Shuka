@@ -33,6 +33,10 @@ public partial class CustomTabBar : Grid
     private static readonly List<WeakReference<CustomTabBar>> _all = [];
 
     private PillLayoutListener? _layoutListener;
+    private global::Android.Views.View? _attachedPlatformView;
+    private Color? _lastBarBgColor;
+    private Color? _lastBarStrokeColor;
+    private bool _lastBackdropBlur;
 
     public CustomTabBar()
     {
@@ -63,6 +67,16 @@ public partial class CustomTabBar : Grid
 
     // ── Instance ──────────────────────────────────────────────────────────────
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        if (args.OldHandler != null && _attachedPlatformView != null && _layoutListener != null)
+        {
+            _attachedPlatformView.RemoveOnLayoutChangeListener(_layoutListener);
+            _attachedPlatformView = null;
+        }
+        base.OnHandlerChanging(args);
+    }
+
     protected override void OnHandlerChanged()
     {
         base.OnHandlerChanged();
@@ -70,10 +84,17 @@ public partial class CustomTabBar : Grid
         // This control is hosted directly in the Android DecorView (not inside a MAUI
         // layout tree), so MAUI's own SizeChanged can be unreliable. Watch the native
         // view's layout instead to (re)position the capsule once its width is known.
-        if (Handler?.PlatformView is global::Android.Views.View pv && _layoutListener == null)
+        if (Handler?.PlatformView is global::Android.Views.View pv)
         {
-            _layoutListener = new PillLayoutListener(this);
-            pv.AddOnLayoutChangeListener(_layoutListener);
+            if (_attachedPlatformView != pv)
+            {
+                if (_attachedPlatformView != null && _layoutListener != null)
+                    _attachedPlatformView.RemoveOnLayoutChangeListener(_layoutListener);
+
+                _layoutListener ??= new PillLayoutListener(this);
+                pv.AddOnLayoutChangeListener(_layoutListener);
+                _attachedPlatformView = pv;
+            }
         }
 
         ApplyColors();
@@ -93,14 +114,25 @@ public partial class CustomTabBar : Grid
 
         // Solid theme tint. Where MainActivity renders a frosted backdrop behind the bar
         // the tint is lighter so the blur shows through; otherwise it stays near-solid.
-        float opacity = BackdropBlurAvailable ? FrostedBarOpacity : SolidBarOpacity;
-        BarBg.Background = new SolidColorBrush(bg.WithAlpha(opacity));
+        // Only allocate new brushes when the theme or backdrop mode actually changed.
+        if (_lastBackdropBlur != BackdropBlurAvailable || _lastBarBgColor != bg)
+        {
+            _lastBackdropBlur = BackdropBlurAvailable;
+            _lastBarBgColor = bg;
+            float opacity = BackdropBlurAvailable ? FrostedBarOpacity : SolidBarOpacity;
+            BarBg.Background = new SolidColorBrush(bg.WithAlpha(opacity));
+        }
 
         // Theme-aware rim so the floating bar reads as a distinct surface on every theme.
-        BarBg.Stroke = new SolidColorBrush(stroke.WithAlpha(RimOpacity));
-        BarBg.StrokeThickness = 1;
+        if (_lastBarStrokeColor != stroke)
+        {
+            _lastBarStrokeColor = stroke;
+            BarBg.Stroke = new SolidColorBrush(stroke.WithAlpha(RimOpacity));
+            BarBg.StrokeThickness = 1;
+        }
 
-        ActivePill.BackgroundColor = accentBg;
+        if (ActivePill.BackgroundColor != accentBg)
+            ActivePill.BackgroundColor = accentBg;
 
         // The bar is icon-only; the highlight is the sliding capsule.
         SetTab(IconHome,      0, accent, muted);
@@ -156,7 +188,8 @@ public partial class CustomTabBar : Grid
 
         if (animate)
         {
-            ActivePill.TranslateToAsync(targetX, 0, SlideMs, Easing.CubicOut);
+            ActivePill.CancelAnimations();
+            _ = ActivePill.TranslateToAsync(targetX, 0, SlideMs, Easing.CubicOut);
         }
         else
         {

@@ -285,6 +285,8 @@ public class MainActivity : MauiAppCompatActivity
         // rotation) so the finished activity isn't leaked and Instance never points
         // at a dead activity. Guarded so a newer activity's reference isn't clobbered.
         if (Instance == this) Instance = null;
+        _persistentTabBar = null;
+        _tabBarBackdrop = null;
 
         base.OnDestroy();
     }
@@ -884,12 +886,13 @@ public class MainActivity : MauiAppCompatActivity
             }
             catch (Exception ex)
             {
+                Controls.CustomTabBar.SetActive(currentIndex);
                 System.Diagnostics.Debug.WriteLine($"[SwipeNavigation] Platform swipe failed: {ex.Message}");
             }
             finally
             {
-                // Delay buffer matching tab transition duration to prevent double-swiping
-                await Task.Delay(300); // Snappy 300ms lock-out
+                // Brief debounce matching the tab slide cadence to prevent double-swiping
+                await Task.Delay((int)Behaviors.TabTransition.SlideDurationMs);
                 _isSwipeNavigating = false;
             }
         });

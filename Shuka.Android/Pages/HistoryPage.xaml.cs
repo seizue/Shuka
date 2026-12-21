@@ -1129,7 +1129,7 @@ public partial class HistoryPage : ContentPage
 
         // Navigate to Downloads tab so the user can watch progress
         if (Shell.Current != null)
-            await Shell.Current.GoToAsync("//DownloadsPage");
+            await Shell.Current.GoToAsync("//DownloadsPage", animate: false);
     }
 
     // ── Options sheet ─────────────────────────────────────────────────────────
