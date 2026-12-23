@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -171,7 +172,7 @@ public static class EpubBuilder
             "</ol></nav></body></html>");
 
         // EPUB3 requires a dcterms:modified timestamp; without it EPUB3 validators reject the file.
-        string modified = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        string modified = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
         string coverItem = $"<item id=\"{coverItemId}\" href=\"{coverImgFname}\" media-type=\"{coverMimeAttr}\" properties=\"cover-image\"/>";
         string cssItem = "<item id=\"css\" href=\"style.css\" media-type=\"text/css\"/>";
@@ -230,7 +231,12 @@ public static class EpubBuilder
             ("#0d2137", "#f7971e", "#ffffff"),
         };
         string mainTitle = translate ? titleEn : titleZh;
-        int pick = (int)((uint)mainTitle.GetHashCode() % (uint)palettes.Length);
+        // Deterministic palette selection: string.GetHashCode() is randomized per process,
+        // so it would make the generated cover colour change between runs. Use a stable FNV-1a.
+        uint hash = 2166136261u;
+        foreach (char c in mainTitle)
+            hash = (hash ^ c) * 16777619u;
+        int pick = (int)(hash % (uint)palettes.Length);
         var (bg, accent, fg) = palettes[pick];
 
         List<string> titleLines;

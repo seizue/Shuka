@@ -84,7 +84,7 @@ public class DmxsAdapter : ISiteAdapter
             {
                 ClassId = m.Groups[1].Value,
                 BookId  = m.Groups[2].Value,
-                Num     = int.Parse(m.Groups[3].Value),
+                Num     = int.TryParse(m.Groups[3].Value, out int num) ? num : 0,
                 Title   = System.Net.WebUtility.HtmlDecode(m.Groups[4].Value.Trim()),
                 Url     = $"https://www.dmxs.org/view/{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value}.html"
             })

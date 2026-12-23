@@ -97,7 +97,7 @@ public class JpxsAdapter : ISiteAdapter
             .Where(m => m.Groups[2].Value == numericId) // only this book's chapters
             .Select(m => new
             {
-                Num   = int.Parse(m.Groups[3].Value),
+                Num   = int.TryParse(m.Groups[3].Value, out int num) ? num : 0,
                 Cat   = m.Groups[1].Value,
                 Id    = m.Groups[2].Value,
                 Title = System.Net.WebUtility.HtmlDecode(m.Groups[4].Value.Trim())

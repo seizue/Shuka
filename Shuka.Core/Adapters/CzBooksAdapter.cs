@@ -103,7 +103,7 @@ public class CzBooksAdapter : ISiteAdapter
                 {
                     Url  = "https://czbooks.net" + m.Groups[1].Value,
                     Code = m.Groups[2].Value,
-                    Num  = int.Parse(m.Groups[3].Value)
+                    Num  = int.TryParse(m.Groups[3].Value, out int num) ? num : 0
                 })
                 .DistinctBy(x => x.Code)
                 .OrderBy(x => x.Num)

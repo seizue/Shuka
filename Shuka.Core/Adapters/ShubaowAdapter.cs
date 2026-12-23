@@ -126,7 +126,7 @@ public class ShubaowAdapter : ISiteAdapter
                 Title = System.Net.WebUtility.HtmlDecode(m.Groups[2].Value.Trim())
             })
             .DistinctBy(x => x.ChapterId)
-            .OrderBy(x => int.Parse(x.ChapterId)) // Sort by numeric chapter ID to ensure correct order
+            .OrderBy(x => long.TryParse(x.ChapterId, out long id) ? id : 0L) // Sort by numeric chapter ID to ensure correct order
             .Select((x, i) => new ChapterRef(
                 $"https://www.shubaow.net/book/{bookId}/{x.ChapterId}.html",
                 string.IsNullOrWhiteSpace(x.Title) ? $"Chapter {i + 1}" : x.Title))

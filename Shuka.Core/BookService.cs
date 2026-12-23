@@ -329,8 +329,6 @@ public class BookService : IDisposable
             try
             {
                 await Task.WhenAll(titleTask, authorTask);
-                book.TitleEn = titleTask.Result;
-                book.AuthorEn = authorTask.Result;
             }
             catch (Exception ex) when (ex is OperationCanceledException or TranslationFatalException)
             {
@@ -341,9 +339,12 @@ public class BookService : IDisposable
             catch (Exception ex)
             {
                 log?.Invoke($"[Title/Author translation failed: {ex.Message} — using original]");
-                book.TitleEn = book.Title;
-                book.AuthorEn = book.Author;
             }
+
+            // Assign each result independently so a failure of one does not discard a
+            // successful translation of the other.
+            book.TitleEn  = titleTask.Status  == TaskStatus.RanToCompletion ? titleTask.Result  : book.Title;
+            book.AuthorEn = authorTask.Status == TaskStatus.RanToCompletion ? authorTask.Result : book.Author;
 
             (coverBytes, coverMime) = await coverTask;
 
@@ -709,7 +710,7 @@ public class BookService : IDisposable
                     consecutiveLockedCount = 0;
                 }
 
-                if (consecutiveLockedCount >= 3)
+                if (consecutiveLockedCount >= (book.Adapter.StopOnFirstLockedChapter ? 1 : 3))
                 {
                     if (book.Adapter.StopOnFirstLockedChapter)
                     {
@@ -782,7 +783,7 @@ public class BookService : IDisposable
                 consecutiveLockedCount = 0;
             }
 
-            if (consecutiveLockedCount >= 3)
+            if (consecutiveLockedCount >= (book.Adapter.StopOnFirstLockedChapter ? 1 : 3))
             {
                 if (book.Adapter.StopOnFirstLockedChapter)
                 {
@@ -933,10 +934,11 @@ public class BookService : IDisposable
             }
         }
 
-        // Lock detection requires the same ≥3-consecutive run the in-loop guard enforces.
-        // A short 1–2 chapter tail is not reliable evidence of a paywall — the old check
-        // here fired on any trailing run (>0) and fabricated a bogus "locked" notice page
-        // for downloads that merely ended with a couple of empty/failed chapters.
+        // Lock detection requires the same consecutive run the in-loop guard enforces:
+        // 1 locked chapter for adapters that set StopOnFirstLockedChapter, otherwise 3.
+        // For the default (3) adapters a short 1–2 chapter tail is not reliable evidence of a
+        // paywall — the old check here fired on any trailing run (>0) and fabricated a bogus
+        // "locked" notice page for downloads that merely ended with a couple of empty/failed chapters.
 
         return (results, lockedFromChapter);
     }
