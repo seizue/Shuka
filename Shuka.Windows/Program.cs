@@ -51,17 +51,8 @@ ReleaseUpdateService.StartBackgroundCheck();
 if (args.Length == 0 && !sampleOnly)
 {
     // No arguments — launch the interactive TUI
-    var siteHandlerTui = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-    using var siteClientTui = new HttpClient(siteHandlerTui) { Timeout = TimeSpan.FromSeconds(30) };
-    siteClientTui.DefaultRequestHeaders.Add("User-Agent",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
-    siteClientTui.DefaultRequestHeaders.Add("Accept-Language", "zh-TW,zh;q=0.9,zh-CN;q=0.8");
-    siteClientTui.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-
-    var httpHandlerTui = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-    using var httpClientTui = new HttpClient(httpHandlerTui) { Timeout = TimeSpan.FromSeconds(45) };
-    httpClientTui.DefaultRequestHeaders.Add("User-Agent",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+    using var siteClientTui = CreateSiteHttpClient();
+    using var httpClientTui = CreateTranslatorHttpClient();
 
     await using var fetcherTui    = new PlaywrightFetcher(siteClientTui);
     var             googleTui     = new Translator(httpClientTui);
@@ -108,10 +99,7 @@ if (args.Length >= 2 && args[0] == "--solve-noveldex")
 // ── --dump-html: debug — fetch a URL with Playwright and dump HTML to file ────
 if (args.Length >= 2 && args[0] == "--dump-html")
 {
-    var sh = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-    using var sc = new HttpClient(sh);
-    sc.DefaultRequestHeaders.Add("User-Agent",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+    using var sc = CreateSiteHttpClient();
     await using var dbgFetcher = new PlaywrightFetcher(sc, Console.WriteLine);
     Console.WriteLine($"Fetching: {args[1]}");
     string dumpHtml = await dbgFetcher.FetchAsync(args[1]);
@@ -122,17 +110,8 @@ if (args.Length >= 2 && args[0] == "--dump-html")
 }
 
 // ── HTTP clients ──────────────────────────────────────────────────────────────
-var siteHandler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-using var siteClient = new HttpClient(siteHandler) { Timeout = TimeSpan.FromSeconds(30) };
-siteClient.DefaultRequestHeaders.Add("User-Agent",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
-siteClient.DefaultRequestHeaders.Add("Accept-Language", "zh-TW,zh;q=0.9,zh-CN;q=0.8");
-siteClient.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-
-var httpHandler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
-using var httpClient = new HttpClient(httpHandler) { Timeout = TimeSpan.FromSeconds(45) };
-httpClient.DefaultRequestHeaders.Add("User-Agent",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+using var siteClient = CreateSiteHttpClient();
+using var httpClient = CreateTranslatorHttpClient();
 
 await using var fetcher    = new PlaywrightFetcher(siteClient, Console.WriteLine);
 var             googleCli  = new Translator(httpClient);
@@ -330,6 +309,26 @@ static void PrintUsage()
           Shuka --sample https://czbooks.net/n/clgajm
           Shuka --batch novels.txt
         """);
+}
+
+static HttpClient CreateSiteHttpClient()
+{
+    var handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
+    var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+    client.DefaultRequestHeaders.Add("User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+    client.DefaultRequestHeaders.Add("Accept-Language", "zh-TW,zh;q=0.9,zh-CN;q=0.8");
+    client.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+    return client;
+}
+
+static HttpClient CreateTranslatorHttpClient()
+{
+    var handler = new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All };
+    var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(45) };
+    client.DefaultRequestHeaders.Add("User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+    return client;
 }
 
 static void PrintPendingUpdateNotice()

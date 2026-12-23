@@ -40,7 +40,8 @@ internal sealed class LocalLlamaTranslator : IDisposable
     private bool _loaded;
     private readonly SemaphoreSlim _loadLock = new(1, 1);
     private readonly SemaphoreSlim _inferLock = new(1, 1);
-    private bool _disposed;
+    private int _disposeState;
+    private bool IsDisposed => Volatile.Read(ref _disposeState) != 0;
 
     // ── Model presence ────────────────────────────────────────────────────────
 
@@ -59,60 +60,68 @@ internal sealed class LocalLlamaTranslator : IDisposable
         string tmp = ModelPath + ".tmp";
         if (File.Exists(tmp)) File.Delete(tmp);
 
-        progress("Connecting to HuggingFace...");
-        using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
-        using var resp = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!resp.IsSuccessStatusCode)
-            throw new Exception($"Download failed: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
-
-        long? total = resp.Content.Headers.ContentLength;
-        await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-        await using (var dst = File.Create(tmp))
+        try
         {
-            byte[] buf = new byte[128 * 1024];
-            long received = 0;
-            int read;
-            var lastReport = DateTime.MinValue;
-            while ((read = await src.ReadAsync(buf, ct)) > 0)
+            progress("Connecting to HuggingFace...");
+            using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
+            using var resp = await http.GetAsync(DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+                throw new Exception($"Download failed: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
+
+            long? total = resp.Content.Headers.ContentLength;
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = File.Create(tmp))
             {
-                await dst.WriteAsync(buf.AsMemory(0, read), ct);
-                received += read;
-                if ((DateTime.Now - lastReport).TotalMilliseconds >= 300)
+                byte[] buf = new byte[128 * 1024];
+                long received = 0;
+                int read;
+                long lastReportTicks = 0;
+                while ((read = await src.ReadAsync(buf, ct)) > 0)
                 {
-                    lastReport = DateTime.Now;
-                    string size = $"{received / 1024 / 1024}MB";
-                    string pct  = total > 0 ? $" / {total.Value / 1024 / 1024}MB ({received * 100 / total.Value}%)" : "";
-                    progress($"Downloading Qwen2.5 model: {size}{pct}");
+                    await dst.WriteAsync(buf.AsMemory(0, read), ct);
+                    received += read;
+                    long nowTicks = Environment.TickCount64;
+                    if (nowTicks - lastReportTicks >= 300)
+                    {
+                        lastReportTicks = nowTicks;
+                        string size = $"{received / 1024 / 1024}MB";
+                        string pct  = total > 0 ? $" / {total.Value / 1024 / 1024}MB ({received * 100 / total.Value}%)" : "";
+                        progress($"Downloading Qwen2.5 model: {size}{pct}");
+                    }
                 }
             }
-        }
 
-        progress("Verifying model integrity...");
-        string actualHash = await DownloadIntegrity.ComputeSha256Async(tmp, ct);
-        if (!DownloadIntegrity.MatchesSha256(actualHash, ExpectedSha256))
+            progress("Verifying model integrity...");
+            string actualHash = await DownloadIntegrity.ComputeSha256Async(tmp, ct);
+            if (!DownloadIntegrity.MatchesSha256(actualHash, ExpectedSha256))
+            {
+                throw new InvalidDataException(
+                    "Downloaded model failed SHA-256 verification and was discarded " +
+                    "(possible corruption or tampering). Please try again.");
+            }
+
+            if (File.Exists(ModelPath)) File.Delete(ModelPath);
+            File.Move(tmp, ModelPath);
+            progress("✓ Qwen2.5 model downloaded.");
+        }
+        catch
         {
-            try { File.Delete(tmp); } catch { }
-            throw new InvalidDataException(
-                "Downloaded model failed SHA-256 verification and was discarded " +
-                "(possible corruption or tampering). Please try again.");
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
         }
-
-        if (File.Exists(ModelPath)) File.Delete(ModelPath);
-        File.Move(tmp, ModelPath);
-        progress("✓ Qwen2.5 model downloaded.");
     }
 
     // ── Lazy model load ───────────────────────────────────────────────────────
 
     private async Task EnsureLoadedAsync(CancellationToken ct)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (Volatile.Read(ref _loaded)) return;
 
         await _loadLock.WaitAsync(ct);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             if (Volatile.Read(ref _loaded)) return; // double-check after lock
             if (!IsModelDownloaded())
                 throw new InvalidOperationException(
@@ -149,11 +158,11 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     public async Task<string> Translate(string text, Action<string>? log = null, CancellationToken ct = default)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(IsDisposed, this);
         if (string.IsNullOrWhiteSpace(text)) return text;
         await EnsureLoadedAsync(ct);
 
-        var chunks = SplitIntoChunks(text);
+        var chunks = Translator.BuildChunks(text, ChunkSize);
         var results = new string[chunks.Count];
 
         for (int i = 0; i < chunks.Count; i++)
@@ -165,27 +174,6 @@ internal sealed class LocalLlamaTranslator : IDisposable
         }
 
         return string.Join("\n", results);
-    }
-
-    // ── Chunking ──────────────────────────────────────────────────────────────
-
-    private static List<string> SplitIntoChunks(string text)
-    {
-        var chunks = new List<string>();
-        var cur    = new StringBuilder(ChunkSize + 100);
-
-        foreach (string line in text.Split('\n'))
-        {
-            if (cur.Length + line.Length + 1 > ChunkSize && cur.Length > 0)
-            {
-                chunks.Add(cur.ToString());
-                cur.Clear();
-            }
-            if (cur.Length > 0) cur.Append('\n');
-            cur.Append(line);
-        }
-        if (cur.Length > 0) chunks.Add(cur.ToString());
-        return chunks;
     }
 
     // ── Inference ─────────────────────────────────────────────────────────────
@@ -240,7 +228,7 @@ internal sealed class LocalLlamaTranslator : IDisposable
         await _inferLock.WaitAsync(ct);
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             var executor = new InteractiveExecutor(_context!);
             // ISamplingPipeline owns a native sampler chain that must be released; dispose it
             // once inference for this line completes (the executor is not disposable in
@@ -269,8 +257,7 @@ internal sealed class LocalLlamaTranslator : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposeState, 1) != 0) return;
         Volatile.Write(ref _loaded, false);
 
         // Wait for any in-flight model load / inference to finish before freeing the

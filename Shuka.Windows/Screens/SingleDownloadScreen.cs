@@ -374,7 +374,7 @@ internal static class SingleDownloadScreen
         var cfFix = AnsiConsole.Prompt(
             TuiUi.CreateSelectionPrompt<string>("[grey]Fix Cloudflare now?[/]")
                 .AddChoices(
-                    $"Open browser for {siteOrigin} — solve it, then press Enter",
+                    $"Open browser for {Markup.Escape(siteOrigin)} — solve it, then press Enter",
                     "Skip — I'll fix it from the main menu later"));
 
         if (!cfFix.StartsWith("Open browser"))

@@ -365,4 +365,44 @@ public class EpubPathHelpersTests
         };
         Assert.Equal("MyNovel (4)", EpubPathHelpers.ResolveUniqueBaseName("MyNovel", existing.Contains));
     }
+
+    // ── BuildEpubFileName ───────────────────────────────────────────────────
+
+    [Fact]
+    public void BuildEpubFileName_NormalTitle_ReturnsSanitizedEpubName()
+    {
+        Assert.Equal("My Novel.epub",
+            EpubPathHelpers.BuildEpubFileName("My Novel", "https://example.com/book/123"));
+    }
+
+    [Fact]
+    public void BuildEpubFileName_TitleSanitizesToEmpty_FallsBackToUrlSlug()
+    {
+        Assert.Equal("clgajm.epub",
+            EpubPathHelpers.BuildEpubFileName("///", "https://czbooks.net/n/clgajm/"));
+    }
+
+    [Fact]
+    public void BuildEpubFileName_TitleAndUrlSlugEmpty_FallsBackToHostOrUnknown()
+    {
+        Assert.Equal("example.com.epub",
+            EpubPathHelpers.BuildEpubFileName("___", "https://example.com/"));
+        Assert.Equal("unknown.epub",
+            EpubPathHelpers.BuildEpubFileName("___", ""));
+    }
+
+    [Fact]
+    public void BuildEpubFileName_WithRange_AppendsChapterRangeSuffix()
+    {
+        Assert.Equal("My Novel_ch100-149.epub",
+            EpubPathHelpers.BuildEpubFileName("My Novel", "https://example.com/book/1", chapterFrom: 100, chapterLimit: 50, total: 50));
+    }
+
+    [Fact]
+    public void BuildEpubFileName_LongTitle_TruncatesTo60CharsBeforeExtension()
+    {
+        string longTitle = new('a', 80);
+        Assert.Equal(new string('a', 60) + ".epub",
+            EpubPathHelpers.BuildEpubFileName(longTitle, "https://example.com/book/1"));
+    }
 }

@@ -59,6 +59,7 @@ internal static class Tui
                         break;
                     case "Translation Engine":
                         await SettingsScreens.RunTranslationEngineAsync(settings);
+                        await downloader.Translator.ReloadEnginesAsync();
                         break;
                     case "View logs":
                         await SettingsScreens.RunViewLogsAsync();

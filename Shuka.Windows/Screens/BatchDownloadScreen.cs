@@ -645,8 +645,7 @@ internal static class BatchDownloadScreen
 
         TuiUi.RenderScreenHeader("Export Batch Queue");
 
-        string downloadsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        string downloadsDir = ShukaPaths.DownloadsDir;
         string defaultFileName  = $"shuka-batch-{DateTime.Now:yyyyMMdd-HHmmss}.json";
         string downloadsDefault = Path.Combine(downloadsDir, defaultFileName);
 
@@ -875,6 +874,14 @@ internal static class BatchDownloadScreen
             if (attempt.Completed)
             {
                 AnsiConsole.MarkupLine($"  [green]✓ Done:[/] [dim]{display}[/]");
+                if (downloader.LastTranslationFailCount > 0)
+                {
+                    AnsiConsole.MarkupLine(
+                        $"  [yellow]⚠  {downloader.LastTranslationFailCount} chapter(s) had translation failures[/]" +
+                        (downloader.LastTranslationLogPath != null
+                            ? $" [dim](log: {Markup.Escape(downloader.LastTranslationLogPath)})[/]"
+                            : ""));
+                }
                 return BatchItemOutcome.Completed;
             }
 

@@ -58,5 +58,24 @@ public static class CloudflareHelper
                html.Contains("Enable JavaScript and cookies to continue", StringComparison.OrdinalIgnoreCase) ||
                (html.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) && html.Contains("checking your browser", StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// Checks whether a browser page title indicates an active Cloudflare or bot-check
+    /// interstitial that has not yet redirected to the target page.
+    /// </summary>
+    public static bool IsChallengeTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+
+        return title.Contains("Just a moment", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Checking your browser", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Checking", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Please Wait", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Security Check", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Security", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("Attention Required", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("请稍候", StringComparison.Ordinal) ||
+               title.Contains("验证", StringComparison.Ordinal);
+    }
 }
 

@@ -225,6 +225,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
                 log?.Invoke("[Google cooldown expired — probing with 1 chunk to verify scraper recovery...]");
             }
 
+            bool cancelled = false;
             try
             {
                 string res = await _google.Translate(text, log, ct);
@@ -247,7 +248,11 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
                     log?.Invoke("[Google API rate limit / block detected — auto-falling back to Browser Translate]");
                 }
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                throw;
+            }
             catch (Exception ex)
             {
                 if (!isProbe)
@@ -265,7 +270,9 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
                     lock (_rateLimitLock)
                     {
                         _isProbingGoogle = false;
-                        if (_googleRateLimited)
+                        // Only escalate the backoff ladder when the probe actually ran and failed,
+                        // never when the caller cancelled mid-probe.
+                        if (!cancelled && _googleRateLimited)
                         {
                             next = MarkGoogleRateLimited();
                             extended = true;

@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Playwright;
@@ -15,12 +16,19 @@ namespace Shuka;
 /// </summary>
 internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IAsyncDisposable
 {
+    private const int MaxSharedPageUses = 100;
+    private static readonly NoveldexAdapter SharedNoveldexAdapter = new();
+    private static readonly Regex ShubaCatalogUrlRegex = new(
+        @"/book/\d+/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+
     private readonly HttpClient _site;
     private readonly Action<string>? _defaultLog;
     private readonly SemaphoreSlim _sem = new(1, 1);
 
     private IPlaywright? _playwright;
     private IBrowserContext? _context;
+    private IPage? _sharedPage;
+    private int _sharedPageUses;
     private IBrowserContext? _noveldexContext;  // visible (non-headless) context for noveldex
     private IPage? _noveldexWarmPage;           // kept open to maintain session activity
 
@@ -59,7 +67,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     /// Fetches a URL. For JS-rendered sites goes straight to Playwright;
     /// for other sites tries plain HTTP first and falls back on CF detection.
     /// </summary>
-    public async Task<string> FetchAsync(string url, int retries = 4, CancellationToken ct = default, Action<string>? log = null)
+    public async Task<string> FetchAsync(string url, int retries = 2, CancellationToken ct = default, Action<string>? log = null)
     {
         log ??= _defaultLog;
 
@@ -77,6 +85,15 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 var uri = new Uri(url);
                 req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
+
+                // Reuse any clearance cookies already obtained by an active Playwright session.
+                if (_context != null || _noveldexContext != null)
+                {
+                    string? cookies = await GetCookiesAsync(uri.Host, ct).ConfigureAwait(false);
+                    if (!string.IsNullOrEmpty(cookies))
+                        req.Headers.TryAddWithoutValidation("Cookie", cookies);
+                }
+
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
@@ -87,8 +104,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 using (var resp = await _site.SendAsync(req, linked.Token))
                 {
                     bool isCf = resp.Headers.Contains("cf-ray") ||
-                                resp.Headers.Server.ToString().Contains("cloudflare");
-                    if (isCf && ((int)resp.StatusCode is 403 or 503))
+                                resp.Headers.Server.ToString().Contains("cloudflare", StringComparison.OrdinalIgnoreCase);
+                    if (((int)resp.StatusCode is 403 or 503) && (isCf || IsCfProtectedSite(url)))
                     {
                         usePlaywright = true;
                     }
@@ -98,7 +115,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                         bytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
                         contentTypeCharSet = resp.Content.Headers.ContentType?.CharSet;
                         string latin1Pre = Encoding.Latin1.GetString(bytes);
-                        if (latin1Pre.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase))
+                        if (CloudflareHelper.IsChallenge(latin1Pre))
                             usePlaywright = true;
                     }
                 }
@@ -108,7 +125,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
 
                 string result = HtmlCharset.Decode(bytes, url, contentTypeCharSet);
 
-                if (result.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase) ||
+                if (CloudflareHelper.IsChallenge(result) ||
                     (result.Contains("请稍候", StringComparison.OrdinalIgnoreCase) &&
                      result.Contains("cloudflare", StringComparison.OrdinalIgnoreCase)))
                     return await FetchWithPlaywrightVerified(url, ct: ct, log: log);
@@ -119,9 +136,13 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             {
                 throw;
             }
-            catch (CloudflareBlockedException)
+            catch (CloudflareExpiredException)
             {
                 throw;
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+            {
+                throw new Exception($"Fetch failed ({(int)ex.StatusCode}): {url}", ex);
             }
             catch (Exception ex)
             {
@@ -135,6 +156,10 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         }
         throw new Exception($"Fetch failed: {url} — {last?.Message}");
     }
+
+    private static bool IsCfProtectedSite(string url) =>
+        BookService.Adapters.Any(a => a.RequiresCfBypass && a.Matches(url)) ||
+        DiscoverService.Sources.Any(s => s.RequiresCfBypass && url.Contains(s.SiteName, StringComparison.OrdinalIgnoreCase));
 
     Task<string> IBrowserFetcher.FetchAsync(string url, Action<string>? log, CancellationToken ct, bool forceBypass) =>
         forceBypass
@@ -204,64 +229,125 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             if (IsNoveldexChapterUrl(url) && html.Length < 1000 && !isLockedHtml)
             {
                 log?.Invoke("[noveldex] Headless failed, trying visible browser...");
-                html = await FetchWithNoveldexStrategy(url, await EnsureNoveldexContextAsync(log), ct, useHeadless: false, log);
+                html = await FetchWithNoveldexStrategy(url, await EnsureNoveldexContextAsync(log, ct), ct, useHeadless: false, log);
             }
             return html;
         }
 
         await EnsureBrowserAsync(log);
 
-        // Non-noveldex sites use standard headless context
-        var page = await _context!.NewPageAsync();
-        try
+        // Non-noveldex sites reuse a persistent page inside the headless context (rotated
+        // periodically) to avoid per-chapter tab creation overhead and unconditional sleeps.
+        for (int browserAttempt = 0; browserAttempt < 2; browserAttempt++)
         {
-            ct.ThrowIfCancellationRequested();
-            await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
-
-            // Wait for CF/bot challenges to clear
-            var deadline = DateTime.UtcNow.AddSeconds(40);
-            bool loggedWait = false;
-            while (DateTime.UtcNow < deadline)
+            try
             {
+                var page = await GetOrCreateSharedPageAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                string t = await page.TitleAsync();
-                bool isChallenge =
-                    t.Contains("Just a moment") || t.Contains("Checking your browser") ||
-                    t.Contains("Please Wait")   || t.Contains("Security Check") ||
-                    t.Contains("请稍候")         || t.Contains("验证") ||
-                    string.IsNullOrWhiteSpace(t);
-                if (!isChallenge) break;
-                if (!loggedWait)
+                await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+
+                // Wait for CF/bot challenges to clear
+                var deadline = DateTime.UtcNow.AddSeconds(40);
+                bool loggedWait = false;
+                while (DateTime.UtcNow < deadline)
                 {
-                    log?.Invoke("Waiting for Cloudflare challenge...");
-                    loggedWait = true;
+                    ct.ThrowIfCancellationRequested();
+                    string? t = null;
+                    try { t = await page.TitleAsync(); }
+                    catch (PlaywrightException) { /* page redirecting */ }
+
+                    if (t != null && !CloudflareHelper.IsChallengeTitle(t))
+                        break;
+
+                    if (!loggedWait)
+                    {
+                        log?.Invoke("Waiting for Cloudflare challenge...");
+                        loggedWait = true;
+                    }
+                    await Task.Delay(1000, ct);
                 }
-                await Task.Delay(1000, ct);
+
+                ct.ThrowIfCancellationRequested();
+
+                // If we waited through a CF challenge interstitial, give the post-challenge
+                // target document a moment to settle after redirecting.
+                if (loggedWait)
+                {
+                    try { await page.WaitForLoadStateAsync(LoadState.DOMContentLoaded, new() { Timeout = 10000 }); }
+                    catch (TimeoutException) { }
+                    await Task.Delay(300, ct);
+                }
+
+                // On 69shuba catalog/chapter pages, wait for the main container to appear in the DOM
+                // (resolves immediately for SSR pages; avoids an unconditional 1.5s sleep per chapter).
+                if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ShubaCatalogUrlRegex.IsMatch(url))
+                    {
+                        try
+                        {
+                            await page.WaitForSelectorAsync("#catalog li, .catalog li, .mu_contain li",
+                                new() { Timeout = 5000 });
+                            await Task.Delay(250, ct);
+                        }
+                        catch { /* fall through — page may be an info page or already static */ }
+                    }
+                    else if (url.Contains("/txt/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try
+                        {
+                            await page.WaitForSelectorAsync(".txtnav", new() { Timeout = 3000 });
+                        }
+                        catch { /* fall through */ }
+                    }
+                }
+
+                string html = await page.ContentAsync();
+                _sharedPageUses++;
+                return html;
             }
-
-            ct.ThrowIfCancellationRequested();
-
-            // On 69shuba catalog pages (/book/{id}/), ensure the #catalog list has rendered
-            // before reading DOM content (avoids capturing only the top 5-chapter preview).
-            if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) &&
-                Regex.IsMatch(url, @"/book/\d+/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
+            catch (PlaywrightException ex) when (browserAttempt == 0 && !ct.IsCancellationRequested && IsBrowserClosedException(ex))
             {
-                try
-                {
-                    await page.WaitForSelectorAsync("#catalog li, .catalog li, .mu_contain li",
-                        new() { Timeout = 5000 });
-                }
-                catch { /* fall through — page may be an info page or already static */ }
+                log?.Invoke("[cloudflare] Browser context closed unexpectedly — restarting...");
+                await ResetBrowserContextCoreAsync();
+                await EnsureBrowserAsync(log);
             }
+            catch
+            {
+                await DiscardSharedPageAsync();
+                throw;
+            }
+        }
 
-            await Task.Delay(1500, ct);
-            return await page.ContentAsync();
-        }
-        finally
-        {
-            await page.CloseAsync();
-        }
+        throw new InvalidOperationException($"Playwright fetch failed unexpectedly for {url}");
     }
+
+    private async Task<IPage> GetOrCreateSharedPageAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (_sharedPage != null && !_sharedPage.IsClosed && _sharedPageUses < MaxSharedPageUses)
+            return _sharedPage;
+
+        await DiscardSharedPageAsync();
+        _sharedPage = await _context!.NewPageAsync();
+        _sharedPageUses = 0;
+        return _sharedPage;
+    }
+
+    private async Task DiscardSharedPageAsync()
+    {
+        if (_sharedPage != null)
+        {
+            try { await _sharedPage.CloseAsync(); } catch { }
+            _sharedPage = null;
+        }
+        _sharedPageUses = 0;
+    }
+
+    private static bool IsBrowserClosedException(PlaywrightException ex) =>
+        ex.Message.Contains("closed", StringComparison.OrdinalIgnoreCase) ||
+        ex.Message.Contains("Target", StringComparison.OrdinalIgnoreCase) ||
+        ex.Message.Contains("disposed", StringComparison.OrdinalIgnoreCase);
 
     private async Task<string> FetchWithNoveldexStrategy(
         string url, IBrowserContext ctx, CancellationToken ct, bool useHeadless, Action<string>? log = null)
@@ -303,13 +389,13 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             while (DateTime.UtcNow < deadline)
             {
                 ct.ThrowIfCancellationRequested();
-                string t = await page.TitleAsync();
-                bool isChallenge =
-                    t.Contains("Just a moment") || t.Contains("Checking your browser") ||
-                    t.Contains("Please Wait")   || t.Contains("Security Check") ||
-                    t.Contains("请稍候")         || t.Contains("验证") ||
-                    string.IsNullOrWhiteSpace(t);
-                if (!isChallenge) break;
+                string? t = null;
+                try { t = await page.TitleAsync(); }
+                catch (PlaywrightException) { /* page redirecting */ }
+
+                if (t != null && !CloudflareHelper.IsChallengeTitle(t))
+                    break;
+
                 if (!loggedWait)
                 {
                     log?.Invoke("Waiting for Cloudflare challenge...");
@@ -340,7 +426,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                 if (!string.IsNullOrEmpty(extracted))
                     return fullHtml;
 
-                if (new NoveldexAdapter().ExtractChapterText(fullHtml).Count > 0)
+                if (SharedNoveldexAdapter.ExtractChapterText(fullHtml).Count > 0)
                     return fullHtml;
 
                 return string.Empty;
@@ -348,9 +434,18 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
 
             return await page.ContentAsync();
         }
+        catch (PlaywrightException) when (!useHeadless)
+        {
+            if (page == _noveldexWarmPage)
+                _noveldexWarmPage = null;
+            throw;
+        }
         finally
         {
-            if (shouldClose) await page.CloseAsync();
+            if (shouldClose)
+            {
+                try { await page.CloseAsync(); } catch { }
+            }
         }
     }
 
@@ -366,13 +461,14 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     /// Closes the headless context first so only one persistent context holds
     /// %LocalAppData%\Shuka\browser-profile at a time, preserving saved login sessions.
     /// </summary>
-    private async Task<IBrowserContext> EnsureNoveldexContextAsync(Action<string>? log = null)
+    private async Task<IBrowserContext> EnsureNoveldexContextAsync(Action<string>? log = null, CancellationToken ct = default)
     {
         if (_noveldexContext != null) return _noveldexContext;
 
         await EnsurePlaywrightAsync(log);
 
         // Close headless context before opening visible context on the same persistent profile.
+        await DiscardSharedPageAsync();
         if (_context != null)
         {
             try { await _context.CloseAsync(); } catch { }
@@ -384,11 +480,12 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             "Shuka", "browser-profile");
         Directory.CreateDirectory(userDataDir);
 
-        var noveldexCtx = await _playwright!.Chromium.LaunchPersistentContextAsync(userDataDir, new()
+        string userAgent = BuildMatchingUserAgent(_playwright!.Chromium.ExecutablePath);
+        var noveldexCtx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, new()
         {
             Headless = false,
             Args     = BrowserLaunchSecurity.DefaultArgs,
-            UserAgent         = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+            UserAgent         = userAgent,
             ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,
         });
@@ -418,13 +515,14 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
             // Step 1: land on home
             await warmPage.GotoAsync("https://noveldex.io",
                 new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
-            await Task.Delay(1500);
+            await Task.Delay(1500, ct);
 
             // Step 2: navigate to the series list (simulates browsing)
             await warmPage.GotoAsync("https://noveldex.io/series?type=Light+Novel%2CWeb+Novel%2CPublished+Novel%2COriginal+Fiction%2COne+Shot%2CFanfiction%2CNovel",
                 new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 45000 });
-            await Task.Delay(2000);
+            await Task.Delay(2000, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { /* ignore warm-up failures */ }
         finally
         {
@@ -807,7 +905,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
     /// This lets us survive a failed <c>playwright install</c> network call when the
     /// browser was already shipped alongside the exe.
     /// </summary>
-    private static bool BundledChromiumExists()
+    internal static bool BundledChromiumExists()
     {
         // 1. App-local bundle: {AppBaseDir}\.playwright\chromium-*\chrome-win\chrome.exe
         string appBase = AppContext.BaseDirectory;
@@ -919,7 +1017,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         var ctx = await pw.Chromium.LaunchPersistentContextAsync(userDataDir, new()
         {
             Headless     = false,
-            Args         = ["--disable-blink-features=AutomationControlled"],
+            Args         = BrowserLaunchSecurity.DefaultArgs,
             UserAgent    = userAgent,
             ViewportSize = new() { Width = 1280, Height = 800 },
         });
@@ -940,10 +1038,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
                     try
                     {
                         string t = await page.TitleAsync();
-                        bool titleIsChallenge = t.Contains("Just a moment") || t.Contains("请稍候") ||
-                                                t.Contains("Checking") || t.Contains("Security") ||
-                                                string.IsNullOrWhiteSpace(t);
-                        if (!titleIsChallenge)
+                        if (!CloudflareHelper.IsChallengeTitle(t))
                         {
                             string html = await page.ContentAsync();
                             if (!CloudflareHelper.IsChallenge(html))
@@ -1051,6 +1146,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
 
     private async Task ResetBrowserContextCoreAsync()
     {
+        await DiscardSharedPageAsync();
         if (_noveldexWarmPage is not null)
         {
             try { await _noveldexWarmPage.CloseAsync(); } catch { }

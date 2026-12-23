@@ -69,8 +69,14 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             Args     = BrowserLaunchSecurity.DefaultArgs,
         };
 
-        if (_browser == null)
+        if (_browser == null || !_browser.IsConnected)
         {
+            if (_browser != null)
+            {
+                try { await _browser.CloseAsync(); } catch { }
+                _browser = null;
+            }
+
             try
             {
                 _browser = await _playwright.Chromium.LaunchAsync(launchOptions);
@@ -79,7 +85,10 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             {
                 // Program.Main runs the CLI synchronously and can take minutes on first run —
                 // run it on the thread pool so it never blocks the async translation pipeline.
-                await Task.Run(() => Microsoft.Playwright.Program.Main(new[] { "install", "chromium" })).ConfigureAwait(false);
+                int exit = await Task.Run(() => Microsoft.Playwright.Program.Main(new[] { "install", "chromium" })).ConfigureAwait(false);
+                if (exit != 0 && !PlaywrightFetcher.BundledChromiumExists())
+                    throw new InvalidOperationException(
+                        $"Playwright browser install failed (exit {exit}) and no bundled browser was found.");
                 _browser = await _playwright.Chromium.LaunchAsync(launchOptions);
             }
         }
@@ -156,7 +165,7 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
 
         await EnsurePageAsync(ct);
 
-        var chunks  = SplitIntoChunks(text);
+        var chunks  = Translator.BuildChunks(text, ChunkSize);
         var results = new string[chunks.Count];
 
         for (int i = 0; i < chunks.Count; i++)
@@ -172,27 +181,6 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
         return string.Join("\n", results);
     }
 
-    // ── Chunking ──────────────────────────────────────────────────────────────
-
-    private static List<string> SplitIntoChunks(string text)
-    {
-        var chunks = new List<string>();
-        var cur    = new StringBuilder(ChunkSize + 200);
-
-        foreach (string line in text.Split('\n'))
-        {
-            if (cur.Length + line.Length + 1 > ChunkSize && cur.Length > 0)
-            {
-                chunks.Add(cur.ToString());
-                cur.Clear();
-            }
-            if (cur.Length > 0) cur.Append('\n');
-            cur.Append(line);
-        }
-        if (cur.Length > 0) chunks.Add(cur.ToString());
-        return chunks;
-    }
-
     private static bool IsUntranslated(string source, [NotNullWhen(false)] string? result) =>
         string.IsNullOrWhiteSpace(result) || Translator.IsUntranslatedChinese(source, result);
 
@@ -206,9 +194,10 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             ct.ThrowIfCancellationRequested();
 
-            if (_domFailStreak >= 3)
+            if (_domFailStreak >= 3 || _page is { IsClosed: true } || _browser is { IsConnected: false })
             {
-                log?.Invoke("   [PW] Resetting browser page due to repeated failures...");
+                if (_domFailStreak >= 3)
+                    log?.Invoke("   [PW] Resetting browser page due to repeated failures...");
                 await ResetPageAsync(ct);
             }
 
@@ -253,11 +242,37 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
 
                 if (sourceArea != null)
                 {
+                    bool hadPreviousOutput = !string.IsNullOrWhiteSpace(await TryExtractTranslation(_page, ct));
+
                     // Focus and clear previous content completely
                     await sourceArea.ClickAsync();
                     await _page.Keyboard.PressAsync("Control+A");
                     await _page.Keyboard.PressAsync("Backspace");
-                    await Task.Delay(150, ct);
+
+                    // Wait for the previous chunk's translated DOM to clear so we never read
+                    // stale output from the previous chunk as the result for the new chunk.
+                    if (hadPreviousOutput)
+                    {
+                        try
+                        {
+                            await _page.WaitForFunctionAsync(
+                                """
+                                () => {
+                                    const c = document.querySelector('[data-language-to-translate-into]') ||
+                                              document.querySelector('div[jsname="wP4q4b"]');
+                                    if (c && (c.innerText || '').trim().length > 0) return false;
+                                    const spans = document.querySelectorAll('span[jsname="W297wb"]');
+                                    for (const s of spans) {
+                                        if ((s.innerText || s.textContent || '').trim().length > 0) return false;
+                                    }
+                                    return true;
+                                }
+                                """,
+                                null,
+                                new PageWaitForFunctionOptions { Timeout = 1500, PollingInterval = 50 });
+                        }
+                        catch (TimeoutException) { }
+                    }
 
                     // Insert the new chunk text
                     await _page.Keyboard.InsertTextAsync(chunk);
@@ -281,10 +296,10 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                     if (IsUntranslated(chunk, result))
                     {
                         result = null;
-                        for (int attempt = 0; attempt < 8; attempt++)
+                        for (int attempt = 0; attempt < 15; attempt++)
                         {
                             ct.ThrowIfCancellationRequested();
-                            await Task.Delay(300, ct);
+                            await Task.Delay(150, ct);
                             result = await TryExtractTranslation(_page, ct);
                             if (!IsUntranslated(chunk, result))
                                 break;
@@ -296,7 +311,6 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
                     {
                         log?.Invoke($"   [PW] UI fill succeeded ({result!.Length} chars)");
                         _domFailStreak = 0;
-                        await Task.Delay(200, ct);
                         return result.Trim();
                     }
 

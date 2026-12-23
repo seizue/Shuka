@@ -1,6 +1,4 @@
-using System.Text.RegularExpressions;
 using Shuka.Core;
-using Shuka.Core.Adapters;
 
 namespace Shuka;
 
@@ -242,15 +240,12 @@ internal sealed class Downloader
     public static string BuildOutputPath(BookInfo book, string? outFile)
     {
         if (outFile != null) return outFile;
-        string safeName = EpubPathHelpers.SanitizeFileName(book.TitleEn ?? book.Title);
-        if (string.IsNullOrWhiteSpace(safeName))
-            safeName = Regex.Match(book.IndexUrl, @"/([^/]+?)/?$", RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
-        int startCh = book.ChapterFrom > 0 ? book.ChapterFrom : 1;
-        int endCh   = startCh + book.Total - 1;
-        string rangeSuffix = (book.ChapterFrom > 0 || book.ChapterLimit > 0) && book.Total > 0
-            ? $"_ch{startCh}-{endCh}"
-            : "";
-        string fileName = EpubPathHelpers.TruncateOnCharBoundary(safeName, 60) + rangeSuffix + ".epub";
+        string fileName = EpubPathHelpers.BuildEpubFileName(
+            book.TitleEn ?? book.Title,
+            book.IndexUrl,
+            book.ChapterFrom,
+            book.ChapterLimit,
+            book.Total);
         return Path.Combine(ShukaPaths.DownloadsDir, fileName);
     }
 

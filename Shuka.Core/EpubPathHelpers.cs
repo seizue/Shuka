@@ -127,6 +127,51 @@ public static class EpubPathHelpers
     }
 
     /// <summary>
+    /// Builds a safe, truncated EPUB file name from a book title, falling back to a sanitized
+    /// segment of <paramref name="indexUrl"/> (and finally <c>"unknown"</c>) when the title
+    /// sanitizes to empty. Appends <c>_ch{start}-{end}</c> when a chapter range is active.
+    /// </summary>
+    public static string BuildEpubFileName(
+        string? title,
+        string indexUrl,
+        int chapterFrom = 0,
+        int chapterLimit = 0,
+        int total = 0)
+    {
+        string safeName = SanitizeFileName(title ?? "");
+        if (string.IsNullOrWhiteSpace(safeName))
+        {
+            string fallback = "";
+            if (Uri.TryCreate(indexUrl, UriKind.Absolute, out var uri))
+            {
+                string pathSegment = uri.AbsolutePath.TrimEnd('/');
+                int lastSlash = pathSegment.LastIndexOf('/');
+                fallback = lastSlash >= 0 ? pathSegment[(lastSlash + 1)..] : pathSegment;
+                if (string.IsNullOrWhiteSpace(fallback))
+                    fallback = uri.Host;
+            }
+            else
+            {
+                fallback = Regex.Match(indexUrl ?? "", @"/([^/?#]+?)/?(?:[?#].*)?$",
+                    RegexOptions.Compiled, AdapterHelpers.RegexTimeout).Groups[1].Value;
+            }
+
+            safeName = SanitizeFileName(fallback);
+        }
+
+        if (string.IsNullOrWhiteSpace(safeName))
+            safeName = "unknown";
+
+        int startCh = chapterFrom > 0 ? chapterFrom : 1;
+        int endCh   = startCh + total - 1;
+        string rangeSuffix = (chapterFrom > 0 || chapterLimit > 0) && total > 0
+            ? $"_ch{startCh}-{endCh}"
+            : "";
+
+        return TruncateOnCharBoundary(safeName, 60) + rangeSuffix + ".epub";
+    }
+
+    /// <summary>
     /// Ensures the directory that will contain <paramref name="filePath"/> exists, creating it
     /// (and any missing parents) when necessary. Output writers must call this so a relocated or
     /// not-yet-created target folder (e.g. a redirected Downloads folder) does not make the write

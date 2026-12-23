@@ -282,7 +282,14 @@ internal static class DownloadProgressRunner
                 break;
             }
 
-            await Task.Delay(80);
+            try
+            {
+                await Task.Delay(80, pauseCts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
     });
 

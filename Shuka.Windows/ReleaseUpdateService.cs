@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Shuka.Core;
 using Shuka.Core.Adapters;
 
 namespace Shuka;
@@ -12,9 +13,7 @@ internal static class ReleaseUpdateService
     private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(6);
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 
-    private static readonly string StateDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shuka");
-    private static readonly string StateFile = Path.Combine(StateDir, "update-state.json");
+    private static readonly string StateFile = Path.Combine(ShukaPaths.AppDataDir, "update-state.json");
 
     private static readonly object NoticeLock = new();
     private static UpdateNotice? _pendingNotice;
@@ -157,18 +156,18 @@ internal static class ReleaseUpdateService
         }
     }
 
-    private static async Task SaveStateAsync(UpdateState state)
+    private static Task SaveStateAsync(UpdateState state)
     {
         try
         {
-            Directory.CreateDirectory(StateDir);
             string json = JsonSerializer.Serialize(state);
-            await File.WriteAllTextAsync(StateFile, json);
+            AtomicFile.WriteAllText(StateFile, json);
         }
         catch
         {
             // Silent updater by design.
         }
+        return Task.CompletedTask;
     }
 
     private sealed class UpdateState

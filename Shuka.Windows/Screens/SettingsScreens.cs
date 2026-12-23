@@ -593,8 +593,7 @@ internal static class SettingsScreens
         {
             TuiUi.RenderScreenHeader("Logs");
 
-            string logDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Shuka");
+            string logDir = ShukaPaths.AppDataDir;
 
             if (!Directory.Exists(logDir))
                 Directory.CreateDirectory(logDir);
@@ -623,27 +622,31 @@ internal static class SettingsScreens
                 return;
             }
 
-            var prompt = TuiUi.CreateSelectionPrompt<string>("[grey]Select a log file to view:[/]");
-
+            var choices = new List<string>(logFiles.Count + 2);
             foreach (var file in logFiles)
-                prompt.AddChoice($"{file.Name} ({FormatFileSize(file.Length)}, {file.LastWriteTime:yyyy-MM-dd HH:mm})");
+                choices.Add($"{Markup.Escape(file.Name)} ({FormatFileSize(file.Length)}, {file.LastWriteTime:yyyy-MM-dd HH:mm})");
 
-            prompt.AddChoice("Open logs folder in Explorer");
-            prompt.AddChoice("Back to menu");
+            const string openFolderChoice = "Open logs folder in Explorer";
+            const string backChoice       = "Back to menu";
+            choices.Add(openFolderChoice);
+            choices.Add(backChoice);
 
-            var picked = AnsiConsole.Prompt(prompt);
-            if (picked == "Back to menu") return;
+            var picked = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a log file to view:[/]")
+                    .AddChoices(choices));
 
-            if (picked == "Open logs folder in Explorer")
+            if (picked == backChoice) return;
+
+            if (picked == openFolderChoice)
             {
                 TuiUi.TryOpenPath(logDir);
                 continue;
             }
 
-            var selectedFile = logFiles.FirstOrDefault(f => picked.StartsWith(f.Name));
-            if (selectedFile == null) continue;
+            int selectedIndex = choices.IndexOf(picked);
+            if (selectedIndex < 0 || selectedIndex >= logFiles.Count) continue;
 
-            await DisplayLogFileAsync(selectedFile);
+            await DisplayLogFileAsync(logFiles[selectedIndex]);
         }
     }
 
