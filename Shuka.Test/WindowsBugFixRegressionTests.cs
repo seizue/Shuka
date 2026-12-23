@@ -102,6 +102,58 @@ public class WindowsBugFixRegressionTests
     }
 
     [Fact]
+    public void LocalAi_IsSelectable_FromTheModelCatalog()
+    {
+        string translator = Read("Shuka.Windows/LocalLlamaTranslator.cs");
+        string windows    = Read("Shuka.Windows/WindowsTranslator.cs");
+        string settings   = Read("Shuka.Windows/Screens/SettingsScreens.cs");
+        string engine     = Read("Shuka.Windows/TranslatorEngine.cs");
+
+        // The local translator builds its prompt from the selected model preset.
+        Assert.Contains("LocalModelCatalog.BuildPrompt(Preset, text)", translator);
+
+        // The Windows translator resolves the persisted model id into a preset.
+        Assert.Contains("new LocalLlamaTranslator(LocalModelCatalog.Resolve(_settings.LocalModelId))", windows);
+
+        // The settings screen persists the chosen model id and engine.
+        Assert.Contains("settings.LocalModelId = preset.Id;", settings);
+        Assert.Contains("settings.Engine = TranslatorEngine.LocalLlama;", settings);
+
+        // The chosen model id is persisted with the rest of the translation settings.
+        Assert.Contains("public string LocalModelId { get; set; }", engine);
+    }
+
+    [Fact]
+    public void LocalModelDownload_UsesStallTimeout_NotAFixedTotalDeadline()
+    {
+        string src = Read("Shuka.Windows/LocalLlamaTranslator.cs");
+
+        // A ~2 GB model can take far longer than a fixed total deadline on slow links, so the
+        // whole-request timeout must be unlimited...
+        Assert.DoesNotContain("Timeout = TimeSpan.FromHours(2)", src);
+        Assert.Contains("Timeout = Timeout.InfiniteTimeSpan", src);
+
+        // ...with a stall watchdog re-armed before each read instead.
+        Assert.Contains("timeoutCts.CancelAfter(stallTimeout)", src);
+        Assert.Contains("OperationCanceledException) when (!ct.IsCancellationRequested)", src);
+        Assert.Contains("TimeoutException", src);
+    }
+
+    [Fact]
+    public void LocalAiMenu_OffersDiskManagement_ToDeleteDownloadedModels()
+    {
+        string settings = Read("Shuka.Windows/Screens/SettingsScreens.cs");
+
+        // The Local AI submenu links to a storage sub-menu...
+        Assert.Contains("RunLocalModelDiskMenu", settings);
+        Assert.Contains("Manage downloaded models", settings);
+
+        // ...which deletes the selected GGUF to reclaim disk space.
+        Assert.Contains("File.Delete(path)", settings);
+        Assert.Contains("FormatSize(", settings);
+    }
+
+    [Fact]
     public void WindowsScreensAndUpdater_UseCanonicalPathsAndSafeSelections()
     {
         string batch    = Read("Shuka.Windows/Screens/BatchDownloadScreen.cs");

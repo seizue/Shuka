@@ -4,7 +4,7 @@ namespace Shuka;
 
 /// <summary>
 /// Thrown when all online translation engines (Google unofficial API, Playwright browser)
-/// are exhausted or rate-limited and the offline Local AI fallback (Qwen2.5) cannot be used
+/// are exhausted or rate-limited and the offline Local AI fallback cannot be used
 /// because its model is not installed.
 /// </summary>
 public class LocalAiNotInstalledException : TranslationFatalException

@@ -200,22 +200,21 @@ internal static class SettingsScreens
     private const string EngineLabelGemini = "Gemini";
     private const string EngineLabelKeys   = "Manage API keys";
     private const string EngineLabelPw     = "Use Browser Translate (Playwright — immune to rate limits)";
-    private const string EngineLabelLlama  = "Use Local AI · Qwen2.5 (on-device translation, no API key)";
+    private const string EngineLabelLlama  = "Use Local AI (on-device translation, no API key)";
 
     public static async Task RunTranslationEngineAsync(TranslatorSettings settings)
     {
-        using var localLlama = new LocalLlamaTranslator();
-
         while (true)
         {
             TuiUi.RenderScreenHeader("Translation Engine");
 
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine  [/]  {DescribeEngine(settings.Engine)}");
+            var currentModel = LocalModelCatalog.Resolve(settings.LocalModelId);
+            bool modelReady;
+            using (var probe = new LocalLlamaTranslator(currentModel))
+                modelReady = probe.IsModelDownloaded();
 
-            string llamaStatus = localLlama.IsModelDownloaded()
-                ? "[green]✓ Downloaded[/]"
-                : "[yellow]✗ Not downloaded (~468MB)[/]";
-            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Local AI model [/]  {llamaStatus}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Active engine  [/]  {DescribeEngine(settings.Engine)}");
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Local AI model [/]  {Markup.Escape(currentModel.DisplayName)} {(modelReady ? "[green]✓ Downloaded[/]" : "[yellow]✗ Not downloaded[/]")}");
             AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]API keys       [/]  {DescribeKeys(settings)}");
             AnsiConsole.WriteLine();
 
@@ -262,19 +261,156 @@ internal static class SettingsScreens
 
             if (choice == EngineLabelLlama)
             {
-                if (!localLlama.IsModelDownloaded())
-                {
-                    if (!await EnsureLocalModelDownloadedAsync(localLlama))
-                        continue;
-                }
-
-                settings.Engine = TranslatorEngine.LocalLlama;
-                settings.Save();
-                AnsiConsole.MarkupLine("[green]✓ Local AI (Qwen2.5) set as active engine.[/]");
-                AnsiConsole.MarkupLine("[dim]  Runs 100% offline on CPU. First load takes a moment.[/]");
-                await Task.Delay(1200);
+                await RunLocalAiEngineAsync(settings);
             }
         }
+    }
+
+    /// <summary>Sub-menu to pick and download one of the offline GGUF models, then make
+    /// Local AI the active engine.</summary>
+    private static async Task RunLocalAiEngineAsync(TranslatorSettings settings)
+    {
+        const string Back = "__back__";
+        const string Manage = "__manage__";
+
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Local AI · Offline Model");
+
+            var current = LocalModelCatalog.Resolve(settings.LocalModelId);
+
+            // Precompute download status once per render so the converter stays cheap.
+            var downloaded = new Dictionary<string, bool>();
+            foreach (var p in LocalModelCatalog.All)
+            {
+                using var probe = new LocalLlamaTranslator(p);
+                downloaded[p.Id] = probe.IsModelDownloaded();
+            }
+
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]Selected model[/]  {Markup.Escape(current.DisplayName)}");
+            AnsiConsole.MarkupLine("[grey]Runs 100% offline on CPU. Larger models translate better but are slower; all are downloaded once to %LocalAppData%\\Shuka\\models\\. Your selection is used by Translate, and as the offline fallback for the other engines.[/]");
+            AnsiConsole.WriteLine();
+
+            var ids = LocalModelCatalog.All.Select(p => p.Id).Append(Manage).Append(Back).ToList();
+
+            string Render(string id)
+            {
+                if (id == Back) return "[grey]Back[/]";
+                if (id == Manage) return "[grey]Manage downloaded models (free disk space)[/]";
+                var p = LocalModelCatalog.Resolve(id);
+                string mark = downloaded[p.Id] ? "[green](downloaded)[/]" : "[yellow](not downloaded)[/]";
+                string sel  = p.Id == current.Id ? "[cyan]• [/]" : "  ";
+                return $"{sel}{Markup.Escape(p.DisplayName)} {mark}";
+            }
+
+            var choice = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a model:[/]")
+                    .UseConverter(Render)
+                    .AddChoices(ids));
+
+            if (choice == Back) return;
+
+            if (choice == Manage)
+            {
+                RunLocalModelDiskMenu();
+                continue;
+            }
+
+            var preset = LocalModelCatalog.Resolve(choice);
+
+            using (var translator = new LocalLlamaTranslator(preset))
+            {
+                if (!translator.IsModelDownloaded() && !await EnsureLocalModelDownloadedAsync(translator))
+                    continue;
+            }
+
+            settings.LocalModelId = preset.Id;
+            settings.Engine = TranslatorEngine.LocalLlama;
+            settings.Save();
+            AnsiConsole.MarkupLine($"\n[green]✓ Local AI set to {Markup.Escape(preset.DisplayName)}.[/]");
+            AnsiConsole.MarkupLine("[dim]  Runs 100% offline on CPU. First load takes a moment.[/]");
+            await Task.Delay(1200);
+        }
+    }
+
+    /// <summary>Lists the offline models already on disk and lets the user delete one to reclaim space.</summary>
+    private static void RunLocalModelDiskMenu()
+    {
+        const string Back = "__back__";
+
+        while (true)
+        {
+            TuiUi.RenderScreenHeader("Local AI · Manage Storage");
+
+            var downloaded = new List<(LocalModelPreset Preset, long Bytes)>();
+            foreach (var p in LocalModelCatalog.All)
+            {
+                string path = Path.Combine(LocalLlamaTranslator.ModelDir, p.FileName);
+                if (!File.Exists(path)) continue;
+                long bytes = 0;
+                try { bytes = new FileInfo(path).Length; } catch { }
+                downloaded.Add((p, bytes));
+            }
+
+            if (downloaded.Count == 0)
+            {
+                AnsiConsole.MarkupLine("[grey]No models are downloaded yet — nothing to manage.[/]");
+                TuiUi.WaitForKey("Press any key to continue...");
+                return;
+            }
+
+            AnsiConsole.MarkupLine($"  [indianred1]│[/] [grey]On disk[/]  {downloaded.Count} model(s), {FormatSize(downloaded.Sum(d => d.Bytes))}");
+            AnsiConsole.MarkupLine($"[dim]  Location: {Markup.Escape(LocalLlamaTranslator.ModelDir)}[/]");
+            AnsiConsole.MarkupLine("[grey]Deleting a model frees disk space; you can re-download it any time from the previous menu.[/]");
+            AnsiConsole.WriteLine();
+
+            var ids = downloaded.Select(d => d.Preset.Id).Append(Back).ToList();
+
+            string Render(string id)
+            {
+                if (id == Back) return "[grey]Back[/]";
+                var d = downloaded.First(x => x.Preset.Id == id);
+                return $"{Markup.Escape(d.Preset.DisplayName)} [dim]({FormatSize(d.Bytes)})[/]";
+            }
+
+            var choice = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>("[grey]Select a model to delete:[/]")
+                    .UseConverter(Render)
+                    .AddChoices(ids));
+
+            if (choice == Back) return;
+
+            var target = downloaded.First(x => x.Preset.Id == choice).Preset;
+            string label = Markup.Escape(target.DisplayName);
+
+            var confirm = AnsiConsole.Prompt(
+                TuiUi.CreateSelectionPrompt<string>($"[grey]Delete '{label}' to free disk space?[/]")
+                    .AddChoices("Delete", "Cancel"));
+
+            if (confirm != "Delete") continue;
+
+            try
+            {
+                string path = Path.Combine(LocalLlamaTranslator.ModelDir, target.FileName);
+                if (File.Exists(path)) File.Delete(path);
+                AnsiConsole.MarkupLine($"\n[green]✓ Deleted {label}.[/]");
+            }
+            catch (Exception ex)
+            {
+                AnsiConsole.MarkupLine($"\n[red]✗ Could not delete: {Markup.Escape(ex.Message)}[/]");
+            }
+            Thread.Sleep(900);
+        }
+    }
+
+    /// <summary>Formats a byte count as KB / MB / GB for display.</summary>
+    private static string FormatSize(long bytes)
+    {
+        const double KB = 1024, MB = KB * 1024, GB = MB * 1024;
+        if (bytes >= GB) return $"{bytes / GB:0.00} GB";
+        if (bytes >= MB) return $"{bytes / MB:0} MB";
+        if (bytes >= KB) return $"{bytes / KB:0} KB";
+        return $"{bytes} B";
     }
 
     /// <summary>Sub-menu for the BYOK providers so the top-level engine menu stays short.</summary>
@@ -327,7 +463,7 @@ internal static class SettingsScreens
     private static string DescribeEngine(TranslatorEngine engine) => engine switch
     {
         TranslatorEngine.Google              => "[green]Google (scraper)[/]",
-        TranslatorEngine.LocalLlama          => "[magenta1]Local AI · Qwen2.5 (offline)[/]",
+        TranslatorEngine.LocalLlama          => "[magenta1]Local AI (offline GGUF)[/]",
         TranslatorEngine.PlaywrightTranslate => "[yellow]Browser Translate (Playwright)[/]",
         TranslatorEngine.Auto                => "[cyan]Auto (prefer your API key)[/]",
         TranslatorEngine.DeepL               => "[cyan]DeepL (BYOK)[/]",
@@ -546,13 +682,14 @@ internal static class SettingsScreens
 
     private static async Task<bool> EnsureLocalModelDownloadedAsync(LocalLlamaTranslator localLlama)
     {
-        AnsiConsole.MarkupLine("\n[yellow]⚠  Qwen2.5 model is not downloaded yet.[/]");
-        AnsiConsole.MarkupLine("[dim]  Size: ~468MB. Stored in %LocalAppData%\\Shuka\\models\\[/]");
+        string name = Markup.Escape(localLlama.Preset.DisplayName);
+        AnsiConsole.MarkupLine($"\n[yellow]⚠  Local AI model '{name}' is not downloaded yet.[/]");
+        AnsiConsole.MarkupLine("[dim]  Stored in %LocalAppData%\\Shuka\\models\\[/]");
         AnsiConsole.WriteLine();
 
         var dlChoice = AnsiConsole.Prompt(
-            TuiUi.CreateSelectionPrompt<string>("[grey]Download the Qwen2.5 model now?[/]")
-                .AddChoices("Download now (~468MB)", "Cancel"));
+            TuiUi.CreateSelectionPrompt<string>($"[grey]Download '{name}' now?[/]")
+                .AddChoices("Download now", "Cancel"));
 
         if (dlChoice == "Cancel") return false;
 
@@ -562,7 +699,7 @@ internal static class SettingsScreens
         await AnsiConsole.Status()
             .Spinner(Spinner.Known.Dots)
             .SpinnerStyle(Style.Parse("indianred1"))
-            .StartAsync("[grey]Downloading Qwen2.5 model...[/]", async ctx =>
+            .StartAsync($"[grey]Downloading {name}...[/]", async ctx =>
             {
                 try
                 {
@@ -581,7 +718,7 @@ internal static class SettingsScreens
             return false;
         }
 
-        AnsiConsole.MarkupLine("\n[green]✓ Qwen2.5 model downloaded.[/]");
+        AnsiConsole.MarkupLine($"\n[green]✓ {name} downloaded.[/]");
         return true;
     }
 

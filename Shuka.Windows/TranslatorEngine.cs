@@ -22,7 +22,7 @@ namespace Shuka;
 public enum TranslatorEngine
 {
     Google,              // free scrapers (core Translator)
-    LocalLlama,          // on-device Qwen2.5 (offline)
+    LocalLlama,          // on-device GGUF model (offline)
     PlaywrightTranslate, // bundled Chromium (translate.google.com)
     Auto,                // BYOK: prefer a configured key, else free scrapers
     DeepL,
@@ -35,6 +35,11 @@ public enum TranslatorEngine
 public sealed class TranslatorSettings
 {
     public TranslatorEngine Engine { get; set; } = TranslatorEngine.Auto;
+
+    /// <summary>The offline local model id (see <see cref="LocalModelCatalog"/>) used when
+    /// <see cref="Engine"/> is <see cref="TranslatorEngine.LocalLlama"/>. An unknown or blank id
+    /// resolves to the catalog default via <see cref="LocalModelCatalog.Resolve"/>.</summary>
+    public string LocalModelId { get; set; } = LocalModelCatalog.Default.Id;
 
     /// <summary>Azure Translator region (required for multi-service / global resources).</summary>
     public string AzureRegion { get; set; } = "";

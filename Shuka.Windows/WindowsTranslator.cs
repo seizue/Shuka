@@ -13,9 +13,9 @@ namespace Shuka;
 ///    Browser Translate (Playwright).
 /// 2. Second-line fallback (Browser Translate / Playwright):
 ///    Uses bundled Chromium on translate.google.com (immune to scraper 429s).
-/// 3. Last-resort fallback (Local AI · Qwen2.5 GGUF):
+/// 3. Last-resort fallback (offline Local AI · GGUF model):
 ///    100% offline on-device translation.
-///    If the model (~468MB) is NOT installed, throws LocalAiNotInstalledException so the UI
+///    If the selected model is NOT installed, throws LocalAiNotInstalledException so the UI
 ///    can guide the user to download the configuration or exit cleanly.
 /// </summary>
 internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
@@ -111,7 +111,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             lock (_engineLock)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
-                return _localLlama ??= new LocalLlamaTranslator();
+                return _localLlama ??= new LocalLlamaTranslator(LocalModelCatalog.Resolve(_settings.LocalModelId));
             }
         }
     }
@@ -190,7 +190,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             log?.Invoke($"[Browser Translate failed: {ex.Message}]");
         }
 
-        // Last-resort fallback: Local AI (Qwen2.5)
+        // Last-resort fallback: Local AI (offline GGUF model)
         return await TranslateViaLocalLlamaOrThrow(text, log, ct);
     }
 
@@ -307,7 +307,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             log?.Invoke($"[Browser Translate failed: {ex.Message}]");
         }
 
-        // 3. Last-resort fallback: Local AI (Qwen2.5)
+        // 3. Last-resort fallback: Local AI (offline GGUF model)
         return await TranslateViaLocalLlamaOrThrow(text, log, ct);
     }
 
@@ -401,7 +401,7 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
             throw new LocalAiNotInstalledException();
         }
 
-        log?.Invoke("[Falling back to Local AI · Qwen2.5 (offline)]");
+        log?.Invoke($"[Falling back to Local AI · {LocalLlama.Preset.DisplayName} (offline)]");
         try
         {
             string localRes = await LocalLlama.Translate(text, log, ct);

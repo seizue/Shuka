@@ -263,7 +263,7 @@ if (args[0].Equals("--batch", StringComparison.OrdinalIgnoreCase))
     {
         Console.WriteLine($"\n[Error] {ex.Message}");
         Console.WriteLine("Google Translate hit rate limits and online fallbacks failed.");
-        Console.WriteLine("To download the Local AI offline fallback model (~468MB), run Shuka and select 'Translation Engine' -> 'Use Local AI · Qwen2.5'.");
+        Console.WriteLine("To download a Local AI offline fallback model, run Shuka and select 'Translation Engine' -> 'Use Local AI'.");
     }
     PrintPendingUpdateNotice();
 }

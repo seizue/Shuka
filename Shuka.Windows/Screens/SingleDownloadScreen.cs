@@ -316,7 +316,7 @@ internal static class SingleDownloadScreen
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("  [bold red]✗ Translation Failure:[/] Cannot proceed since Local AI is not installed.");
         AnsiConsole.MarkupLine("  [grey]Google Translate unofficial API hit rate limits, and fallback engines failed.[/]");
-        AnsiConsole.MarkupLine("  [grey]Local AI (Qwen2.5) is required as the offline fallback, but the model (~468MB) is not downloaded.[/]");
+        AnsiConsole.MarkupLine("  [grey]Local AI is required as the offline fallback, but the selected model is not downloaded.[/]");
         AnsiConsole.WriteLine();
 
         var actionChoice = AnsiConsole.Prompt(
@@ -334,7 +334,7 @@ internal static class SingleDownloadScreen
         await SettingsScreens.RunTranslationEngineAsync(settings);
         await downloader.Translator.ReloadEnginesAsync();
 
-        using var localCheck = new LocalLlamaTranslator();
+        using var localCheck = new LocalLlamaTranslator(LocalModelCatalog.Resolve(settings.LocalModelId));
         bool canResume = localCheck.IsModelDownloaded() ||
                          settings.Engine == TranslatorEngine.PlaywrightTranslate ||
                          settings.UsesConfiguredKey;
