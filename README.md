@@ -44,7 +44,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 | [Zhenhun Xiaoshuo](https://www.zhenhunxiaoshuo.com/) | `https://www.zhenhunxiaoshuo.com/linshilanggu/` |
 
 > [!TIP]
->**Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI or Browser Translate as unlimited fallback engines, and writes each chapter to disk as it completes so progress is never lost on interruption. 
+>**Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI as an unlimited fallback engine, and writes each chapter to disk as it completes so progress is never lost on interruption. 
 
 > [!NOTE]
 > **Note on Rate Limits (200+ Chapters):** Free translation providers enforce request quotas. Shuka paces downloads gently and saves progress chapter-by-chapter so a rate limit never loses work.
@@ -57,7 +57,7 @@ All translation flows through a shared pipeline in [`Shuka.Core`](Shuka.Core) be
 
 - **BYOK** — bring your own API key (DeepL, Azure Translator, OpenAI/ChatGPT, Claude, Gemini) and Shuka uses it instead of the free scrapers. Keys are stored locally, encrypted at rest.
 - **Local AI (Windows CLI)** — translate fully offline with on-device Qwen models via LLamaSharp. No API key, no rate limits.
-- **Browser Translate (Windows CLI)** — Playwright-driven `translate.google.com`, immune to scraper rate limits.
+- **Browser Translate (Windows CLI)** — Playwright-driven `translate.google.com`.
 
 Whatever engine you pick, Shuka fails over automatically so downloads never stall.
 
