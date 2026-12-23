@@ -19,6 +19,12 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
   <img width="1366" alt="Shuka Screenshot"
        src="https://github.com/user-attachments/assets/3bf719c9-ea3a-4be2-9d19-dd7108d57566" />
 
+## Features
+
+- **Multiple translation engines** — free scrapers, BYOK (your own API key), or a fully offline local AI model. See [Translation Engine](#translation-engine).
+- **Automatic failover** — if an engine hits rate limits mid-download, Shuka silently switches to a backup so large novels never stall.
+- **13+ novel sites** — paste a URL and Shuka handles the rest; resume interrupted downloads chapter-by-chapter.
+
 ### Supported Sites
 
 | Site | Example URL |
@@ -41,26 +47,19 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 >**Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI or Browser Translate as unlimited fallback engines, and writes each chapter to disk as it completes so progress is never lost on interruption. 
 
 > [!NOTE]
-> **Note on Rate Limits (200+ Chapters):** Free translation providers enforce request quotas. Shuka uses gentle download pacing, saves progress chapter-by-chapter, and automatically fails over to backup engines (Bing on Android; Browser Translate / Local AI on Windows) if limits are hit.
+> **Note on Rate Limits (200+ Chapters):** Free translation providers enforce request quotas. Shuka paces downloads gently and saves progress chapter-by-chapter so a rate limit never loses work.
 
 
 
-## BYOK (Bring Your Own Key)
+## Translation Engine
 
-Shuka supports **BYOK** — supply your own API key and use your own translation engine instead of the free scrapers. Supported providers:
+All translation flows through a shared pipeline in [`Shuka.Core`](Shuka.Core) behind the `ITextTranslator` interface, so Windows and Android behave identically.
 
-| Provider | Notes |
-|----------|-------|
-| **DeepL** | Free keys (`:fx` suffix) use `api-free.deepl.com` automatically |
-| **Azure Translator** | Region can be configured alongside the key |
-| **OpenAI (ChatGPT)** | Model override supported |
-| **Anthropic Claude** | Model override supported |
-| **Google Gemini** | Model override supported |
+- **BYOK** — bring your own API key (DeepL, Azure Translator, OpenAI/ChatGPT, Claude, Gemini) and Shuka uses it instead of the free scrapers. Keys are stored locally, encrypted at rest.
+- **Local AI (Windows CLI)** — translate fully offline with on-device Qwen models via LLamaSharp. No API key, no rate limits.
+- **Browser Translate (Windows CLI)** — Playwright-driven `translate.google.com`, immune to scraper rate limits.
 
-Your key is used first; if it is rate-limited or its quota is exhausted, Shuka automatically falls back to the free engines so downloads never stall. Keys are stored locally on your device, encrypted at rest (Windows DPAPI / Android Keystore), and never leave it except for the translation calls themselves.
-
-- **Windows:** open `Settings → Translation Engine → Use BYOK API key`, pick a provider, then `Manage API keys` to enter keys and model overrides.
-- **Android:** `Settings → Translation → API keys` to enter keys, then pick the provider under engine selection.
+Whatever engine you pick, Shuka fails over automatically so downloads never stall.
 
 ## Building from source
 
