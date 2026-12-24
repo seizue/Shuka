@@ -98,4 +98,39 @@ public class BookServiceCoverFailureTests
         Assert.Equal("image/jpeg", service.LastCoverMime);
         Assert.Equal("http://[bad", fetcher.BinaryUrl);
     }
+
+    private sealed class BinaryBypass : ICloudflareBypass, IBinaryFetcher
+    {
+        private readonly byte[] _bytes;
+        public string? LastUrl { get; private set; }
+        public string? LastReferer { get; private set; }
+        public BinaryBypass(byte[] bytes) => _bytes = bytes;
+
+        public Task<string> FetchAsync(string url, CancellationToken ct = default) => Task.FromResult("");
+        public Task<string?> GetCookiesAsync(string host, CancellationToken ct = default) => Task.FromResult<string?>(null);
+
+        public Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,
+            Action<string>? log = null, CancellationToken ct = default)
+        {
+            LastUrl = url;
+            LastReferer = referer;
+            return Task.FromResult<byte[]?>(_bytes);
+        }
+    }
+
+    [Fact]
+    public async Task HttpFetcher_ForwardsFetchBinaryAsync_ToBinaryBypass()
+    {
+        byte[] cover = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        var bypass = new BinaryBypass(cover);
+        using var fetcher = new HttpFetcher(bypass);
+
+        byte[]? result = await ((IBinaryFetcher)fetcher).FetchBinaryAsync(
+            "https://image.xbanxia.cc/files/article/image/108/108684/108684s.jpg",
+            "https://www.xbanxia.cc/");
+
+        Assert.Equal(cover, result);
+        Assert.Equal("https://image.xbanxia.cc/files/article/image/108/108684/108684s.jpg", bypass.LastUrl);
+        Assert.Equal("https://www.xbanxia.cc/", bypass.LastReferer);
+    }
 }

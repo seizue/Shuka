@@ -25,7 +25,7 @@ namespace Shuka.Android.Platform;
 ///      bring the WebView overlay to the foreground with a Close header so the user
 ///      can manually check the Turnstile box.
 /// </summary>
-public class WebViewCloudflareBypass : ICloudflareBypass
+public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
 {
     // Max time to wait in interactive mode while the user solves the CF challenge.
     private const int MaxWaitMs            = 120000;
@@ -391,6 +391,313 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                     $"[CFBypass] silent challenge unresolved (attempt {attempt}/{SilentAttempts}) — retrying navigation: {url}");
                 await Task.Delay(SilentRetryDelayMs, ct);
             }
+        }
+    }
+
+    /// <summary>
+    /// Returns CF+session cookies for <paramref name="url"/> (and a same-site
+    /// <paramref name="referrerUrl"/> fallback if needed) from Android's CookieManager.
+    /// </summary>
+    public static string? GetCookiesForHost(string url, string? referrerUrl = null)
+    {
+        string? cookies = GetCookiesForUrl(url);
+        if (!string.IsNullOrWhiteSpace(cookies))
+            return cookies;
+
+        if (!string.IsNullOrWhiteSpace(referrerUrl) &&
+            Uri.TryCreate(url, UriKind.Absolute, out var targetUri) &&
+            Uri.TryCreate(referrerUrl, UriKind.Absolute, out var refUri) &&
+            IsSameSiteRoot(targetUri.Host, refUri.Host))
+        {
+            return GetCookiesForUrl(referrerUrl);
+        }
+
+        return null;
+    }
+
+    private static bool IsSameSiteRoot(string hostA, string hostB)
+    {
+        if (string.Equals(hostA, hostB, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return string.Equals(GetRootDomain(hostA), GetRootDomain(hostB), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string GetRootDomain(string host)
+    {
+        var parts = host.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 ? $"{parts[^2]}.{parts[^1]}" : host;
+    }
+
+    /// <summary>
+    /// Fetches raw binary bytes (e.g. Cloudflare-protected cover images on image.xbanxia.cc)
+    /// using the cleared Android WebView session when plain HTTP returns 403/503 or a challenge.
+    /// </summary>
+    public Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,
+        Action<string>? log = null, CancellationToken ct = default) =>
+        FetchBinarySharedAsync(url, referer, ct);
+
+    public static async Task<byte[]?> FetchBinarySharedAsync(
+        string url, string? referer = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var targetUri))
+            return null;
+
+        await _sem.WaitAsync(ct);
+        try
+        {
+            // Fast path: another concurrent fetch may have just cleared this host and flushed cookies.
+            byte[]? httpBytes = await TryFetchBinaryOverHttpAsync(targetUri, referer, ct);
+            if (httpBytes != null)
+                return httpBytes;
+
+            string targetOrigin = $"{targetUri.Scheme}://{targetUri.Host}";
+            return await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                try
+                {
+                    EnsurePersistentOverlayCreated();
+                    EnsurePersistentAttachedToCurrentPage();
+                    ConfigureAndroidWebView(_persistentWebView);
+                    HidePersistentOverlayIfNotPending();
+
+                    // If the persistent WebView is already on this image host's origin, a
+                    // same-origin fetch() reads the bytes directly without navigating.
+                    string? currentOrigin = (await EvaluateWithTimeoutAsync(
+                        _persistentWebView!, "window.location.origin", TimeSpan.FromSeconds(2)))?.Trim('"');
+                    if (string.Equals(currentOrigin, targetOrigin, StringComparison.OrdinalIgnoreCase))
+                    {
+                        byte[]? direct = await TryFetchBinaryInWebViewAsync(_persistentWebView!, url, ct);
+                        if (direct != null)
+                            return direct;
+                    }
+
+                    // Otherwise navigate the hidden WebView to the image URL (passing Referer) so
+                    // WebKit clears any Cloudflare check and loads the image cleanly.
+                    _persistentWebView!.Source = new UrlWebViewSource { Url = "about:blank" };
+                    await Task.Delay(150, ct);
+
+#if ANDROID
+                    if (_persistentWebView.Handler?.PlatformView is global::Android.Webkit.WebView awvNav)
+                    {
+                        var headers = new Dictionary<string, string>();
+                        if (!string.IsNullOrWhiteSpace(referer))
+                            headers["Referer"] = referer;
+                        awvNav.LoadUrl(url, headers);
+                    }
+                    else
+                    {
+                        _persistentWebView.Source = new UrlWebViewSource { Url = url };
+                    }
+#else
+                    _persistentWebView.Source = new UrlWebViewSource { Url = url };
+#endif
+
+                    const int maxWaitMs = 15000;
+                    const int pollMs    = 500;
+                    int waited = 0;
+                    while (waited < maxWaitMs)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        await Task.Delay(pollMs, ct);
+                        waited += pollMs;
+
+#if ANDROID
+                        if (_persistentWebView.Handler?.PlatformView is global::Android.Webkit.WebView awvPoll)
+                        {
+                            try { awvPoll.OnResume(); awvPoll.ResumeTimers(); } catch { }
+                        }
+#endif
+
+                        string? status = (await EvaluateWithTimeoutAsync(_persistentWebView,
+                            "(function(){" +
+                            "  if (window.location.origin !== '" + targetOrigin + "') return 'nav';" +
+                            "  var img = document.querySelector('img');" +
+                            "  if (img && img.complete && img.naturalWidth > 0) return 'ready';" +
+                            "  var title = document.title || '';" +
+                            "  if (/Just a moment|Attention Required|Security Check/i.test(title)) return 'cf';" +
+                            "  return 'wait';" +
+                            "})()", TimeSpan.FromSeconds(2)))?.Trim('"');
+
+                        if (status == "ready")
+                        {
+#if ANDROID
+                            try { global::Android.Webkit.CookieManager.Instance?.Flush(); } catch { }
+#endif
+                            byte[]? fetched = await TryFetchBinaryInWebViewAsync(_persistentWebView, url, ct);
+                            if (fetched != null)
+                                return fetched;
+
+                            return await TryExtractImageCanvasInWebViewAsync(_persistentWebView);
+                        }
+                    }
+
+                    return null;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { return null; }
+            });
+        }
+        finally
+        {
+            _sem.Release();
+        }
+    }
+
+    private static async Task<byte[]?> TryFetchBinaryOverHttpAsync(
+        Uri targetUri, string? referer, CancellationToken ct)
+    {
+        try
+        {
+            string? cookies = GetCookiesForHost(targetUri.AbsoluteUri, referer);
+            if (string.IsNullOrEmpty(cookies))
+                return null;
+
+            using var req = new HttpRequestMessage(HttpMethod.Get, targetUri);
+            req.Headers.TryAddWithoutValidation("Cookie", cookies);
+            req.Headers.TryAddWithoutValidation("User-Agent", AppUserAgent.Value);
+            if (!string.IsNullOrWhiteSpace(referer))
+                req.Headers.TryAddWithoutValidation("Referer", referer);
+            req.Headers.TryAddWithoutValidation("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+            req.Headers.TryAddWithoutValidation("sec-ch-ua",
+                $"\"Chromium\";v=\"{AppUserAgent.ChromeMajor}\", \"Google Chrome\";v=\"{AppUserAgent.ChromeMajor}\", \"Not?A_Brand\";v=\"99\"");
+            req.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?1");
+            req.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Android\"");
+
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(TimeSpan.FromSeconds(12));
+            using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseContentRead, linked.Token);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            string? mediaType = resp.Content.Headers.ContentType?.MediaType;
+            if (!string.IsNullOrEmpty(mediaType) &&
+                !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            byte[] data = await resp.Content.ReadAsByteArrayAsync(linked.Token);
+            return data.Length > 0 && !LooksLikeHtml(data) ? data : null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
+
+    private static bool LooksLikeHtml(byte[] data)
+    {
+        if (data.Length == 0) return true;
+        int i = 0;
+        while (i < data.Length && i < 32 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n'))
+            i++;
+        return i < data.Length && data[i] == '<';
+    }
+
+    private static async Task<byte[]?> TryFetchBinaryInWebViewAsync(
+        WebView webView, string url, CancellationToken ct)
+    {
+        string escapedUrl = System.Text.Json.JsonSerializer.Serialize(url);
+        string startJs =
+            "(function(){" +
+            "  window.__shukaBinState = 'pending';" +
+            "  window.__shukaBinB64 = '';" +
+            $"  fetch({escapedUrl}, {{ credentials: 'include' }})" +
+            "    .then(function(r){" +
+            "      if (!r.ok) { window.__shukaBinState = 'err'; return null; }" +
+            "      var ct = (r.headers.get('content-type') || '').toLowerCase();" +
+            "      if (ct && ct.indexOf('image/') !== 0 && ct.indexOf('application/octet-stream') !== 0) { window.__shukaBinState = 'err'; return null; }" +
+            "      return r.arrayBuffer();" +
+            "    })" +
+            "    .then(function(buf){" +
+            "      if (!buf || buf.byteLength === 0) { window.__shukaBinState = 'err'; return; }" +
+            "      var u8 = new Uint8Array(buf);" +
+            "      var bin = '';" +
+            "      var chunkSize = 4096;" +
+            "      for (var i = 0; i < u8.length; i += chunkSize) {" +
+            "        bin += String.fromCharCode.apply(null, u8.subarray(i, Math.min(i + chunkSize, u8.length)));" +
+            "      }" +
+            "      window.__shukaBinB64 = btoa(bin);" +
+            "      window.__shukaBinState = 'ok:' + window.__shukaBinB64.length;" +
+            "    })" +
+            "    .catch(function(){ window.__shukaBinState = 'err'; });" +
+            "  return 'started';" +
+            "})()";
+
+        await EvaluateWithTimeoutAsync(webView, startJs, TimeSpan.FromSeconds(3));
+
+        for (int i = 0; i < 30; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(250, ct);
+            string? state = (await EvaluateWithTimeoutAsync(
+                webView, "window.__shukaBinState || 'err'", TimeSpan.FromSeconds(2)))?.Trim('"');
+            if (state == "pending") continue;
+            if (state != null && state.StartsWith("ok:", StringComparison.Ordinal) &&
+                int.TryParse(state[3..], out int totalLen) && totalLen > 0)
+            {
+                return await ReadBase64GlobalBytesAsync(webView, "__shukaBinB64", totalLen);
+            }
+            break;
+        }
+
+        _ = EvaluateWithTimeoutAsync(webView, "delete window.__shukaBinState; delete window.__shukaBinB64;", TimeSpan.FromSeconds(2));
+        return null;
+    }
+
+    private static async Task<byte[]?> TryExtractImageCanvasInWebViewAsync(WebView webView)
+    {
+        const string canvasJs =
+            "(function(){" +
+            "  try {" +
+            "    var img = document.querySelector('img');" +
+            "    if (!img || !img.complete || img.naturalWidth <= 0) return '0';" +
+            "    var c = document.createElement('canvas');" +
+            "    c.width = img.naturalWidth; c.height = img.naturalHeight;" +
+            "    var ctx = c.getContext('2d');" +
+            "    ctx.drawImage(img, 0, 0);" +
+            "    var dataUrl = c.toDataURL('image/jpeg', 0.9);" +
+            "    var idx = dataUrl.indexOf(',');" +
+            "    if (idx < 0) return '0';" +
+            "    window.__shukaBinB64 = dataUrl.substring(idx + 1);" +
+            "    return window.__shukaBinB64.length.toString();" +
+            "  } catch(e) { window.__shukaBinB64 = ''; return '0'; }" +
+            "})()";
+
+        string? lenStr = (await EvaluateWithTimeoutAsync(webView, canvasJs, TimeSpan.FromSeconds(3)))?.Trim('"');
+        if (!int.TryParse(lenStr, out int totalLen) || totalLen <= 0)
+            return null;
+
+        return await ReadBase64GlobalBytesAsync(webView, "__shukaBinB64", totalLen);
+    }
+
+    private static async Task<byte[]?> ReadBase64GlobalBytesAsync(
+        WebView webView, string globalName, int totalLen)
+    {
+        const int chunkSize = 50000;
+        var sb = new StringBuilder(totalLen);
+        int offset = 0;
+
+        while (offset < totalLen)
+        {
+            int end = Math.Min(offset + chunkSize, totalLen);
+            string chunkJs = $"window.{globalName}.substring({offset},{end})";
+            string? chunk = await EvaluateWithTimeoutAsync(webView, chunkJs, TimeSpan.FromSeconds(5));
+            if (chunk == null) break;
+            sb.Append(chunk.Trim('"'));
+            offset = end;
+        }
+
+        _ = EvaluateWithTimeoutAsync(webView, $"delete window.{globalName}", TimeSpan.FromSeconds(2));
+
+        string b64 = sb.ToString();
+        if (string.IsNullOrEmpty(b64)) return null;
+
+        try
+        {
+            byte[] bytes = Convert.FromBase64String(b64);
+            return bytes.Length > 0 && !LooksLikeHtml(bytes) ? bytes : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 

@@ -56,6 +56,26 @@ public class XbanxiaBrowseTests
     }
 
     [Fact]
+    public void ParseListing_LazyCoverAndHttpCover_UseRealHttpsCoverUrl()
+    {
+        const string html =
+            "<div class=\"content\"><ul>" +
+            "<li class=\"pop-book2\"><a href=\"http://www.xbanxia.cc/books/108684.html\" title=\"Book A\">" +
+            "<img class=\"lazy\" src=\"/images/loading.gif\" data-original=\"http://image.xbanxia.cc/files/article/image/108/108684/108684s.jpg\"></a>" +
+            "<a href=\"http://www.xbanxia.cc/books/108684.html\"><h2 class=\"pop-tit\">Book A</h2></a></li>" +
+            "<li class=\"pop-book2\"><a href=\"http://www.xbanxia.cc/books/108685.html\" title=\"Book B\">" +
+            "<img class=\"lazy\" src=\"http://image.xbanxia.cc/files/article/image/108/108685/108685s.jpg\"></a>" +
+            "<a href=\"http://www.xbanxia.cc/books/108685.html\"><h2 class=\"pop-tit\">Book B</h2></a></li>" +
+            "</ul></div>";
+
+        var page = new XbanxiaBrowse().ParseListing(html, "https://www.xbanxia.cc/list/1_1.html");
+
+        Assert.Equal(2, page.Novels.Count);
+        Assert.Equal("https://image.xbanxia.cc/files/article/image/108/108684/108684s.jpg", page.Novels[0].CoverUrl);
+        Assert.Equal("https://image.xbanxia.cc/files/article/image/108/108685/108685s.jpg", page.Novels[1].CoverUrl);
+    }
+
+    [Fact]
     public void ParseListing_HomeSectionLinks_YieldTitleAndAuthor()
     {
         var page = new XbanxiaBrowse().ParseListing(HomeSectionHtml, "https://www.xbanxia.cc/");

@@ -22,18 +22,100 @@ public static class CoverImageCacheService
 
     private static readonly SemaphoreSlim _coverHttpSemaphore = new(3, 3);
 
-    private static readonly HttpClient _coverHttp = new(new HttpClientHandler
+    private static readonly HttpClient _coverHttp = CreateCoverHttpClient();
+
+    private static HttpClient CreateCoverHttpClient()
     {
-        AutomaticDecompression = System.Net.DecompressionMethods.All
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(15),
-        DefaultRequestHeaders =
+        var client = new HttpClient(new HttpClientHandler
         {
-            { "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" },
-            { "Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" }
+            AutomaticDecompression = System.Net.DecompressionMethods.All
+        })
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+        };
+#if ANDROID
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", Shuka.Android.Platform.AppUserAgent.Value);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-TW,zh;q=0.9,zh-CN;q=0.8,en-US;q=0.7");
+#else
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36");
+#endif
+        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept",
+            "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+        return client;
+    }
+
+    private static async Task<byte[]?> FetchImageBytesWithBypassAsync(
+        Uri coverUri, string? referrerUrl, CancellationToken cancellationToken)
+    {
+        bool shouldTryBypass = false;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
+            if (!string.IsNullOrWhiteSpace(referrerUrl))
+            {
+                try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
+            }
+
+#if ANDROID
+            string? cookies = Shuka.Android.Platform.WebViewCloudflareBypass.GetCookiesForHost(
+                coverUri.AbsoluteUri, referrerUrl);
+            if (!string.IsNullOrEmpty(cookies))
+                req.Headers.TryAddWithoutValidation("Cookie", cookies);
+
+            string chromeMajor = Shuka.Android.Platform.AppUserAgent.ChromeMajor;
+            req.Headers.TryAddWithoutValidation("sec-ch-ua",
+                $"\"Chromium\";v=\"{chromeMajor}\", \"Google Chrome\";v=\"{chromeMajor}\", \"Not?A_Brand\";v=\"99\"");
+            req.Headers.TryAddWithoutValidation("sec-ch-ua-mobile", "?1");
+            req.Headers.TryAddWithoutValidation("sec-ch-ua-platform", "\"Android\"");
+            req.Headers.TryAddWithoutValidation("sec-fetch-dest", "image");
+            req.Headers.TryAddWithoutValidation("sec-fetch-mode", "no-cors");
+#endif
+
+            using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
+            if (resp.IsSuccessStatusCode)
+            {
+                string? mediaType = resp.Content.Headers.ContentType?.MediaType;
+                bool isValidMediaType = string.IsNullOrEmpty(mediaType) ||
+                    mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase);
+
+                if (isValidMediaType)
+                {
+                    var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
+                    if (data != null && data.Length > 0 && !LooksLikeHtml(data))
+                        return data;
+                }
+                shouldTryBypass = true;
+            }
+            else if ((int)resp.StatusCode is 403 or 503)
+            {
+                shouldTryBypass = true;
+            }
         }
-    };
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            shouldTryBypass = true;
+        }
+
+#if ANDROID
+        if (shouldTryBypass)
+        {
+            return await Shuka.Android.Platform.WebViewCloudflareBypass.FetchBinarySharedAsync(
+                coverUri.AbsoluteUri, referrerUrl, cancellationToken);
+        }
+#endif
+        return null;
+    }
+
+    private static bool LooksLikeHtml(byte[] data)
+    {
+        int i = 0;
+        while (i < data.Length && i < 32 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n'))
+            i++;
+        return i < data.Length && data[i] == '<';
+    }
 
     public static byte[]? GetCachedBytes(string? coverUrl)
     {
@@ -185,23 +267,7 @@ public static class CoverImageCacheService
             byte[]? rawBytes = GetCachedBytes(coverUrl);
             if (rawBytes == null)
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
-                if (!string.IsNullOrWhiteSpace(referrerUrl))
-                {
-                    try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
-                }
-
-                using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
-                if (!resp.IsSuccessStatusCode)
-                    return null;
-
-                string? mediaType = resp.Content.Headers.ContentType?.MediaType;
-                if (!string.IsNullOrEmpty(mediaType) &&
-                    !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
-                    return null;
-
-                rawBytes = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
+                rawBytes = await FetchImageBytesWithBypassAsync(coverUri, referrerUrl, cancellationToken);
             }
 
             if (rawBytes == null || rawBytes.Length == 0 || cancellationToken.IsCancellationRequested)
@@ -240,17 +306,7 @@ public static class CoverImageCacheService
 
             if (cancellationToken.IsCancellationRequested) return null;
 
-            using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
-            if (!string.IsNullOrWhiteSpace(referrerUrl))
-            {
-                try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
-            }
-
-            using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
-            if (!resp.IsSuccessStatusCode) return null;
-
-            var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
-            return data != null && data.Length > 0 ? data : null;
+            return await FetchImageBytesWithBypassAsync(coverUri, referrerUrl, cancellationToken);
         }
         finally
         {
@@ -402,27 +458,17 @@ public static class CoverImageCacheService
                     return;
                 }
 
-                using var req = new HttpRequestMessage(HttpMethod.Get, coverUri);
-                if (!string.IsNullOrWhiteSpace(referrerUrl))
+                var data = await FetchImageBytesWithBypassAsync(coverUri, referrerUrl, cancellationToken);
+                if (data != null && data.Length > 0)
                 {
-                    try { req.Headers.Referrer = new Uri(referrerUrl); } catch { }
-                }
-
-                using var resp = await _coverHttp.SendAsync(req, HttpCompletionOption.ResponseContentRead, cancellationToken);
-                if (resp.IsSuccessStatusCode)
-                {
-                    var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
-                    if (data != null && data.Length > 0)
+                    var downsampled = DownsampleBytes(data);
+                    CacheBytes(coverUrl, downsampled);
+                    MainThread.BeginInvokeOnMainThread(() =>
                     {
-                        var downsampled = DownsampleBytes(data);
-                        CacheBytes(coverUrl, downsampled);
-                        MainThread.BeginInvokeOnMainThread(() =>
-                        {
-                            if (cancellationToken.IsCancellationRequested) return;
-                            targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
-                            ((IView)targetImg).InvalidateMeasure();
-                        });
-                    }
+                        if (cancellationToken.IsCancellationRequested) return;
+                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+                        ((IView)targetImg).InvalidateMeasure();
+                    });
                 }
             }
             catch (OperationCanceledException) { /* navigation or reset cancelled */ }
@@ -447,13 +493,12 @@ public static class CoverImageCacheService
         {
             await showToastAsync("Downloading image…");
 
-            using var httpClient = new HttpClient();
-            httpClient.Timeout = TimeSpan.FromSeconds(20);
-            httpClient.DefaultRequestHeaders.TryAddWithoutValidation(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+            if (!Uri.TryCreate(imageUrl, UriKind.Absolute, out var imageUri))
+                throw new InvalidOperationException("Invalid image URL.");
 
-            var bytes = await httpClient.GetByteArrayAsync(imageUrl);
+            var bytes = GetCachedBytes(imageUrl)
+                ?? await FetchBytesAsync(imageUri, null, CancellationToken.None)
+                ?? throw new InvalidOperationException("Image download returned no data.");
 
             string ext = ".jpg";
             var lowerUrl = imageUrl.ToLowerInvariant();

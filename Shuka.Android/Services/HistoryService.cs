@@ -198,20 +198,6 @@ public class HistoryService
         return dirs;
     }
 
-    private static readonly HttpClient _http = new(new HttpClientHandler
-    {
-        AutomaticDecompression = System.Net.DecompressionMethods.All,
-        AllowAutoRedirect = true,
-    })
-    {
-        Timeout = TimeSpan.FromSeconds(20),
-        DefaultRequestHeaders =
-        {
-            { "User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36" },
-            { "Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" }
-        }
-    };
-
     private readonly SemaphoreSlim _saveLock = new(1, 1);
     private readonly TaskCompletionSource _loadedTcs = new();
 
@@ -1077,16 +1063,15 @@ public class HistoryService
                 if (File.Exists(candidatePath)) return candidatePath;
             }
 
-            using var req = new HttpRequestMessage(HttpMethod.Get, fetchUrl);
-            string? referer = NoveldexAdapter.GetCoverReferer(fetchUrl);
-            if (referer != null)
-            {
-                try { req.Headers.Referrer = new Uri(referer); } catch { }
-            }
+            if (!Uri.TryCreate(fetchUrl, UriKind.Absolute, out var fetchUri))
+                return null;
 
-            using var resp = await _http.SendAsync(req);
-            resp.EnsureSuccessStatusCode();
-            byte[] bytes = await resp.Content.ReadAsByteArrayAsync();
+            string? referer = NoveldexAdapter.GetCoverReferer(fetchUrl)
+                ?? $"{fetchUri.Scheme}://{fetchUri.Host}/";
+
+            byte[]? bytes = await CoverImageCacheService.FetchBytesAsync(fetchUri, referer);
+            if (bytes == null || bytes.Length == 0)
+                return null;
 
             // Determine real extension from magic bytes, not URL
             string ext = ".jpg";

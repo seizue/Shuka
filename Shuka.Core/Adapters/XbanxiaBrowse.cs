@@ -91,12 +91,15 @@ public class XbanxiaBrowse : IBrowsableAdapter
             string? author = FirstGroup(window, @"<span[^>]*class=[""'][^""']*pop-intro[^""']*[""'][^>]*>([^<]+)</span>").Trim();
             if (author.Length == 0) author = null;
 
-            // Cover: the <img src> on the image CDN, else the CDN formula.
-            string? cover = FirstGroup(window, @"<img[^>]*\bsrc=[""']([^""']+)[""']");
-            if (string.IsNullOrWhiteSpace(cover))
-                cover = FirstGroup(window, @"<img[^>]*\bdata-original=[""']([^""']+)[""']");
+            // Cover: prefer data-original over lazy placeholders, upgrade http:// to https://, else CDN formula.
+            string? srcCover  = FirstGroup(window, @"<img[^>]*\bsrc=[""']([^""']+)[""']");
+            string? lazyCover = FirstGroup(window, @"<img[^>]*\bdata-original=[""']([^""']+)[""']");
+            string? cover = PickCoverUrl(srcCover, lazyCover);
             if (!string.IsNullOrWhiteSpace(cover))
+            {
                 cover = AdapterHelpers.ResolveUrl($"{Host}/", cover);
+                cover = cover.Replace("http://image.xbanxia.cc", ImageHost, StringComparison.OrdinalIgnoreCase);
+            }
             else if (int.TryParse(bookId, out int bid))
                 cover = $"{ImageHost}/files/article/image/{bid / 1000}/{bookId}/{bookId}s.jpg";
 
@@ -114,6 +117,23 @@ public class XbanxiaBrowse : IBrowsableAdapter
             RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
         return new ListingPage(novels, hasNext, currentPage);
+    }
+
+    private static string? PickCoverUrl(string src, string lazy)
+    {
+        bool lazyIsReal = !string.IsNullOrWhiteSpace(lazy) &&
+                          (lazy.Contains("image.xbanxia.cc", StringComparison.OrdinalIgnoreCase) ||
+                           lazy.Contains("/files/article/image", StringComparison.OrdinalIgnoreCase));
+        bool srcIsReal = !string.IsNullOrWhiteSpace(src) &&
+                         !src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) &&
+                         (src.Contains("image.xbanxia.cc", StringComparison.OrdinalIgnoreCase) ||
+                          src.Contains("/files/article/image", StringComparison.OrdinalIgnoreCase));
+
+        if (srcIsReal) return src;
+        if (lazyIsReal) return lazy;
+        if (!string.IsNullOrWhiteSpace(src) && !src.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            return src;
+        return string.IsNullOrWhiteSpace(lazy) ? null : lazy;
     }
 
     private static string FirstGroup(string input, string pattern)
