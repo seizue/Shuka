@@ -30,18 +30,18 @@ public class XbanxiaBrowse : IBrowsableAdapter
 
     private static readonly (int Cat, string Name)[] Categories =
     [
-        (1,  "耽美同人"),
-        (2,  "男頻熱文"),
-        (3,  "現代情感"),
-        (4,  "古裝迷情"),
-        (5,  "穿越重生"),
-        (6,  "其他言情"),
-        (7,  "臺灣言情"),
-        (8,  "網游科幻"),
-        (9,  "恐怖推理"),
-        (10, "仙俠言情"),
-        (11, "玄幻言情"),
-        (12, "BG同人"),
+        (1,  "BL / Fanfic"),
+        (2,  "Male Lead"),
+        (3,  "Modern Romance"),
+        (4,  "Historical Romance"),
+        (5,  "Transmigration & Rebirth"),
+        (6,  "Other Romance"),
+        (7,  "Taiwanese Romance"),
+        (8,  "Gaming & Sci-Fi"),
+        (9,  "Horror & Mystery"),
+        (10, "Xianxia Romance"),
+        (11, "Fantasy Romance"),
+        (12, "BG Fanfic"),
     ];
 
     private static string CategoryUrl(int cat, int page) => $"{Host}/list/{cat}_{page}.html";

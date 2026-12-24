@@ -112,7 +112,8 @@ public class XbanxiaBrowseTests
         var filters = source.Filters;
         Assert.NotNull(filters);
         Assert.Equal(12, filters!.Count);
-        Assert.Equal("耽美同人", filters[0].Name);
+        Assert.Equal("BL / Fanfic", filters[0].Name);
         Assert.Equal("https://www.xbanxia.cc/list/1_3.html", filters[0].UrlGenerator(3));
+        Assert.All(filters, f => Assert.DoesNotMatch(@"[\u4e00-\u9fff]", f.Name));
     }
 }
