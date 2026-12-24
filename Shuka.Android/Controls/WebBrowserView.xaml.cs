@@ -599,7 +599,7 @@ public partial class WebBrowserView : ContentView
                     ForwardButton.Opacity = canGoForward ? 1.0 : 0.4;
                     TabCountLabel.Text = tabCount.ToString();
 
-                    bool isEnglishSource = url.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
+                    bool isEnglishSource = BookService.IsEnglishOnlySource(url);
                     FabTranslate.IsVisible = !isEnglishSource;
 
                     if (isTranslateActive)

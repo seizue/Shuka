@@ -31,7 +31,7 @@ public class BookService : IDisposable
     public string? LastOutputPath { get; private set; }
 
     public static readonly ISiteAdapter[] Adapters =
-        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter(), new XbanxiaAdapter()];
+        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter(), new XbanxiaAdapter(), new ArcisAdapter()];
 
     /// <summary>Visible notice prepended to a chapter body whose translation failed, keeping the original text below.</summary>
     public const string TranslationUnavailableNotice = "[Translation unavailable — original text below]";
@@ -116,9 +116,13 @@ public class BookService : IDisposable
         return failures;
     }
 
-    /// <summary>English-only sources (noveldex.io) should never be translated during download.</summary>
+    /// <summary>English-only sources (noveldex.io, arcis.fun) should never be translated during download.</summary>
     public static bool ShouldTranslate(string url, bool translate) =>
-        translate && !NoveldexAdapter.IsNoveldexUrl(url);
+        translate && !IsEnglishOnlySource(url);
+
+    /// <summary>True for sources whose content is already in English and must never be translated.</summary>
+    public static bool IsEnglishOnlySource(string url) =>
+        NoveldexAdapter.IsNoveldexUrl(url) || ArcisAdapter.IsArcisUrl(url);
 
     /// <summary>
     /// Upgrades <c>http://</c> to <c>https://</c> when the URL matches a known reader site.
@@ -1269,7 +1273,7 @@ public class BookService : IDisposable
 
     public static ISiteAdapter DetectAdapter(string url) =>
         Adapters.FirstOrDefault(a => a.Matches(url))
-        ?? throw new Exception($"No supported adapter for URL: {url}\nSupported: 52shuku.net, czbooks.net, dmxs.org, 69shuba.com, quanben.io, situu.cc, yamibo.com, zhenhunxiaoshuo.com, noveldex.io, shubaow.net, sto9.com, ishuku.net, fushuw.org, jpxs123.com, uukanshu.cc");
+        ?? throw new Exception($"No supported adapter for URL: {url}\nSupported: {string.Join(", ", Adapters.Select(a => a.SiteName))}");
 
     private static string? TryExtractCover(string html, string baseUrl)
     {

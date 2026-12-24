@@ -73,7 +73,7 @@ public partial class MainPage : ContentPage
                 PreviewInfoCard.IsVisible = false;
 
             if (!string.IsNullOrEmpty(e.NewTextValue) &&
-                e.NewTextValue.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase))
+                BookService.IsEnglishOnlySource(e.NewTextValue))
             {
                 TranslateSwitch.IsToggled = false;
                 UpdateTranslateOptionUi(false);

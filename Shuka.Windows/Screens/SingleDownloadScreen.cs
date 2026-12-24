@@ -30,7 +30,7 @@ internal static class SingleDownloadScreen
                 [input.Value.Url],
                 defaultTranslate,
                 "[grey]Translation behavior?[/]",
-                "Translation skipped (noveldex.io content is already in English).");
+                "Translation skipped (content is already in English).");
 
             AnsiConsole.WriteLine();
 

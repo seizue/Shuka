@@ -30,6 +30,7 @@ internal static class SettingsScreens
         ("jpxs123.com",         "https://jpxs123.com/cyjk/11624.html",                  ""),
         ("uukanshu.cc",         "https://uukanshu.cc/book/27853/",                      ""),
         ("xbanxia.cc",          "https://www.xbanxia.cc/books/108684.html",             "[yellow]CF bypass[/]"),
+        ("arcis.fun",           "https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a", "[grey]English[/]"),
     ];
 
     // ── Fix Cloudflare ────────────────────────────────────────────────────────

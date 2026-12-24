@@ -78,6 +78,10 @@ public static class WebBrowserSiteHelper
             ["qidian.com"] = url => Regex.IsMatch(
                 url, @"qidian\.com/book/\d+",
                 RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
+
+            ["arcis.fun"] = url => Regex.IsMatch(
+                url, @"arcis\.fun/(?:novel|read)(?:\.html)?\?[^#]*\bid=[^&#]+",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout),
         };
 
     private static readonly HashSet<string> _cfSites = new(StringComparer.OrdinalIgnoreCase)
@@ -96,6 +100,7 @@ public static class WebBrowserSiteHelper
         ["yamibo.com"] = "e.g. https://www.yamibo.com/novel/267137",
         ["shubaow.net"] = "e.g. https://www.shubaow.net/book/12345.html",
         ["sto9.com"] = "e.g. https://sto9.com/book/17758.html",
+        ["arcis.fun"] = "e.g. https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a",
     };
 
     public static string? DetectSite(string url)

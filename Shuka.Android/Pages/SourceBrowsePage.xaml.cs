@@ -364,7 +364,7 @@ public partial class SourceBrowsePage : ContentPage
         SearchEntry.TextChanged += (_, e) =>
             SearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
 
-        bool isEnglishSource = source.SiteName.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
+        bool isEnglishSource = BookService.IsEnglishOnlySource(source.SiteName);
         TranslateToggleBtn.IsVisible = !isEnglishSource;
 
         if (source.Filters != null && source.Filters.Count > 0)
@@ -1099,7 +1099,7 @@ public partial class SourceBrowsePage : ContentPage
     {
         LongPressBehavior.TriggerLightHaptic();
 
-        bool isEnglishSource = _source.SiteName.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
+        bool isEnglishSource = BookService.IsEnglishOnlySource(_source.SiteName);
         bool? translateOverride = isEnglishSource ? false : null;
 
         var existing = Services.DownloadManager.Instance.FindExisting(novel.Url);

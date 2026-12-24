@@ -727,7 +727,7 @@ internal static class BatchDownloadScreen
             queue.Select(q => q.Url),
             defaultTranslate,
             "[grey]Translation behavior for batch?[/]",
-            "Translation skipped (all novels are from noveldex.io, content is already in English).");
+            "Translation skipped (all novels are already in English).");
 
         AnsiConsole.WriteLine();
         RenderQueueTable(queue);

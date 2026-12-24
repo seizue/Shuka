@@ -23,6 +23,7 @@ public class ReadmeExampleUrlsLiveTests
     {
         yield return new object[] { "52shuku.net", "https://www.52shuku.net/bl/09_b/bkd7d.html" };
         yield return new object[] { "69shuba.com", "https://www.69shuba.com/book/90417.htm" };
+        yield return new object[] { "arcis.fun", "https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a" };
         yield return new object[] { "czbooks.net", "https://czbooks.net/n/clgajm" };
         yield return new object[] { "danmei.com", "https://m.danmei.com/book/3000001002" };
         yield return new object[] { "dmxs.org", "https://www.dmxs.org/gdjk/22982.html" };

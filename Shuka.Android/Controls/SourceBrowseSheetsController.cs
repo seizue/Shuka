@@ -191,7 +191,7 @@ internal sealed class SourceBrowseSheetsController
 
         _activeDetailNovel = novel;
 
-        bool isEnglishSource = _source.SiteName.Contains("noveldex.io", StringComparison.OrdinalIgnoreCase);
+        bool isEnglishSource = BookService.IsEnglishOnlySource(_source.SiteName);
         _page.UiTranslateBtn.IsVisible = !isEnglishSource;
 
         _page.UiDetailTitleEnLabel.IsVisible = false;
