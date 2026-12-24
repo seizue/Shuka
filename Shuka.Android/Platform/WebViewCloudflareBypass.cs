@@ -303,36 +303,41 @@ public class WebViewCloudflareBypass : ICloudflareBypass
 
     public async Task<string> FetchAsync(string url, CancellationToken ct = default)
     {
+        bool skipCookieFastPath = WtrLabAdapter.IsWtrLabChapterUrl(url);
+
         // ── Fast path: use existing CF clearance cookies from CookieManager ──────
         // If the user has previously visited this site in WebView (ShukaQuestPage /
         // WebBrowsePage), Android's CookieManager will hold cf_clearance + other
         // session cookies. Reuse them via a plain HttpClient request — no hidden
         // WebView spin-up, no 20 s wait, no semaphore held.
-        try
+        if (!skipCookieFastPath)
         {
-            string? existingCookies = GetCookiesForUrl(url);
-            System.Diagnostics.Debug.WriteLine(
-                $"[CFBypass] FetchAsync fast-path: cookies={(existingCookies != null ? "present" : "null")}, cf_clearance={existingCookies?.Contains("cf_clearance") == true}");
-            if (!string.IsNullOrEmpty(existingCookies))
+            try
             {
-                string? fastHtml = await TryHttpWithCookiesAsync(url, existingCookies, ct);
-                bool fastIsChallenge = fastHtml != null && CloudflareHelper.IsChallenge(fastHtml);
+                string? existingCookies = GetCookiesForUrl(url);
                 System.Diagnostics.Debug.WriteLine(
-                    $"[CFBypass] FetchAsync fast-path result: html={(fastHtml?.Length ?? 0)}b, isChallenge={fastIsChallenge}");
-                if (!string.IsNullOrEmpty(fastHtml) &&
-                    fastHtml.Length > 500 &&
-                    !fastIsChallenge)
+                    $"[CFBypass] FetchAsync fast-path: cookies={(existingCookies != null ? "present" : "null")}, cf_clearance={existingCookies?.Contains("cf_clearance") == true}");
+                if (!string.IsNullOrEmpty(existingCookies))
                 {
-                    System.Diagnostics.Debug.WriteLine($"[CFBypass] FetchAsync fast-path SUCCESS for {url}");
-                    if (_interactiveOnChallenge)
-                        MainThread.BeginInvokeOnMainThread(HidePersistentOverlay);
-                    return fastHtml;
+                    string? fastHtml = await TryHttpWithCookiesAsync(url, existingCookies, ct);
+                    bool fastIsChallenge = fastHtml != null && CloudflareHelper.IsChallenge(fastHtml);
+                    System.Diagnostics.Debug.WriteLine(
+                        $"[CFBypass] FetchAsync fast-path result: html={(fastHtml?.Length ?? 0)}b, isChallenge={fastIsChallenge}");
+                    if (!string.IsNullOrEmpty(fastHtml) &&
+                        fastHtml.Length > 500 &&
+                        !fastIsChallenge)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[CFBypass] FetchAsync fast-path SUCCESS for {url}");
+                        if (_interactiveOnChallenge)
+                            MainThread.BeginInvokeOnMainThread(HidePersistentOverlay);
+                        return fastHtml;
+                    }
+                    // Cookies exist but are expired/invalid — fall through to WebView path
                 }
-                // Cookies exist but are expired/invalid — fall through to WebView path
             }
+            catch (OperationCanceledException) { throw; }
+            catch { /* ignore fast-path errors; fall through to WebView */ }
         }
-        catch (OperationCanceledException) { throw; }
-        catch { /* ignore fast-path errors; fall through to WebView */ }
 
         await _sem.WaitAsync(ct);
         try
@@ -342,13 +347,14 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                 @"noveldex\.io/series/.+/chapter/\d+",
                 RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
-            // 69shuba and shubaow pages (both index and chapters): also reuse a persistent WebView.
-            // Keeping a persistent WebView preserves the Cloudflare clearance session between the index page
-            // and all chapter fetches, avoiding WebKit memory exhaustion and CF re-challenges.
+            // 69shuba, shubaow, and wtr-lab pages: also reuse a persistent WebView.
+            // Keeping a persistent WebView preserves the session between the index page
+            // and all chapter fetches, avoiding WebKit memory exhaustion and re-challenges.
             bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
             bool isShubaow = url.Contains("shubaow.net", StringComparison.OrdinalIgnoreCase);
+            bool isWtrLab  = WtrLabAdapter.IsWtrLabUrl(url);
 
-            if (isNoveldexChapter || is69shuba || isShubaow)
+            if (isNoveldexChapter || is69shuba || isShubaow || isWtrLab)
                 return await FetchWithPersistentWebViewRetryAsync(url, ct);
 
             return await FetchInternalAsync(url, ct);
@@ -761,6 +767,17 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         }
                     }
 
+                    // wtr-lab.com chapter pages (?service=web): wait for client-side translation
+                    if (WtrLabAdapter.IsWtrLabChapterUrl(url))
+                    {
+                        await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct);
+                        ct.ThrowIfCancellationRequested();
+                        string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(_persistentWebView);
+                        html = !string.IsNullOrEmpty(wtrHtml)
+                            ? wtrHtml
+                            : await GetPageHtmlAsync(_persistentWebView);
+                    }
+
                     // 69shuba-only: wait for server-rendered content to appear.
                     // For chapters, wait for .txtnav. For book index, wait for chapter links or book title.
                     bool is69shuba = url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase);
@@ -1050,6 +1067,17 @@ public class WebViewCloudflareBypass : ICloudflareBypass
                         string? noveldexHtml = await ExtractNoveldexChapterHtmlAsync(webView);
                         if (!string.IsNullOrEmpty(noveldexHtml)) html = noveldexHtml;
                     }
+                }
+
+                // For wtr-lab.com chapter pages (?service=web), wait for client-side translation
+                if (!timedOut && WtrLabAdapter.IsWtrLabChapterUrl(url))
+                {
+                    await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct);
+                    ct.ThrowIfCancellationRequested();
+                    string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(webView);
+                    html = !string.IsNullOrEmpty(wtrHtml)
+                        ? wtrHtml
+                        : await GetPageHtmlAsync(webView);
                 }
 
                 // For noveldex.io series index pages, wait for series title and chapter list to hydrate
@@ -1365,6 +1393,171 @@ public class WebViewCloudflareBypass : ICloudflareBypass
     /// wrapping them into &lt;div id=&quot;shuka-extracted&quot;&gt; and completely omitting
     /// page headers, navbars, and footers (RSS, comments, about us).
     /// </summary>
+    private static async Task WaitForWtrLabChapterAsync(
+        WebView webView, string targetHost, bool interactive, CancellationToken ct)
+    {
+        const int pollMs = 600;
+        const int silentTurnstileMaxWaitMs = 15000;
+        int maxWait = interactive ? 90000 : 25000;
+        int waited = 0;
+        int turnstileWaited = 0;
+        bool overlayRevealed = false;
+
+        while (waited < maxWait)
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(pollMs, ct);
+            waited += pollMs;
+
+#if ANDROID
+            if (webView.Handler?.PlatformView is global::Android.Webkit.WebView awv)
+            {
+                try
+                {
+                    awv.OnResume();
+                    awv.ResumeTimers();
+                }
+                catch { }
+            }
+#endif
+
+            string? state = await EvaluateWithTimeoutAsync(webView,
+                "(function(){ " +
+                "  var bodyText = document.body ? (document.body.innerText || '') : ''; " +
+                "  if (/You are not logged in|CHAPTER_LOCKED/i.test(bodyText)) return 'done'; " +
+                "  var isTurnstile = !!document.querySelector('.turnstile-challenge') || /Please complete the security check|unusual reading activity/i.test(bodyText); " +
+                "  if (isTurnstile) return 'turnstile'; " +
+                "  var lines = document.querySelectorAll('.chapter-body .wtr-line'); " +
+                "  if (!lines || lines.length === 0) return 'wait'; " +
+                "  var text = ''; " +
+                "  for (var i = 0; i < lines.length; i++) text += (lines[i].innerText || ''); " +
+                "  return (text.trim().length > 50 && !/[\\u4e00-\\u9fff]/.test(text)) ? 'done' : 'wait'; " +
+                "})()", TimeSpan.FromSeconds(5));
+
+            state = state?.Trim('"');
+            if (state == "done")
+            {
+                if (overlayRevealed)
+                    await MainThread.InvokeOnMainThreadAsync(HidePersistentOverlay);
+                return;
+            }
+
+            if (state == "turnstile")
+            {
+                if (!interactive)
+                {
+                    // Allow up to 15s for silent off-screen auto-verification before surfacing a prompt.
+                    turnstileWaited += pollMs;
+                    if (turnstileWaited >= silentTurnstileMaxWaitMs)
+                        return;
+                    continue;
+                }
+
+                if (!overlayRevealed)
+                {
+                    overlayRevealed = true;
+                    await MainThread.InvokeOnMainThreadAsync(() =>
+                    {
+                        EnsurePersistentAttachedToCurrentPage();
+                        RevealPersistentOverlay(targetHost, loading: false);
+                    });
+                }
+            }
+            else
+            {
+                turnstileWaited = 0;
+            }
+        }
+    }
+
+    private static async Task<string?> ExtractWtrLabChapterHtmlAsync(WebView webView)
+    {
+        try
+        {
+            const string initJs = @"
+                (function() {
+                    try {
+                        var lines = document.querySelectorAll('.chapter-body .wtr-line');
+                        var result = [];
+                        for (var i = 0; i < lines.length; i++) {
+                            var el = lines[i];
+                            var t = (el.innerText || '').trim();
+                            if (!t) continue;
+                            if (result.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
+                                continue;
+                            result.push(t);
+                        }
+                        if (result.length === 0) {
+                            window.__shukaChapterB64 = '';
+                            return '0';
+                        }
+                        var json = JSON.stringify(result);
+                        var enc = new TextEncoder();
+                        var u8 = enc.encode(json);
+                        var bin = '';
+                        var chunkSize = 4096;
+                        for (var i = 0; i < u8.length; i += chunkSize) {
+                            var chunk = u8.subarray(i, Math.min(i + chunkSize, u8.length));
+                            bin += String.fromCharCode.apply(null, chunk);
+                        }
+                        window.__shukaChapterB64 = btoa(bin);
+                        return window.__shukaChapterB64.length.toString();
+                    } catch(e) {
+                        window.__shukaChapterB64 = '';
+                        return '0';
+                    }
+                })()";
+
+            return await ReadExtractedChapterHtmlAsync(webView, initJs);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static async Task<string?> ReadExtractedChapterHtmlAsync(WebView webView, string initJs)
+    {
+        string? lenStr = await EvaluateWithTimeoutAsync(webView, initJs, TimeSpan.FromSeconds(5));
+        lenStr = lenStr?.Trim('"');
+        if (!int.TryParse(lenStr, out int totalLen) || totalLen == 0) return null;
+
+        const int chunkSize = 50000;
+        var sbB64 = new System.Text.StringBuilder(totalLen);
+        int offset = 0;
+        while (offset < totalLen)
+        {
+            int end = Math.Min(offset + chunkSize, totalLen);
+            string chunkJs = $"window.__shukaChapterB64.substring({offset},{end})";
+            string? chunk = await EvaluateWithTimeoutAsync(webView, chunkJs, TimeSpan.FromSeconds(5));
+            if (chunk == null) break;
+            chunk = chunk.Trim('"');
+            sbB64.Append(chunk);
+            offset = end;
+        }
+
+        _ = EvaluateWithTimeoutAsync(webView, "delete window.__shukaChapterB64", TimeSpan.FromSeconds(2));
+
+        string b64 = sbB64.ToString();
+        if (string.IsNullOrEmpty(b64)) return null;
+
+        byte[] bytes = Convert.FromBase64String(b64);
+        string decodedJson = System.Text.Encoding.UTF8.GetString(bytes);
+
+        var paragraphs = System.Text.Json.JsonSerializer.Deserialize<List<string>>(decodedJson);
+        if (paragraphs == null || paragraphs.Count == 0) return null;
+
+        var sb = new System.Text.StringBuilder();
+        sb.Append("<html><body><div id=\"shuka-extracted\">");
+        foreach (var para in paragraphs)
+        {
+            string escaped = System.Security.SecurityElement.Escape(para);
+            sb.Append("<p>").Append(escaped).Append("</p>");
+        }
+        sb.Append("</div></body></html>");
+        return sb.ToString();
+    }
+
     private static async Task<string?> ExtractNoveldexChapterHtmlAsync(WebView webView)
     {
         try

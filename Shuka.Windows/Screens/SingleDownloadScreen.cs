@@ -171,7 +171,8 @@ internal static class SingleDownloadScreen
 
                 if (IsException<CloudflareBlockedException>(attempt.Error))
                 {
-                    if (await HandleCloudflareBlockedAsync(downloader, book, translate))
+                    string blockedUrl = FindException<CloudflareBlockedException>(attempt.Error)?.Url ?? book.IndexUrl;
+                    if (await HandleCloudflareBlockedAsync(downloader, book, translate, blockedUrl))
                         continue;
                     return;
                 }
@@ -416,9 +417,10 @@ internal static class SingleDownloadScreen
     private static async Task<bool> HandleCloudflareBlockedAsync(
         Downloader downloader,
         BookInfo book,
-        bool translate)
+        bool translate,
+        string? blockedUrl = null)
     {
-        if (!await PromptSolveCloudflareAsync(downloader, book.IndexUrl, "Cloudflare is blocking chapter downloads."))
+        if (!await PromptSolveCloudflareAsync(downloader, blockedUrl ?? book.IndexUrl, "Cloudflare is blocking chapter downloads."))
             return false;
 
         int cfSavedCount = TuiUi.GetCheckpointSavedCount(book, translate);
@@ -460,5 +462,15 @@ internal static class SingleDownloadScreen
     }
 
     private static bool IsException<T>(Exception? ex) where T : Exception =>
-        ex is T || ex?.InnerException is T;
+        FindException<T>(ex) is not null;
+
+    private static T? FindException<T>(Exception? ex) where T : Exception
+    {
+        for (var cur = ex; cur != null; cur = cur.InnerException)
+        {
+            if (cur is T match)
+                return match;
+        }
+        return null;
+    }
 }

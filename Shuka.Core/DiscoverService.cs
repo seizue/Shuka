@@ -29,6 +29,7 @@ public class DiscoverService : IDisposable
         new DanmeiBrowse(),
         new XbanxiaBrowse(),
         new ArcisBrowse(),
+        new WtrLabBrowse(),
     ];
 
     public DiscoverService(ICloudflareBypass? cfBypass = null)
@@ -76,7 +77,9 @@ public class DiscoverService : IDisposable
         {
             try
             {
-                html = await _fetcher.FetchPost(url, postInfo.Value.postBody, postInfo.Value.charset, log: log, ct: ct);
+                html = string.Equals(postInfo.Value.charset, "application/json", StringComparison.OrdinalIgnoreCase)
+                    ? await _fetcher.FetchPostAsync(url, postInfo.Value.postBody, "application/json", log: log, ct: ct)
+                    : await _fetcher.FetchPost(url, postInfo.Value.postBody, postInfo.Value.charset, log: log, ct: ct);
             }
             catch (CloudflareExpiredException)
             {

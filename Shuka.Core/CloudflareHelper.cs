@@ -25,6 +25,7 @@ public static class CloudflareHelper
             !html.Contains("cf-chl-opt", StringComparison.OrdinalIgnoreCase) &&
             !html.Contains("cf_chl_", StringComparison.OrdinalIgnoreCase) &&
             !html.Contains("cf-turnstile", StringComparison.OrdinalIgnoreCase) &&
+            !html.Contains("turnstile-challenge", StringComparison.OrdinalIgnoreCase) &&
             (html.Contains("txtnav", StringComparison.OrdinalIgnoreCase) ||
              html.Contains("bookname", StringComparison.OrdinalIgnoreCase) ||
              html.Contains("mybox", StringComparison.OrdinalIgnoreCase) ||
@@ -51,6 +52,7 @@ public static class CloudflareHelper
                html.Contains("cf_chl_", StringComparison.OrdinalIgnoreCase) ||
                html.Contains("cf-browser-verification", StringComparison.OrdinalIgnoreCase) ||
                html.Contains("cf-turnstile", StringComparison.OrdinalIgnoreCase) ||
+               html.Contains("turnstile-challenge", StringComparison.OrdinalIgnoreCase) ||
                html.Contains("challenges.cloudflare.com/turnstile", StringComparison.OrdinalIgnoreCase) ||
                html.Contains("Performing security verification", StringComparison.OrdinalIgnoreCase) ||
                html.Contains("verifies you are not a bot", StringComparison.OrdinalIgnoreCase) ||

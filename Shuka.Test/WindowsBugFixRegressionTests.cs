@@ -115,6 +115,9 @@ public class WindowsBugFixRegressionTests
         Assert.Contains("_headedMode ? \"browser-profile-headed\" : \"browser-profile\"", src);
         Assert.Contains("IsProfileLockedException", src);
         Assert.Contains("CloudflareHelper.IsChallengeInFlightUrl", src);
+        Assert.Contains("IgnoreDefaultArgs", src);
+        Assert.Contains("VerifyWtrLabInVisibleBrowserAsync", src);
+        Assert.Contains("HeadlessChallengeTimeout", src);
     }
 
     [Fact]

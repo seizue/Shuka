@@ -34,6 +34,7 @@ public class ReadmeExampleUrlsLiveTests
         yield return new object[] { "shubaow.net", "https://www.shubaow.net/book/1669.html" };
         yield return new object[] { "sto9.com", "https://sto9.com/book/12058.html" };
         yield return new object[] { "uukanshu.cc", "https://uukanshu.cc/book/27853/" };
+        yield return new object[] { "wtr-lab.com", "https://wtr-lab.com/en/novel/128561/going-to-the-countryside-in-the-1970-s-after-emptying-the-family-home?tab=about" };
         yield return new object[] { "xbanxia.cc", "https://www.xbanxia.cc/books/108684.html" };
         yield return new object[] { "yamibo.com", "https://www.yamibo.com/novel/267137" };
         yield return new object[] { "zhenhunxiaoshuo.com", "https://www.zhenhunxiaoshuo.com/linshilanggu/" };
@@ -83,6 +84,10 @@ public class ReadmeExampleUrlsLiveTests
             $"[{site}] GatherBookInfo failed for {url}\n{string.Join("\n", log)}");
         Assert.True(book!.ChapterUrls.Count > 0,
             $"[{site}] no chapters parsed from {url}\n{string.Join("\n", log)}");
+
+        // wtr-lab.com index + chapter list are plain HTTP (no CF), while ?service=web chapter
+        // bodies are translated client-side in a browser — not reachable from plain HttpFetcher.
+        if (adapter is Shuka.Core.Adapters.WtrLabAdapter) return;
 
         string outPath = Path.Combine(Path.GetTempPath(), $"shuka-live-{site}-{Guid.NewGuid():N}.epub");
         try

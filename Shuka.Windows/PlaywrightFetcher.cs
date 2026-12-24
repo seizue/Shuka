@@ -84,7 +84,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         log ??= _defaultLog;
 
         // Known JS-rendered sites — skip HTTP entirely and use Playwright
-        if (url.Contains("69shuba.com",  StringComparison.OrdinalIgnoreCase))
+        if (url.Contains("69shuba.com", StringComparison.OrdinalIgnoreCase) ||
+            WtrLabAdapter.IsWtrLabChapterUrl(url))
             return await FetchWithPlaywrightVerified(url, ct: ct, log: log);
 
         int delay = 1000;
@@ -253,10 +254,11 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         string url, int maxAttempts = 3, CancellationToken ct = default, Action<string>? log = null)
     {
         log ??= _defaultLog;
+        int attempts = WtrLabAdapter.IsWtrLabChapterUrl(url) ? 1 : maxAttempts;
         await _sem.WaitAsync(ct);
         try
         {
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            for (int attempt = 1; attempt <= attempts; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
                 string html = await FetchWithPlaywright(url, ct, log);
@@ -267,9 +269,9 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
                 if (!isChallenge) return html;
 
-                if (attempt < maxAttempts)
+                if (attempt < attempts)
                 {
-                    log?.Invoke($"[CF retry {attempt}/{maxAttempts}, waiting {attempt * 4}s]");
+                    log?.Invoke($"[CF retry {attempt}/{attempts}, waiting {attempt * 4}s]");
                     await Task.Delay(attempt * 4000, ct);
                 }
             }
@@ -346,6 +348,20 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                         break;
                     }
 
+                    // JSON API endpoints (e.g. /api/chapters/...) have an empty document.title
+                    // which IsChallengeTitle("") treats as pending; accept them right away.
+                    if (string.IsNullOrEmpty(t) && !CloudflareHelper.IsChallengeInFlightUrl(page.Url))
+                    {
+                        string? contentType = null;
+                        try { contentType = await page.EvaluateAsync<string>("() => document.contentType || ''"); }
+                        catch (PlaywrightException) { }
+                        if (contentType != null && contentType.Contains("json", StringComparison.OrdinalIgnoreCase))
+                        {
+                            cleared = true;
+                            break;
+                        }
+                    }
+
                     if (!loggedWait)
                     {
                         log?.Invoke("Waiting for Cloudflare challenge...");
@@ -402,6 +418,34 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                     }
                 }
 
+                if (WtrLabAdapter.IsWtrLabChapterUrl(url))
+                {
+                    string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(page, _headedMode, ct, log);
+                    if (!string.IsNullOrEmpty(extractedHtml))
+                    {
+                        _sharedPageUses++;
+                        return extractedHtml;
+                    }
+
+                    string rawHtml = await page.ContentAsync();
+                    if (!_headedMode && CloudflareHelper.IsChallenge(rawHtml))
+                    {
+                        // Unlike Cloudflare's TLS-bound Managed Challenge on xbanxia.cc,
+                        // WTR-LAB's Turnstile only checks an IP/session limit: solve it in
+                        // a temporary visible window, copy cookies back to headless, and
+                        // close the window immediately so downloading stays silent.
+                        string? verifiedHtml = await VerifyWtrLabInVisibleBrowserAsync(url, ct, log);
+                        if (!string.IsNullOrEmpty(verifiedHtml))
+                        {
+                            _sharedPageUses++;
+                            return verifiedHtml;
+                        }
+                    }
+
+                    _sharedPageUses++;
+                    return rawHtml;
+                }
+
                 string html = await page.ContentAsync();
                 _sharedPageUses++;
                 return html;
@@ -420,6 +464,209 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         }
 
         throw new InvalidOperationException($"Playwright fetch failed unexpectedly for {url}");
+    }
+
+    /// <summary>
+    /// Opens a temporary visible Chromium window when WTR-LAB triggers Turnstile/reCAPTCHA,
+    /// waits for the user to complete verification and the chapter to render, syncs cookies back
+    /// to the headless context, and closes the visible window immediately so subsequent chapters
+    /// continue headlessly.
+    /// </summary>
+    private async Task<string?> VerifyWtrLabInVisibleBrowserAsync(
+        string url, CancellationToken ct, Action<string>? log)
+    {
+        log?.Invoke("[wtr-lab] Security verification needed — opening browser window (it will close automatically once solved)...");
+        await EnsurePlaywrightAsync(log);
+
+        string userDataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Shuka", "browser-profile-headed");
+        Directory.CreateDirectory(userDataDir);
+
+        var launchOptions = new BrowserTypeLaunchPersistentContextOptions
+        {
+            Headless          = false,
+            Channel           = "chromium",
+            Args              = BrowserLaunchSecurity.DefaultArgs,
+            IgnoreDefaultArgs = ["--enable-automation"],
+            ViewportSize      = new() { Width = 1280, Height = 800 },
+            JavaScriptEnabled = true,
+        };
+
+        IBrowserContext? visibleCtx = null;
+        try
+        {
+            visibleCtx = await LaunchPersistentSafeAsync(_playwright!, userDataDir, "browser-profile-headed", launchOptions, log);
+            await ApplyStealthInitScriptAsync(visibleCtx);
+
+            if (_context != null)
+                await CopyCookiesAsync(_context, visibleCtx);
+
+            var visiblePage = visibleCtx.Pages.Count > 0
+                ? visibleCtx.Pages[0]
+                : await visibleCtx.NewPageAsync();
+
+            await visiblePage.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
+
+            string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(visiblePage, headed: true, ct, log);
+            if (!string.IsNullOrEmpty(extractedHtml))
+            {
+                if (_context != null)
+                    await CopyCookiesAsync(visibleCtx, _context);
+                return extractedHtml;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[wtr-lab] Verification window failed: {ex.Message}");
+        }
+        finally
+        {
+            if (visibleCtx != null)
+            {
+                try { await visibleCtx.CloseAsync(); } catch { }
+            }
+        }
+
+        return null;
+    }
+
+    private static async Task CopyCookiesAsync(IBrowserContext from, IBrowserContext to)
+    {
+        try
+        {
+            var cookies = await from.CookiesAsync();
+            if (cookies.Count == 0) return;
+            await to.AddCookiesAsync(cookies.Select(c => new Microsoft.Playwright.Cookie
+            {
+                Name     = c.Name,
+                Value    = c.Value,
+                Domain   = c.Domain,
+                Path     = c.Path,
+                Expires  = c.Expires,
+                HttpOnly = c.HttpOnly,
+                Secure   = c.Secure,
+                SameSite = c.SameSite,
+            }));
+        }
+        catch { /* best effort */ }
+    }
+
+    private static async Task<IBrowserContext> LaunchPersistentSafeAsync(
+        IPlaywright playwright,
+        string userDataDir,
+        string profileName,
+        BrowserTypeLaunchPersistentContextOptions launchOptions,
+        Action<string>? log)
+    {
+        try
+        {
+            return await playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
+        catch (PlaywrightException ex) when (IsProfileLockedException(ex))
+        {
+            log?.Invoke("[cloudflare] Browser profile is locked — retrying...");
+            await Task.Delay(1500);
+            try
+            {
+                return await playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+            }
+            catch (PlaywrightException ex2) when (IsProfileLockedException(ex2))
+            {
+                string altDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Shuka", profileName + "-alt");
+                Directory.CreateDirectory(altDir);
+                return await playwright.Chromium.LaunchPersistentContextAsync(altDir, launchOptions);
+            }
+        }
+        catch
+        {
+            launchOptions.Channel = null;
+            return await playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
+    }
+
+    private static async Task<string?> ExtractWtrLabChapterHtmlAsync(
+        IPage page, bool headed, CancellationToken ct, Action<string>? log)
+    {
+        try
+        {
+            int timeoutMs = headed
+                ? Math.Max(HeadedChallengeTimeoutSeconds, 90) * 1000
+                : 25000;
+            int headlessChallengeWaitMs = (int)HeadlessChallengeTimeout.TotalMilliseconds;
+            await page.WaitForFunctionAsync(
+                @"(arg) => {
+                    const { isHeaded, headlessWaitMs } = arg;
+                    const start = (window.__shukaWtrWaitStart ??= Date.now());
+                    const bodyText = document.body ? (document.body.innerText || '') : '';
+                    if (/You are not logged in|CHAPTER_LOCKED/i.test(bodyText)) return true;
+                    const lines = document.querySelectorAll('.chapter-body .wtr-line');
+                    if (lines && lines.length > 0) {
+                        let text = '';
+                        lines.forEach(el => { text += (el.innerText || ''); });
+                        if (text.trim().length > 50 && !/[\u4e00-\u9fff]/.test(text)) return true;
+                    }
+                    // Give headless Chromium up to 15s (HeadlessChallengeTimeout) to auto-pass
+                    // Turnstile without popping a visible window; escalate only if still blocked.
+                    if (!isHeaded) {
+                        const hasTurnstile = !!document.querySelector('.turnstile-challenge') ||
+                            /Please complete the security check|unusual reading activity/i.test(bodyText);
+                        if (hasTurnstile && (Date.now() - start) >= headlessWaitMs) return true;
+                    }
+                    return false;
+                }",
+                new { isHeaded = headed, headlessWaitMs = headlessChallengeWaitMs },
+                new() { Timeout = timeoutMs });
+        }
+        catch (TimeoutException)
+        {
+            log?.Invoke("[wtr-lab] Chapter translation timed out.");
+        }
+        finally
+        {
+            try { await page.EvaluateAsync("() => { delete window.__shukaWtrWaitStart; }"); } catch { }
+        }
+
+        try
+        {
+            var paragraphs = await page.EvaluateAsync<string[]>(@"
+                () => {
+                    const result = [];
+                    const lines = document.querySelectorAll('.chapter-body .wtr-line');
+                    lines.forEach(el => {
+                        const t = (el.innerText || '').trim();
+                        if (!t) return;
+                        if (result.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
+                            return;
+                        result.push(t);
+                    });
+                    return result;
+                }");
+
+            if (paragraphs != null && paragraphs.Length > 0)
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.Append("<html><body><div id=\"shuka-extracted\">");
+                foreach (string para in paragraphs)
+                {
+                    sb.Append("<p>")
+                      .Append(System.Net.WebUtility.HtmlEncode(para))
+                      .Append("</p>");
+                }
+                sb.Append("</div></body></html>");
+                return sb.ToString();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { /* fall back to page.ContentAsync() */ }
+
+        return null;
     }
 
     private async Task<IPage> GetOrCreateSharedPageAsync(CancellationToken ct)
@@ -585,22 +832,19 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             "Shuka", "browser-profile");
         Directory.CreateDirectory(userDataDir);
 
-        string userAgent = BuildMatchingUserAgent(_playwright!.Chromium.ExecutablePath);
-        var noveldexCtx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, new()
+        var noveldexCtx = await _playwright!.Chromium.LaunchPersistentContextAsync(userDataDir, new()
         {
-            Headless = false,
-            Args     = BrowserLaunchSecurity.DefaultArgs,
-            UserAgent         = userAgent,
+            Headless          = false,
+            Channel           = "chromium",
+            Args              = BrowserLaunchSecurity.DefaultArgs,
+            IgnoreDefaultArgs = ["--enable-automation"],
             ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,
         });
 
         try
         {
-            await noveldexCtx.AddInitScriptAsync(@"
-                Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                window.chrome = { runtime: {}, loadTimes: function(){}, csi: function(){}, app: {} };
-            ");
+            await ApplyStealthInitScriptAsync(noveldexCtx);
         }
         catch
         {
@@ -938,12 +1182,15 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             "Shuka", profileName);
         Directory.CreateDirectory(userDataDir);
 
-        string userAgent = BuildMatchingUserAgent(_playwright!.Chromium.ExecutablePath);
+        string? userAgent = _headedMode
+            ? null
+            : BuildMatchingUserAgent(_playwright!.Chromium.ExecutablePath);
         var launchOptions = new BrowserTypeLaunchPersistentContextOptions
         {
-            Headless = !_headedMode,
-            Channel  = "chromium",
-            Args     = BrowserLaunchSecurity.DefaultArgs,
+            Headless          = !_headedMode,
+            Channel           = "chromium",
+            Args              = BrowserLaunchSecurity.DefaultArgs,
+            IgnoreDefaultArgs = ["--enable-automation"],
             UserAgent         = userAgent,
             ViewportSize      = new() { Width = 1280, Height = 800 },
             JavaScriptEnabled = true,
@@ -952,70 +1199,10 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         IBrowserContext? ctx = null;
         try
         {
-            try
-            {
-                ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
-            }
-            catch (PlaywrightException ex) when (IsProfileLockedException(ex))
-            {
-                // The profile directory is still held by a Chromium that has not released it yet
-                // (e.g. a context we just closed). Give it a moment and retry the same directory so
-                // any cleared Cloudflare cookies stay in this profile; if it is still locked, fall
-                // back to an alternate directory instead of failing the whole fetch.
-                log?.Invoke("[cloudflare] Browser profile is locked — retrying...");
-                await Task.Delay(1500);
-                try
-                {
-                    ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
-                }
-                catch (PlaywrightException ex2) when (IsProfileLockedException(ex2))
-                {
-                    userDataDir = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "Shuka", profileName + "-alt");
-                    Directory.CreateDirectory(userDataDir);
-                    ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
-                }
-            }
-            catch
-            {
-                launchOptions.Channel = null;
-                ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
-            }
+            ctx = await LaunchPersistentSafeAsync(_playwright!, userDataDir, profileName, launchOptions, log);
 
             // Stealth: patch all the common headless fingerprints
-            await ctx.AddInitScriptAsync(@"
-                // Hide webdriver flag
-                Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
-                // Fake plugins
-                Object.defineProperty(navigator, 'plugins', {
-                    get: () => {
-                        const arr = [
-                            { name: 'Chrome PDF Plugin', filename: 'internal-pdf-viewer', description: 'Portable Document Format', length: 1 },
-                            { name: 'Chrome PDF Viewer',  filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai', description: '', length: 0 },
-                            { name: 'Native Client',      filename: 'internal-nacl-plugin', description: '', length: 2 },
-                        ];
-                        arr.__proto__ = PluginArray.prototype;
-                        return arr;
-                    }
-                });
-                // Fake languages matching Accept-Language header
-                Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
-                // Chrome runtime
-                window.chrome = { runtime: {}, loadTimes: function(){}, csi: function(){}, app: {} };
-                // Permissions API spoof
-                const originalQuery = window.navigator.permissions ? window.navigator.permissions.query : null;
-                if (originalQuery) {
-                    window.navigator.permissions.query = (params) =>
-                        params.name === 'notifications'
-                            ? Promise.resolve({ state: Notification.permission })
-                            : originalQuery(params);
-                }
-                // Remove headless-specific properties
-                delete window.__playwright;
-                delete window.__pw_manual;
-                delete window.__selenium_unwrapped;
-            ");
+            await ApplyStealthInitScriptAsync(ctx);
 
             _context = ctx;
         }
@@ -1138,24 +1325,46 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
     private static async Task SolveInteractiveAsync(string targetUrl, string doneMessage)
     {
+        if (WtrLabAdapter.IsWtrLabUrl(targetUrl) &&
+            !WtrLabAdapter.IsWtrLabChapterUrl(targetUrl) &&
+            !targetUrl.Contains("/challenge", StringComparison.OrdinalIgnoreCase))
+        {
+            targetUrl = "https://wtr-lab.com/en/profile/challenge";
+        }
+
+        bool isWtrLabTarget = WtrLabAdapter.IsWtrLabUrl(targetUrl);
+        bool isWtrLabChapter = WtrLabAdapter.IsWtrLabChapterUrl(targetUrl);
+
         string userDataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Shuka", "browser-profile");
         Directory.CreateDirectory(userDataDir);
 
         Console.WriteLine($"Opening browser for: {targetUrl}");
-        Console.WriteLine("Wait for the page to fully load, then press Enter here.");
+        Console.WriteLine("Complete any verification in the browser, wait for the page to load, then press Enter here.");
         Console.WriteLine();
 
         using var pw = await Playwright.CreateAsync();
-        string userAgent = BuildMatchingUserAgent(pw.Chromium.ExecutablePath);
-        var ctx = await pw.Chromium.LaunchPersistentContextAsync(userDataDir, new()
+        var launchOptions = new BrowserTypeLaunchPersistentContextOptions
         {
-            Headless     = false,
-            Args         = BrowserLaunchSecurity.DefaultArgs,
-            UserAgent    = userAgent,
-            ViewportSize = new() { Width = 1280, Height = 800 },
-        });
+            Headless          = false,
+            Channel           = "chromium",
+            Args              = BrowserLaunchSecurity.DefaultArgs,
+            IgnoreDefaultArgs = ["--enable-automation"],
+            ViewportSize      = new() { Width = 1280, Height = 800 },
+        };
+        IBrowserContext ctx;
+        try
+        {
+            ctx = await pw.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
+        catch
+        {
+            launchOptions.Channel = null;
+            ctx = await pw.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+        }
+
+        await ApplyStealthInitScriptAsync(ctx);
 
         try
         {
@@ -1167,19 +1376,48 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
             var autoWait = Task.Run(async () =>
             {
-                var deadline = DateTime.UtcNow.AddSeconds(60);
+                var deadline = DateTime.UtcNow.AddSeconds(isWtrLabTarget ? 120 : 60);
                 while (DateTime.UtcNow < deadline && !cts.Token.IsCancellationRequested)
                 {
                     try
                     {
-                        string t = await page.TitleAsync();
-                        if (!CloudflareHelper.IsChallengeTitle(t))
+                        if (isWtrLabTarget)
                         {
-                            string html = await page.ContentAsync();
-                            if (!CloudflareHelper.IsChallenge(html))
+                            // WTR-LAB mounts its Turnstile card asynchronously via /api/reader/get
+                            // or on /en/profile/challenge, so only auto-finish once the chapter
+                            // body actually renders in English (or the challenge page redirects/clears).
+                            bool done = await page.EvaluateAsync<bool>(@"(isChapter) => {
+                                if (document.querySelector('.turnstile-challenge')) return false;
+                                if (isChapter) {
+                                    const lines = document.querySelectorAll('.chapter-body .wtr-line');
+                                    if (!lines || lines.length === 0) return false;
+                                    let text = '';
+                                    lines.forEach(el => { text += (el.innerText || ''); });
+                                    return text.trim().length > 50 && !/[\u4e00-\u9fff]/.test(text);
+                                }
+                                const hasWidget = !!document.querySelector('[name=""cf-turnstile-response""], [name=""g-recaptcha-response""], iframe[src*=""challenges.cloudflare.com""], iframe[src*=""recaptcha""]');
+                                if (hasWidget) return false;
+                                return !/\/challenge(?:[?#]|$)/i.test(window.location.pathname);
+                            }", isWtrLabChapter);
+
+                            if (done)
                             {
-                                Console.WriteLine($"\nPage loaded: {t}");
+                                string tWtr = await page.TitleAsync();
+                                Console.WriteLine($"\nPage loaded: {tWtr}");
                                 return;
+                            }
+                        }
+                        else
+                        {
+                            string t = await page.TitleAsync();
+                            if (!CloudflareHelper.IsChallengeTitle(t))
+                            {
+                                string html = await page.ContentAsync();
+                                if (!CloudflareHelper.IsChallenge(html))
+                                {
+                                    Console.WriteLine($"\nPage loaded: {t}");
+                                    return;
+                                }
                             }
                         }
                     }
@@ -1261,6 +1499,25 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         return $"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36";
     }
 
+    private static Task ApplyStealthInitScriptAsync(IBrowserContext ctx) =>
+        ctx.AddInitScriptAsync(@"
+            // Avoid overwriting native navigator.plugins or window.chrome when they already
+            // exist (Chromium with --disable-blink-features=AutomationControlled + no
+            // --enable-automation already exposes genuine values; synthetic overrides like a
+            // fake Native Client plugin trip Cloudflare Turnstile error 600010).
+            if (navigator.webdriver === true) {
+                try {
+                    Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false });
+                } catch {}
+            }
+            if (!window.chrome) {
+                window.chrome = { runtime: {} };
+            }
+            delete window.__playwright;
+            delete window.__pw_manual;
+            delete window.__selenium_unwrapped;
+        ");
+
     /// <summary>
     /// Closes and disposes active browser contexts so that external/interactive
     /// processes can access the browser-profile folder, and fresh cookies will be
@@ -1271,6 +1528,9 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         await _sem.WaitAsync();
         try
         {
+            // Reset headed escalation so the next fetch reads cookies saved to
+            // "browser-profile" by SolveInteractiveAsync instead of "browser-profile-headed".
+            _headedMode = false;
             await ResetBrowserContextCoreAsync();
         }
         finally
