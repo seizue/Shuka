@@ -14,7 +14,7 @@ namespace Shuka;
 /// survive between runs — after one successful --solve-cf the headless fetches
 /// work without retries.
 /// </summary>
-internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IAsyncDisposable
+internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudflareBypass, IAsyncDisposable
 {
     private const int MaxSharedPageUses = 100;
     private static readonly NoveldexAdapter SharedNoveldexAdapter = new();
@@ -165,6 +165,23 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, ICloudflareBypass, IA
         forceBypass
             ? FetchWithPlaywrightVerified(url, ct: ct, log: log ?? _defaultLog)
             : FetchAsync(url, ct: ct, log: log ?? _defaultLog);
+
+    /// <inheritdoc/>
+    public async Task<string> FetchPostAsync(string url, string body, string contentType,
+        Action<string>? log = null, CancellationToken ct = default)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        var uri = new Uri(url);
+        req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
+        req.Content = new StringContent(body, Encoding.UTF8, contentType);
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linked.CancelAfter(TimeSpan.FromSeconds(30));
+        using var resp = await _site.SendAsync(req, linked.Token);
+        resp.EnsureSuccessStatusCode();
+        byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
+        return Encoding.UTF8.GetString(rawBytes);
+    }
 
     // ICloudflareBypass — used by Shuka.Core's HttpFetcher on Android;
     // on Windows we call FetchWithPlaywrightVerified directly.

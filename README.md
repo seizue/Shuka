@@ -32,6 +32,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 | [52shuku.net](https://www.52shuku.net) | `https://www.52shuku.net/bl/09_b/bkd7d.html` |
 | [69shuba.com](https://www.69shuba.com/) | `https://www.69shuba.com/book/90417.htm` |
 | [czbooks.net](https://czbooks.net) | `https://czbooks.net/n/clgajm` |
+| [danmei.com](https://m.danmei.com) | `https://m.danmei.com/book/3000001002` |
 | [dmxs.org](https://www.dmxs.org) | `https://www.dmxs.org/gdjk/22982.html` |
 | [ishuku.net](https://ishuku.net) | `https://ishuku.net/books/jE2atSUSMoWh` |
 | [jpxs123.com](https://jpxs123.com) | `https://jpxs123.com/cyjk/11624.html` |

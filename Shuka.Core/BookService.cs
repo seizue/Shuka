@@ -31,7 +31,7 @@ public class BookService : IDisposable
     public string? LastOutputPath { get; private set; }
 
     public static readonly ISiteAdapter[] Adapters =
-        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter()];
+        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter()];
 
     /// <summary>Visible notice prepended to a chapter body whose translation failed, keeping the original text below.</summary>
     public const string TranslationUnavailableNotice = "[Translation unavailable — original text below]";
@@ -548,7 +548,7 @@ public class BookService : IDisposable
                 {
                     // Same 5× retry/backoff policy the download path uses, so a flaky
                     // connection does not lose the chapter on a single transient failure.
-                    string html = await FetchChapterHtmlAsync(chRef, urlIdx, book.Adapter.RequiresCfBypass, log, ct);
+                    string html = await FetchChapterHtmlAsync(book.Adapter, chRef, urlIdx, log, ct);
                     var paras = book.Adapter.ExtractChapterText(html);
                     rawChinese = string.Join("\n", paras);
                 }
@@ -745,7 +745,7 @@ public class BookService : IDisposable
             // fetch now when nothing was prefetched (e.g. the first chapter).
             string html = prefetch != null
                 ? await prefetch
-                : await FetchChapterHtmlAsync(ch, i, book.Adapter.RequiresCfBypass, log, ct);
+                : await FetchChapterHtmlAsync(book.Adapter, ch, i, log, ct);
             prefetch = null;
 
             // Start fetching the next not-yet-saved chapter now so its network round-trip
@@ -754,7 +754,7 @@ public class BookService : IDisposable
             while (nextToFetch < total && IsSavedChapter(saved[nextToFetch])) nextToFetch++;
             if (nextToFetch < total)
             {
-                prefetch = FetchChapterHtmlAsync(chapterList[nextToFetch], nextToFetch, book.Adapter.RequiresCfBypass, log, ct);
+                prefetch = FetchChapterHtmlAsync(book.Adapter, chapterList[nextToFetch], nextToFetch, log, ct);
                 Observe(prefetch);
             }
 
@@ -949,14 +949,19 @@ public class BookService : IDisposable
     /// <see cref="DownloadChapters"/>.
     /// </summary>
     private async Task<string> FetchChapterHtmlAsync(
-        ChapterRef ch, int index, bool forceBypass, Action<string>? log, CancellationToken ct)
+        ISiteAdapter adapter, ChapterRef ch, int index, Action<string>? log, CancellationToken ct)
     {
+        bool forceBypass = adapter.RequiresCfBypass;
         string html = "";
         for (int fetchAttempt = 1; fetchAttempt <= 5; fetchAttempt++)
         {
             try
             {
-                html = await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: forceBypass);
+                // Adapters whose chapter text is only reachable through a JSON API (e.g.
+                // danmei.com) supply the raw body here; everything else falls back to the
+                // default GET of the chapter URL.
+                string? body = await adapter.FetchChapterBodyAsync(_fetcher, ch, log, ct);
+                html = body ?? await _fetcher.FetchAsync(ch.Url, log: log, ct: ct, forceBypass: forceBypass);
                 break;
             }
             catch (OperationCanceledException) { throw; }

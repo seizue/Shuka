@@ -24,6 +24,7 @@ public class ReadmeExampleUrlsLiveTests
         yield return new object[] { "52shuku.net", "https://www.52shuku.net/bl/09_b/bkd7d.html" };
         yield return new object[] { "69shuba.com", "https://www.69shuba.com/book/90417.htm" };
         yield return new object[] { "czbooks.net", "https://czbooks.net/n/clgajm" };
+        yield return new object[] { "danmei.com", "https://m.danmei.com/book/3000001002" };
         yield return new object[] { "dmxs.org", "https://www.dmxs.org/gdjk/22982.html" };
         yield return new object[] { "ishuku.net", "https://ishuku.net/books/jE2atSUSMoWh" };
         yield return new object[] { "jpxs123.com", "https://jpxs123.com/cyjk/11624.html" };

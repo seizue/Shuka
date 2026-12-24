@@ -15,6 +15,7 @@ internal static class SettingsScreens
     [
         ("52shuku.net",         "https://www.52shuku.net/bl/09_b/bkd7d.html",           ""),
         ("czbooks.net",         "https://czbooks.net/n/clgajm",                         "[yellow]CF bypass[/]"),
+        ("danmei.com",          "https://m.danmei.com/book/3000001002",                 ""),
         ("dmxs.org",            "https://www.dmxs.org/GLBH/1840.html",                  ""),
         ("69shuba.com",         "https://www.69shuba.com/book/90488.htm",               "[yellow]CF bypass[/]"),
         ("quanben.io",          "https://www.quanben.io/n/aoshidanshen/list.html",      ""),

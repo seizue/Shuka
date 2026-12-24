@@ -15,6 +15,15 @@ public interface ISiteAdapter
     /// </summary>
     bool StopOnFirstLockedChapter => false;
     List<ChapterRef> ParseChapterList(string html, string listUrl) => [];
+
+    /// <summary>
+    /// Optional: return a chapter's raw body directly, bypassing the default GET of
+    /// <see cref="ChapterRef.Url"/>. Return <see langword="null"/> to use the default GET.
+    /// Adapters whose chapter text is only reachable through a JSON API (e.g. danmei.com)
+    /// override this and return the raw JSON response for <see cref="ExtractChapterText"/>.
+    /// </summary>
+    Task<string?> FetchChapterBodyAsync(IBrowserFetcher fetcher, ChapterRef chapter,
+        Action<string>? log, CancellationToken ct) => Task.FromResult<string?>(null);
 }
 
 // Parsed index result from an adapter

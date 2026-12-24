@@ -7,7 +7,7 @@ namespace Shuka.Core;
 /// On Android, inject a ICloudflareBypass implementation to handle CF challenges
 /// via a WebView instead of Playwright.
 /// </summary>
-public class HttpFetcher : IBrowserFetcher, IDisposable
+public class HttpFetcher : IBrowserFetcher, IPostFetcher, IDisposable
 {
     private readonly HttpClient _site;
     private readonly ICloudflareBypass? _cfBypass;
@@ -254,6 +254,55 @@ public class HttpFetcher : IBrowserFetcher, IDisposable
         }
 
         throw new Exception($"FetchPost failed: {url} — {last?.Message}");
+    }
+
+    /// <summary>
+    /// Sends an HTTP POST with a raw body (e.g. a JSON API call) and returns the response decoded
+    /// as UTF-8. Used by adapters whose chapter text is only reachable through a JSON API.
+    /// </summary>
+    public async Task<string> FetchPostAsync(string url, string body, string contentType,
+        Action<string>? log = null, CancellationToken ct = default)
+    {
+        int delay = 500;
+        Exception? last = null;
+
+        for (int i = 0; i <= 3; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Post, url);
+                var uri = new Uri(url);
+                req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
+                req.Content = new StringContent(body, Encoding.UTF8, contentType);
+
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                linked.CancelAfter(TimeSpan.FromSeconds(15));
+                using var resp = await _site.SendAsync(req, linked.Token);
+
+                bool isCf = resp.Headers.Contains("cf-ray") ||
+                            resp.Headers.Server.ToString().Contains("cloudflare", StringComparison.OrdinalIgnoreCase);
+                if (((int)resp.StatusCode is 403 or 503) && (isCf || IsCfProtectedSite(url)))
+                    throw new CloudflareExpiredException(uri.Host, url, false);
+
+                resp.EnsureSuccessStatusCode();
+                byte[] rawBytes = await resp.Content.ReadAsByteArrayAsync(linked.Token);
+                return Encoding.UTF8.GetString(rawBytes);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (CloudflareExpiredException) { throw; }
+            catch (Exception ex)
+            {
+                last = ex;
+                if (i < 3)
+                {
+                    await Task.Delay(delay, ct);
+                    delay = Math.Min(delay * 2, 8000);
+                }
+            }
+        }
+
+        throw new Exception($"FetchPostAsync failed: {url} — {last?.Message}");
     }
 
     private async Task<string> FetchWithBypassAsync(string url, CancellationToken ct)
