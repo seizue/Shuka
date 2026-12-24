@@ -42,6 +42,17 @@ public class WindowsBugFixRegressionTests
         Assert.Equal(expected, CloudflareHelper.IsChallengeTitle(title));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("https://www.xbanxia.cc/books/108684.html", false)]
+    [InlineData("https://www.xbanxia.cc/books/108684.html?__cf_chl_rt_tk=CimB4pRfbPcLqTYDJRfFa1Jh", true)]
+    [InlineData("https://example.com/?__cf_chl_f_tk=abc", true)]
+    public void CloudflareHelper_IsChallengeInFlightUrl_DetectsChallengeRedirect(string? url, bool expected)
+    {
+        Assert.Equal(expected, CloudflareHelper.IsChallengeInFlightUrl(url));
+    }
+
     [Fact]
     public void Tui_ReloadsTranslatorEnginesAfterSettingsMenu()
     {
@@ -89,6 +100,21 @@ public class WindowsBugFixRegressionTests
         Assert.Contains("CloudflareHelper.IsChallenge(latin1Pre)", src);
         Assert.Contains("HttpStatusCode.NotFound or HttpStatusCode.Gone", src);
         Assert.Contains("catch (CloudflareExpiredException)", src);
+    }
+
+    [Fact]
+    public void PlaywrightFetcher_HeadedEscalation_DoesNotReuseTheLockedHeadlessProfile()
+    {
+        string src = Read("Shuka.Windows/PlaywrightFetcher.cs");
+
+        // Escalating from headless closes the context and relaunches immediately; reusing the same
+        // persistent profile makes the headed launch fail with "Opening in existing browser
+        // session", so the visible browser never becomes controllable and the challenge never
+        // clears (xbanxia.cc stayed stuck). The headed session must use its own profile directory,
+        // and a locked profile must be retried instead of failing the fetch.
+        Assert.Contains("_headedMode ? \"browser-profile-headed\" : \"browser-profile\"", src);
+        Assert.Contains("IsProfileLockedException", src);
+        Assert.Contains("CloudflareHelper.IsChallengeInFlightUrl", src);
     }
 
     [Fact]

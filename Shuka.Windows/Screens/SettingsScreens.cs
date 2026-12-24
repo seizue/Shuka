@@ -29,6 +29,7 @@ internal static class SettingsScreens
         ("fushuw.org",          "https://m.fushuw.org/chuanyuechongsheng/41341.html",   ""),
         ("jpxs123.com",         "https://jpxs123.com/cyjk/11624.html",                  ""),
         ("uukanshu.cc",         "https://uukanshu.cc/book/27853/",                      ""),
+        ("xbanxia.cc",          "https://www.xbanxia.cc/books/108684.html",             "[yellow]CF bypass[/]"),
     ];
 
     // ── Fix Cloudflare ────────────────────────────────────────────────────────

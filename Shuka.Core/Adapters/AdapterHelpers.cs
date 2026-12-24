@@ -85,6 +85,75 @@ internal static class AdapterHelpers
     }
 
     /// <summary>
+    /// Returns <paramref name="html"/> with every balanced element whose opening tag matches
+    /// <paramref name="openTagPattern"/> removed (including its content). Used to strip injected
+    /// ad containers (for example <c>&lt;div id="bn-0"&gt;…&lt;/div&gt;</c>) which would otherwise
+    /// leave the surrounding element div-unbalanced and leak their copy into the extracted text.
+    /// </summary>
+    public static string RemoveBalancedTags(string html, string openTagPattern, string tagName)
+    {
+        var openRe = new Regex(openTagPattern, RegexOptions.IgnoreCase, RegexTimeout);
+        var tagRe = new Regex($@"<(/?){Regex.Escape(tagName)}\b([^>]*)>", RegexOptions.IgnoreCase, RegexTimeout);
+
+        var spans = new List<(int Start, int End)>();
+        int searchFrom = 0;
+        while (searchFrom < html.Length)
+        {
+            var openMatch = openRe.Match(html, searchFrom);
+            if (!openMatch.Success) break;
+
+            if (openMatch.Value.TrimEnd().EndsWith("/>", StringComparison.Ordinal))
+            {
+                searchFrom = openMatch.Index + openMatch.Length;
+                continue;
+            }
+
+            int contentStart = openMatch.Index + openMatch.Length;
+            int depth = 1;
+            int closeEnd = -1;
+
+            for (var tm = tagRe.Match(html, contentStart); tm.Success; tm = tm.NextMatch())
+            {
+                if (tm.Groups[1].Length == 0)
+                {
+                    if (!tm.Groups[2].Value.TrimEnd().EndsWith('/'))
+                        depth++;
+                }
+                else
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        closeEnd = tm.Index + tm.Length;
+                        break;
+                    }
+                }
+            }
+
+            if (closeEnd < 0)
+            {
+                searchFrom = contentStart;
+                continue;
+            }
+
+            spans.Add((openMatch.Index, closeEnd));
+            searchFrom = closeEnd;
+        }
+
+        if (spans.Count == 0) return html;
+
+        var sb = new StringBuilder(html.Length);
+        int pos = 0;
+        foreach (var (start, end) in spans)
+        {
+            sb.Append(html, pos, start - pos);
+            pos = end;
+        }
+        sb.Append(html, pos, html.Length - pos);
+        return sb.ToString();
+    }
+
+    /// <summary>
     /// Extracts the balanced inner HTML of the first element whose opening tag matches
     /// <paramref name="openTagPattern"/> (for example, a &lt;div&gt; or &lt;li&gt;),
     /// properly tracking nested elements of the same <paramref name="tagName"/>.

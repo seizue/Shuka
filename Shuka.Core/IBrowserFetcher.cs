@@ -24,3 +24,23 @@ public interface IPostFetcher
     Task<string> FetchPostAsync(string url, string body, string contentType,
         Action<string>? log = null, CancellationToken ct = default);
 }
+
+/// <summary>
+/// Optional capability for fetchers that can retrieve raw binary content through the same browser
+/// session used for Cloudflare-protected pages. Some cover CDNs (e.g. image.xbanxia.cc) reject a
+/// plain <see cref="System.Net.Http.HttpClient"/> with 403 even with the correct Referer, but
+/// answer normally when the request shares the browser's Cloudflare clearance cookies — so the
+/// cover must be fetched from inside the bypassed browser context.
+/// Callers probe for it with <c>is IBinaryFetcher</c> so plain-HTTP test fakes that only
+/// implement <see cref="IBrowserFetcher"/> keep compiling.
+/// </summary>
+public interface IBinaryFetcher
+{
+    /// <summary>
+    /// Fetches <paramref name="url"/> and returns the raw response bytes, or <c>null</c> when the
+    /// request fails or the content is not retrievable. <paramref name="referer"/> is sent as the
+    /// Referer header when supplied (CDN hotlink checks).
+    /// </summary>
+    Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,
+        Action<string>? log = null, CancellationToken ct = default);
+}

@@ -27,6 +27,7 @@ public class DiscoverService : IDisposable
         new JpxsBrowse(),
         new UukanshuBrowse(),
         new DanmeiBrowse(),
+        new XbanxiaBrowse(),
     ];
 
     public DiscoverService(ICloudflareBypass? cfBypass = null)

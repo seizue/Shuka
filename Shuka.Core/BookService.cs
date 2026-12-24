@@ -31,7 +31,7 @@ public class BookService : IDisposable
     public string? LastOutputPath { get; private set; }
 
     public static readonly ISiteAdapter[] Adapters =
-        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter()];
+        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter(), new XbanxiaAdapter()];
 
     /// <summary>Visible notice prepended to a chapter body whose translation failed, keeping the original text below.</summary>
     public const string TranslationUnavailableNotice = "[Translation unavailable — original text below]";
@@ -1091,10 +1091,48 @@ public class BookService : IDisposable
         }
         catch { /* malformed URL — skip Referer */ }
 
-        // Use _coverClient (isolated from the translator's _gtClient) so concurrent
-        // Google/Bing translation requests and their own per-request CTSes cannot
-        // interfere with the cover fetch or cause its linked token to be cancelled.
-        // Up to 3 attempts — covers transient CDN hiccups on long (140+ chapter) runs.
+        // Fast path: plain HTTP on the isolated _coverClient. Serves ordinary CDNs.
+        byte[]? fromHttp = await FetchCoverOverHttpAsync(cleanUrl, referer, log, ct);
+        if (fromHttp is not null)
+            return (fromHttp, DetectImageMime(fromHttp));
+
+        // Cloudflare-fronted cover CDNs (e.g. image.xbanxia.cc) answer a plain HttpClient with 403
+        // even with the correct Referer, but serve the image when the request shares the browser
+        // session's Cloudflare clearance cookies. Fall back to the bypass browser when available.
+        if (_fetcher is IBinaryFetcher binaryFetcher)
+        {
+            try
+            {
+                byte[]? fromBrowser = await binaryFetcher.FetchBinaryAsync(cleanUrl, referer, log, ct);
+                if (fromBrowser is not null)
+                {
+                    log?.Invoke($"Cover OK via browser bypass ({fromBrowser.Length / 1024}KB)");
+                    return (fromBrowser, DetectImageMime(fromBrowser));
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // user cancelled — propagate
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke($"[Cover browser bypass failed: {ex.Message}]");
+            }
+        }
+
+        log?.Invoke("Cover failed (using generated cover)");
+        return (null, "image/jpeg");
+    }
+
+    /// <summary>
+    /// Downloads the cover over plain HTTP using the isolated <c>_coverClient</c>, retrying up to
+    /// three times to ride out transient CDN hiccups on long (140+ chapter) runs. Returns
+    /// <c>null</c> when every attempt fails, so the caller can try the browser bypass for a
+    /// Cloudflare-protected cover host.
+    /// </summary>
+    private async Task<byte[]?> FetchCoverOverHttpAsync(
+        string url, string? referer, Action<string>? log, CancellationToken ct)
+    {
         for (int attempt = 1; attempt <= 3; attempt++)
         {
             ct.ThrowIfCancellationRequested();
@@ -1103,7 +1141,7 @@ public class BookService : IDisposable
                 using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 cts.CancelAfter(TimeSpan.FromSeconds(30));
 
-                using var req = new HttpRequestMessage(HttpMethod.Get, cleanUrl);
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 if (referer != null)
                 {
                     try { req.Headers.Add("Referer", referer); } catch { }
@@ -1112,22 +1150,11 @@ public class BookService : IDisposable
                 using var resp = await _coverClient.SendAsync(req, cts.Token);
                 resp.EnsureSuccessStatusCode();
                 byte[] bytes = await resp.Content.ReadAsByteArrayAsync(cts.Token);
+                if (bytes.Length == 0) return null;
 
-                // Detect MIME from magic bytes — do not trust URL extension for PHP/CDN
-                // script URLs (e.g. authorimagespace.php returns a JPEG despite .php ext).
-                string mime = "image/jpeg";
-                if (bytes.Length >= 4)
-                {
-                    if      (bytes[0] == 0x89 && bytes[1] == 0x50) mime = "image/png";
-                    else if (bytes[0] == 0xFF && bytes[1] == 0xD8) mime = "image/jpeg";
-                    else if (bytes[0] == 0x47 && bytes[1] == 0x49) mime = "image/gif";
-                    else if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46) mime = "image/webp"; // RIFF
-                    else if (bytes.Length >= 12 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) mime = "image/avif";
-                }
-
-                if (attempt > 1) log?.Invoke($"Cover OK on attempt {attempt} ({bytes.Length / 1024}KB, {mime})");
-                else log?.Invoke($"Cover OK ({bytes.Length / 1024}KB, {mime})");
-                return (bytes, mime);
+                if (attempt > 1) log?.Invoke($"Cover OK on attempt {attempt} ({bytes.Length / 1024}KB)");
+                else log?.Invoke($"Cover OK ({bytes.Length / 1024}KB)");
+                return bytes;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1140,12 +1167,30 @@ public class BookService : IDisposable
             }
             catch (Exception ex)
             {
-                log?.Invoke($"Cover failed after 3 attempts: {ex.Message} (using generated cover)");
-                return (null, "image/jpeg");
+                log?.Invoke($"Cover HTTP failed after 3 attempts: {ex.Message}");
+                return null;
             }
         }
 
-        return (null, "image/jpeg"); // unreachable but satisfies compiler
+        return null; // unreachable but satisfies compiler
+    }
+
+    /// <summary>
+    /// Detects an image MIME type from its magic bytes (defaults to JPEG). The URL extension is
+    /// not trusted because some CDNs serve images from extension-less/PHP script URLs.
+    /// </summary>
+    private static string DetectImageMime(byte[] bytes)
+    {
+        string mime = "image/jpeg";
+        if (bytes.Length >= 4)
+        {
+            if      (bytes[0] == 0x89 && bytes[1] == 0x50) mime = "image/png";
+            else if (bytes[0] == 0xFF && bytes[1] == 0xD8) mime = "image/jpeg";
+            else if (bytes[0] == 0x47 && bytes[1] == 0x49) mime = "image/gif";
+            else if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46) mime = "image/webp"; // RIFF
+            else if (bytes.Length >= 12 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70) mime = "image/avif";
+        }
+        return mime;
     }
 
     public async Task DownloadCoverAsync(string? coverUrl, Action<string>? log = null, CancellationToken ct = default)

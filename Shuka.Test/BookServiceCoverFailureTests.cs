@@ -26,6 +26,25 @@ public class BookServiceCoverFailureTests
             Task.FromResult("第1章正文内容");
     }
 
+    /// <summary>Fetcher that can also return raw bytes, like the Windows Playwright fetcher.</summary>
+    private sealed class BypassFetcher : IBrowserFetcher, IBinaryFetcher
+    {
+        private readonly byte[] _cover;
+        public string? BinaryUrl { get; private set; }
+        public BypassFetcher(byte[] cover) => _cover = cover;
+
+        public Task<string> FetchAsync(string url, Action<string>? log = null,
+            CancellationToken ct = default, bool forceBypass = false) =>
+            Task.FromResult("第1章正文内容");
+
+        public Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,
+            Action<string>? log = null, CancellationToken ct = default)
+        {
+            BinaryUrl = url;
+            return Task.FromResult<byte[]?>(_cover);
+        }
+    }
+
     private sealed class FakeTranslator : ITextTranslator
     {
         public Task<string> Translate(string text, Action<string>? log = null,
@@ -60,5 +79,23 @@ public class BookServiceCoverFailureTests
         {
             if (File.Exists(outPath)) File.Delete(outPath);
         }
+    }
+
+    [Fact]
+    public async Task DownloadCover_PlainHttpFails_FallsBackToBrowserBypass()
+    {
+        // JPEG magic bytes so the fallback bytes are recognised as image/jpeg.
+        byte[] cover = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        var fetcher = new BypassFetcher(cover);
+        using var service = new BookService(fetcher, new FakeTranslator());
+
+        // A cover URL the plain HttpClient cannot use (Cloudflare-fronted CDNs like
+        // image.xbanxia.cc behave the same via 403). Every HTTP attempt fails, so the
+        // browser-bypass fallback must run and supply the cover bytes.
+        await service.DownloadCoverAsync("http://[bad");
+
+        Assert.Equal(cover, service.LastCoverBytes);
+        Assert.Equal("image/jpeg", service.LastCoverMime);
+        Assert.Equal("http://[bad", fetcher.BinaryUrl);
     }
 }

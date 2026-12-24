@@ -77,5 +77,14 @@ public static class CloudflareHelper
                title.Contains("请稍候", StringComparison.Ordinal) ||
                title.Contains("验证", StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Checks whether a URL still carries Cloudflare's challenge-runtime marker. While a challenge
+    /// is in flight Cloudflare appends <c>__cf_chl_rt_tk</c> (and other <c>__cf_chl_*</c>
+    /// parameters), and the stub it serves can already carry the target document's own title — so
+    /// the page title alone is not a reliable signal that the challenge has cleared.
+    /// </summary>
+    public static bool IsChallengeInFlightUrl(string? url) =>
+        !string.IsNullOrEmpty(url) && url.Contains("__cf_chl_", StringComparison.OrdinalIgnoreCase);
 }
 

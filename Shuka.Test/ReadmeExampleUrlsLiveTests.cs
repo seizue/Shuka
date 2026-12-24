@@ -12,7 +12,7 @@ namespace Shuka.Test;
 /// <c>dotnet test</c> run stays offline and deterministic. The routing case is always offline.
 ///
 /// Sites whose adapter sets <see cref="ISiteAdapter.RequiresCfBypass"/> (69shuba, czbooks,
-/// shubaow, yamibo, uukanshu) cannot be fetched by the plain <see cref="HttpFetcher"/> and
+/// shubaow, yamibo, uukanshu, xbanxia) cannot be fetched by the plain <see cref="HttpFetcher"/> and
 /// require the Windows Playwright bypass; they assert adapter routing only.
 /// </summary>
 [Trait("Category", "Live")]
@@ -33,6 +33,7 @@ public class ReadmeExampleUrlsLiveTests
         yield return new object[] { "shubaow.net", "https://www.shubaow.net/book/1669.html" };
         yield return new object[] { "sto9.com", "https://sto9.com/book/12058.html" };
         yield return new object[] { "uukanshu.cc", "https://uukanshu.cc/book/27853/" };
+        yield return new object[] { "xbanxia.cc", "https://www.xbanxia.cc/books/108684.html" };
         yield return new object[] { "yamibo.com", "https://www.yamibo.com/novel/267137" };
         yield return new object[] { "zhenhunxiaoshuo.com", "https://www.zhenhunxiaoshuo.com/linshilanggu/" };
     }
@@ -110,6 +111,7 @@ public class ReadmeExampleUrlsLiveTests
     [InlineData("https://www.shubaow.net/book/1669.html")]
     [InlineData("https://uukanshu.cc/book/27853/")]
     [InlineData("https://www.yamibo.com/novel/267137")]
+    [InlineData("https://www.xbanxia.cc/books/108684.html")]
     public void CfProtectedExampleUrl_RequiresBypass(string url)
     {
         Assert.True(BookService.DetectAdapter(url).RequiresCfBypass,

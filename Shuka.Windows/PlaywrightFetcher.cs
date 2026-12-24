@@ -14,9 +14,16 @@ namespace Shuka;
 /// survive between runs — after one successful --solve-cf the headless fetches
 /// work without retries.
 /// </summary>
-internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudflareBypass, IAsyncDisposable
+internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudflareBypass, IBinaryFetcher, IAsyncDisposable
 {
     private const int MaxSharedPageUses = 100;
+
+    // How long to wait for a Cloudflare challenge to clear in headless mode before escalating to a
+    // visible browser. Headless Chromium clears a lightweight JS challenge in a few seconds; a
+    // managed challenge that is still up after this long never clears headlessly (e.g. xbanxia.cc),
+    // so a visible browser is required.
+    private static readonly TimeSpan HeadlessChallengeTimeout = TimeSpan.FromSeconds(15);
+    private const int HeadedChallengeTimeoutSeconds = 40;
     private static readonly NoveldexAdapter SharedNoveldexAdapter = new();
     private static readonly Regex ShubaCatalogUrlRegex = new(
         @"/book/\d+/?$", RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
@@ -31,6 +38,11 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     private int _sharedPageUses;
     private IBrowserContext? _noveldexContext;  // visible (non-headless) context for noveldex
     private IPage? _noveldexWarmPage;           // kept open to maintain session activity
+
+    // Set once a headless fetch is stuck on a Cloudflare challenge that only clears in a visible
+    // browser (e.g. xbanxia.cc's managed challenge). From then on the shared context is launched
+    // non-headless so every later fetch and the cover download reuse the same cleared session.
+    private bool _headedMode;
 
     public PlaywrightFetcher(HttpClient siteClient, Action<string>? defaultLog = null)
     {
@@ -188,6 +200,53 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     Task<string> ICloudflareBypass.FetchAsync(string url, CancellationToken ct) =>
         FetchWithPlaywrightVerified(url, ct: ct, log: _defaultLog);
 
+    // ── IBinaryFetcher — raw bytes through the cleared browser session ────────
+
+    /// <inheritdoc/>
+    public async Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,
+        Action<string>? log = null, CancellationToken ct = default)
+    {
+        await _sem.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await EnsureBrowserAsync(log ?? _defaultLog);
+
+            var ctx = _context;
+            if (ctx == null) return null;
+
+            // BrowserContext.APIRequest shares the context's cookie jar, so a CF-protected cover
+            // host such as image.xbanxia.cc is served once the context holds the site's clearance.
+            var headers = new Dictionary<string, string>();
+            if (!string.IsNullOrEmpty(referer)) headers["Referer"] = referer;
+
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+            var resp = await ctx.APIRequest.GetAsync(url, new APIRequestContextOptions
+            {
+                Headers = headers,
+                Timeout = 30000,
+                FailOnStatusCode = false,
+            }).WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            if (!resp.Ok) return null;
+            byte[] body = await resp.BodyAsync().ConfigureAwait(false);
+            return body.Length > 0 ? body : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            _sem.Release();
+        }
+    }
+
     // ── Playwright verified fetch ─────────────────────────────────────────────
 
     private async Task<string> FetchWithPlaywrightVerified(
@@ -251,21 +310,25 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             return html;
         }
 
-        await EnsureBrowserAsync(log);
-
-        // Non-noveldex sites reuse a persistent page inside the headless context (rotated
+        // Non-noveldex sites reuse a persistent page inside the shared context (rotated
         // periodically) to avoid per-chapter tab creation overhead and unconditional sleeps.
         for (int browserAttempt = 0; browserAttempt < 2; browserAttempt++)
         {
+            await EnsureBrowserAsync(log);
             try
             {
                 var page = await GetOrCreateSharedPageAsync(ct);
                 ct.ThrowIfCancellationRequested();
                 await page.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
 
-                // Wait for CF/bot challenges to clear
-                var deadline = DateTime.UtcNow.AddSeconds(40);
+                // Wait for CF/bot challenges to clear. Headless gets a short deadline: a challenge
+                // still up after it never clears without a visible browser (see below), so there is
+                // nothing to gain from waiting the full window.
+                var deadline = _headedMode
+                    ? DateTime.UtcNow.AddSeconds(HeadedChallengeTimeoutSeconds)
+                    : DateTime.UtcNow.Add(HeadlessChallengeTimeout);
                 bool loggedWait = false;
+                bool cleared = false;
                 while (DateTime.UtcNow < deadline)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -273,8 +336,15 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                     try { t = await page.TitleAsync(); }
                     catch (PlaywrightException) { /* page redirecting */ }
 
-                    if (t != null && !CloudflareHelper.IsChallengeTitle(t))
+                    // The <title> flips to the target page's own title while a challenge is still in
+                    // flight (the response is a truncated stub carrying the real title), so also
+                    // require that the challenge redirect parameter is gone before calling it clear.
+                    if (t != null && !CloudflareHelper.IsChallengeTitle(t) &&
+                        !CloudflareHelper.IsChallengeInFlightUrl(page.Url))
+                    {
+                        cleared = true;
                         break;
+                    }
 
                     if (!loggedWait)
                     {
@@ -285,6 +355,19 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                 }
 
                 ct.ThrowIfCancellationRequested();
+
+                // Headless could not clear the challenge: escalate to a visible browser for the
+                // rest of the session and retry. Some managed challenges (e.g. xbanxia.cc) never
+                // clear headlessly, and clearance obtained while visible is not accepted headless,
+                // so the whole session must stay visible once escalated.
+                if (!cleared && !_headedMode && browserAttempt == 0)
+                {
+                    log?.Invoke("[cloudflare] Headless challenge did not clear — retrying with a visible browser...");
+                    _headedMode = true;
+                    await DiscardSharedPageAsync();
+                    await ResetBrowserContextCoreAsync();
+                    continue;
+                }
 
                 // If we waited through a CF challenge interstitial, give the post-challenge
                 // target document a moment to settle after redirecting.
@@ -365,6 +448,11 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         ex.Message.Contains("closed", StringComparison.OrdinalIgnoreCase) ||
         ex.Message.Contains("Target", StringComparison.OrdinalIgnoreCase) ||
         ex.Message.Contains("disposed", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsProfileLockedException(PlaywrightException ex) =>
+        ex.Message.Contains("already in use", StringComparison.OrdinalIgnoreCase) ||
+        ex.Message.Contains("existing browser session", StringComparison.OrdinalIgnoreCase) ||
+        ex.Message.Contains("SingletonLock", StringComparison.OrdinalIgnoreCase);
 
     private async Task<string> FetchWithNoveldexStrategy(
         string url, IBrowserContext ctx, CancellationToken ct, bool useHeadless, Action<string>? log = null)
@@ -833,18 +921,27 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             _noveldexContext = null;
         }
 
-        log?.Invoke("[cloudflare] Starting headless browser...");
+        log?.Invoke(_headedMode
+            ? "[cloudflare] Starting visible browser..."
+            : "[cloudflare] Starting headless browser...");
         await EnsurePlaywrightAsync(log);
 
+        // Headed (Cloudflare-solving) sessions use their own profile directory. Escalating from
+        // headless closes the headless context and relaunches immediately, but Chromium has not
+        // yet released the profile lock, so reusing "browser-profile" makes the new launch fail
+        // with "Opening in existing browser session" — the visible browser never becomes
+        // controllable and the challenge is never solved. A dedicated profile sidesteps the lock
+        // entirely (the same reason noveldex keeps browser-profile-noveldex).
+        string profileName = _headedMode ? "browser-profile-headed" : "browser-profile";
         string userDataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Shuka", "browser-profile");
+            "Shuka", profileName);
         Directory.CreateDirectory(userDataDir);
 
         string userAgent = BuildMatchingUserAgent(_playwright!.Chromium.ExecutablePath);
         var launchOptions = new BrowserTypeLaunchPersistentContextOptions
         {
-            Headless = true,
+            Headless = !_headedMode,
             Channel  = "chromium",
             Args     = BrowserLaunchSecurity.DefaultArgs,
             UserAgent         = userAgent,
@@ -858,6 +955,27 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             try
             {
                 ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+            }
+            catch (PlaywrightException ex) when (IsProfileLockedException(ex))
+            {
+                // The profile directory is still held by a Chromium that has not released it yet
+                // (e.g. a context we just closed). Give it a moment and retry the same directory so
+                // any cleared Cloudflare cookies stay in this profile; if it is still locked, fall
+                // back to an alternate directory instead of failing the whole fetch.
+                log?.Invoke("[cloudflare] Browser profile is locked — retrying...");
+                await Task.Delay(1500);
+                try
+                {
+                    ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+                }
+                catch (PlaywrightException ex2) when (IsProfileLockedException(ex2))
+                {
+                    userDataDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Shuka", profileName + "-alt");
+                    Directory.CreateDirectory(userDataDir);
+                    ctx = await _playwright.Chromium.LaunchPersistentContextAsync(userDataDir, launchOptions);
+                }
             }
             catch
             {
