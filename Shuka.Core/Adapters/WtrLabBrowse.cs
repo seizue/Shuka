@@ -7,8 +7,9 @@ namespace Shuka.Core.Adapters;
 /// Browse/discover support for wtr-lab.com.
 ///
 /// Listings come directly from Next.js <c>__NEXT_DATA__</c> SSR payloads over plain HTTP:
-///   All:     https://wtr-lab.com/en/novel-list?page={page}          (<c>pageProps.series</c>)
-///   Popular: https://wtr-lab.com/en/ranking/all_time?page={page}    (<c>pageProps.list</c>)
+///   All:     https://wtr-lab.com/en/novel-list?page={page}               (<c>pageProps.series</c>)
+///   Popular: https://wtr-lab.com/en/ranking/all_time?page={page}         (<c>pageProps.list</c>)
+///   Genre:   https://wtr-lab.com/en/novel-list?genre={id}&amp;page={page} (<c>pageProps.series</c>)
 /// Search posts JSON <c>{"text":"..."}</c> to <c>https://wtr-lab.com/api/search</c>.
 /// </summary>
 public class WtrLabBrowse : IBrowsableAdapter
@@ -29,7 +30,52 @@ public class WtrLabBrowse : IBrowsableAdapter
     [
         new("All",     page => page <= 1 ? $"{Host}/en/novel-list" : $"{Host}/en/novel-list?page={page}"),
         new("Popular", page => page <= 1 ? $"{Host}/en/ranking/all_time" : $"{Host}/en/ranking/all_time?page={page}"),
+        GenreFilter("Action",        1),
+        GenreFilter("Adult",         2),
+        GenreFilter("Adventure",     3),
+        GenreFilter("Comedy",        4),
+        GenreFilter("Drama",         5),
+        GenreFilter("Ecchi",         6),
+        GenreFilter("Erciyuan",      7),
+        GenreFilter("Fan-Fiction",   8),
+        GenreFilter("Fantasy",       9),
+        GenreFilter("Game",          10),
+        GenreFilter("Gender Bender", 11),
+        GenreFilter("Harem",         12),
+        GenreFilter("Historical",    13),
+        GenreFilter("Horror",        14),
+        GenreFilter("Josei",         15),
+        GenreFilter("Martial Arts",  16),
+        GenreFilter("Mature",        17),
+        GenreFilter("Mecha",         18),
+        GenreFilter("Military",      19),
+        GenreFilter("Mystery",       20),
+        GenreFilter("Psychological", 21),
+        GenreFilter("Romance",       22),
+        GenreFilter("School Life",   23),
+        GenreFilter("Sci-Fi",        24),
+        GenreFilter("Seinen",        25),
+        GenreFilter("Shoujo",        26),
+        GenreFilter("Shoujo Ai",     27),
+        GenreFilter("Shounen",       28),
+        GenreFilter("Shounen Ai",    29),
+        GenreFilter("Slice of Life", 30),
+        GenreFilter("Smut",          31),
+        GenreFilter("Sports",        32),
+        GenreFilter("Supernatural",  33),
+        GenreFilter("Tragedy",       34),
+        GenreFilter("Urban Life",    35),
+        GenreFilter("Wuxia",         36),
+        GenreFilter("Xianxia",       37),
+        GenreFilter("Xuanhuan",      38),
+        GenreFilter("Yaoi",          39),
+        GenreFilter("Yuri",          40),
     ];
+
+    private static SourceFilter GenreFilter(string name, int genreId) =>
+        new(name, page => page <= 1
+            ? $"{Host}/en/novel-list?genre={genreId}"
+            : $"{Host}/en/novel-list?genre={genreId}&page={page}");
 
     public string GetRecentUrl(int page = 1) =>
         page <= 1 ? $"{Host}/en/novel-list" : $"{Host}/en/novel-list?page={page}";

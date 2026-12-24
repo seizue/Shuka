@@ -210,19 +210,52 @@ public class WtrLabAdapterTests
     // ---- WtrLabBrowse --------------------------------------------------------------------
 
     [Fact]
-    public void BrowseFilters_ExposeAllAndPopularUrls()
+    public void BrowseFilters_ExposeAllPopularAndGenreUrls()
     {
         var browse = new WtrLabBrowse();
 
         Assert.NotNull(browse.Filters);
-        Assert.Equal(2, browse.Filters!.Count);
+        Assert.Equal(42, browse.Filters!.Count);
         Assert.Equal("All", browse.Filters[0].Name);
         Assert.Equal("Popular", browse.Filters[1].Name);
+        Assert.Equal("Action", browse.Filters[2].Name);
+        Assert.Equal("Fantasy", browse.Filters[10].Name);
+        Assert.Equal("Yuri", browse.Filters[^1].Name);
 
         Assert.Equal("https://wtr-lab.com/en/novel-list", browse.Filters[0].UrlGenerator(1));
         Assert.Equal("https://wtr-lab.com/en/novel-list?page=3", browse.Filters[0].UrlGenerator(3));
         Assert.Equal("https://wtr-lab.com/en/ranking/all_time", browse.Filters[1].UrlGenerator(1));
         Assert.Equal("https://wtr-lab.com/en/ranking/all_time?page=2", browse.Filters[1].UrlGenerator(2));
+        Assert.Equal("https://wtr-lab.com/en/novel-list?genre=1", browse.Filters[2].UrlGenerator(1));
+        Assert.Equal("https://wtr-lab.com/en/novel-list?genre=9&page=2", browse.Filters[10].UrlGenerator(2));
+        Assert.Equal("https://wtr-lab.com/en/novel-list?genre=40", browse.Filters[^1].UrlGenerator(1));
+    }
+
+    [Fact]
+    public void BrowseFilters_HaveUniqueNamesAndParseGenreListingPageNumber()
+    {
+        var browse = new WtrLabBrowse();
+        var names = browse.Filters!.Select(f => f.Name).ToList();
+        Assert.Equal(names.Count, names.Distinct().Count());
+
+        var html = """
+            <html><body>
+            <script id="__NEXT_DATA__" type="application/json">{
+              "props": { "pageProps": {
+                "count": 79140,
+                "series": [
+                  { "raw_id": 128561, "slug": "going-to-the-countryside", "data": { "title": "Going to the Countryside", "image": null, "author": "Author A" } }
+                ]
+              } }
+            }</script>
+            </body></html>
+            """;
+
+        var listing = browse.ParseListing(html, "https://wtr-lab.com/en/novel-list?genre=9&page=2");
+        Assert.Equal(2, listing.CurrentPage);
+        Assert.True(listing.HasNextPage);
+        Assert.Single(listing.Novels);
+        Assert.Equal("Going to the Countryside", listing.Novels[0].Title);
     }
 
     [Fact]
