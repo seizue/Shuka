@@ -25,7 +25,10 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 - **Automatic failover** — if an engine hits rate limits mid-download, Shuka silently switches to a backup so large novels never stall.
 - **13+ novel sites** — paste a URL and Shuka handles the rest; resume interrupted downloads chapter-by-chapter.
 
-### Supported Sites
+## Supported Sites
+
+Supported Sites
+These are the sources currently supported by Shuka.
 
 | Site | Example URL |
 |------|------------|
@@ -58,7 +61,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 All translation flows through a shared pipeline in [`Shuka.Core`](Shuka.Core) behind the `ITextTranslator` interface, so Windows and Android behave identically.
 
 - **BYOK** — bring your own API key (DeepL, Azure Translator, OpenAI/ChatGPT, Claude, Gemini) and Shuka uses it instead of the free scrapers. Keys are stored locally, encrypted at rest.
-- **Local AI (Windows CLI)** — translate fully offline with on-device Qwen models via LLamaSharp. No API key, no rate limits.
+- **Local AI (Windows CLI)** — translate fully offline with on-device Qwen models via LLamaSharp. No API key needed.
 - **Browser Translate (Windows CLI)** — Playwright-driven `translate.google.com`.
 
 Whatever engine you pick, Shuka fails over automatically so downloads never stall.
