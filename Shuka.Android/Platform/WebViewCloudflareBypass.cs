@@ -570,25 +570,14 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 return null;
 
             string? mediaType = resp.Content.Headers.ContentType?.MediaType;
-            if (!string.IsNullOrEmpty(mediaType) &&
-                !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+            if (!Shuka.Core.ImageResponseValidation.IsAcceptedImageMediaType(mediaType))
                 return null;
 
             byte[] data = await resp.Content.ReadAsByteArrayAsync(linked.Token);
-            return data.Length > 0 && !LooksLikeHtml(data) ? data : null;
+            return data.Length > 0 && !Shuka.Core.ImageResponseValidation.LooksLikeHtml(data) ? data : null;
         }
         catch (OperationCanceledException) { throw; }
         catch { return null; }
-    }
-
-    private static bool LooksLikeHtml(byte[] data)
-    {
-        if (data.Length == 0) return true;
-        int i = 0;
-        while (i < data.Length && i < 32 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n'))
-            i++;
-        return i < data.Length && data[i] == '<';
     }
 
     private static async Task<byte[]?> TryFetchBinaryInWebViewAsync(
@@ -603,7 +592,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
             "    .then(function(r){" +
             "      if (!r.ok) { window.__shukaBinState = 'err'; return null; }" +
             "      var ct = (r.headers.get('content-type') || '').toLowerCase();" +
-            "      if (ct && ct.indexOf('image/') !== 0 && ct.indexOf('application/octet-stream') !== 0) { window.__shukaBinState = 'err'; return null; }" +
+            "      if (ct && ct.indexOf('image/') !== 0 && ct.indexOf('application/octet-stream') !== 0 && ct.indexOf('binary/octet-stream') !== 0) { window.__shukaBinState = 'err'; return null; }" +
             "      return r.arrayBuffer();" +
             "    })" +
             "    .then(function(buf){" +
@@ -693,7 +682,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
         try
         {
             byte[] bytes = Convert.FromBase64String(b64);
-            return bytes.Length > 0 && !LooksLikeHtml(bytes) ? bytes : null;
+            return bytes.Length > 0 && !Shuka.Core.ImageResponseValidation.LooksLikeHtml(bytes) ? bytes : null;
         }
         catch
         {

@@ -76,14 +76,10 @@ public static class CoverImageCacheService
             if (resp.IsSuccessStatusCode)
             {
                 string? mediaType = resp.Content.Headers.ContentType?.MediaType;
-                bool isValidMediaType = string.IsNullOrEmpty(mediaType) ||
-                    mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase);
-
-                if (isValidMediaType)
+                if (Shuka.Core.ImageResponseValidation.IsAcceptedImageMediaType(mediaType))
                 {
                     var data = await resp.Content.ReadAsByteArrayAsync(cancellationToken);
-                    if (data != null && data.Length > 0 && !LooksLikeHtml(data))
+                    if (data != null && data.Length > 0 && !Shuka.Core.ImageResponseValidation.LooksLikeHtml(data))
                         return data;
                 }
                 shouldTryBypass = true;
@@ -107,14 +103,6 @@ public static class CoverImageCacheService
         }
 #endif
         return null;
-    }
-
-    private static bool LooksLikeHtml(byte[] data)
-    {
-        int i = 0;
-        while (i < data.Length && i < 32 && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n'))
-            i++;
-        return i < data.Length && data[i] == '<';
     }
 
     public static byte[]? GetCachedBytes(string? coverUrl)
