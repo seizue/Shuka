@@ -31,7 +31,7 @@ public class BookService : IDisposable
     public string? LastOutputPath { get; private set; }
 
     public static readonly ISiteAdapter[] Adapters =
-        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter(), new XbanxiaAdapter(), new ArcisAdapter(), new WtrLabAdapter()];
+        [new ShukuAdapter(), new CzBooksAdapter(), new DmxsAdapter(), new ShubaAdapter(), new QuanbenAdapter(), new SituuAdapter(), new YamiboAdapter(), new ZhenhunAdapter(), new NoveldexAdapter(), new ShubaowAdapter(), new Sto9Adapter(), new IshukuAdapter(), new FushuwAdapter(), new JpxsAdapter(), new UukanshuAdapter(), new DanmeiAdapter(), new XbanxiaAdapter(), new ArcisAdapter(), new WtrLabAdapter(), new BiqugeTwAdapter()];
 
     /// <summary>Visible notice prepended to a chapter body whose translation failed, keeping the original text below.</summary>
     public const string TranslationUnavailableNotice = "[Translation unavailable — original text below]";

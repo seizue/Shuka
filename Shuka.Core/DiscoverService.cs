@@ -30,6 +30,7 @@ public class DiscoverService : IDisposable
         new XbanxiaBrowse(),
         new ArcisBrowse(),
         new WtrLabBrowse(),
+        new BiqugeTwBrowse(),
     ];
 
     public DiscoverService(ICloudflareBypass? cfBypass = null)

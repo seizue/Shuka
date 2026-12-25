@@ -14,6 +14,7 @@ internal static class SettingsScreens
     private static readonly (string Site, string ExampleUrl, string Notes)[] SupportedSites =
     [
         ("52shuku.net",         "https://www.52shuku.net/bl/09_b/bkd7d.html",           ""),
+        ("biquge.tw",           "https://www.biquge.tw/book/9002.html",                 "[yellow]CF bypass[/]"),
         ("czbooks.net",         "https://czbooks.net/n/clgajm",                         "[yellow]CF bypass[/]"),
         ("danmei.com",          "https://m.danmei.com/book/3000001002",                 ""),
         ("dmxs.org",            "https://www.dmxs.org/GLBH/1840.html",                  ""),
