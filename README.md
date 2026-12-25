@@ -27,7 +27,6 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 ## Supported Sites
 
-Supported Sites
 These are the sources currently supported by Shuka.
 
 | Site | Example URL |
