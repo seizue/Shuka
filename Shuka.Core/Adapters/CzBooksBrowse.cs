@@ -24,31 +24,46 @@ public class CzBooksBrowse : IBrowsableAdapter
     public string HomeUrl => "https://czbooks.net/c/all";
 
     public string GetRecentUrl(int page = 1) =>
-        page == 1 ? "https://czbooks.net/c/all" : $"https://czbooks.net/c/all/{page}";
+        page <= 1 ? "https://czbooks.net/c/all" : $"https://czbooks.net/c/all/{page}";
     public string GetPopularUrl(int page = 1) =>
-        page == 1 ? "https://czbooks.net/c/all" : $"https://czbooks.net/c/all/{page}";
+        page <= 1 ? "https://czbooks.net/c/all" : $"https://czbooks.net/c/all/{page}";
     public string GetSearchUrl(string query, int page = 1) =>
         $"https://czbooks.net/s/{Uri.EscapeDataString(query)}/{page}";
 
     public IReadOnlyList<SourceFilter>? Filters => _filters;
     private static readonly SourceFilter[] _filters =
     [
-        new SourceFilter("Popular", page => page == 1
-            ? "https://czbooks.net/c/all"
-            : $"https://czbooks.net/c/all/{page}"),
-        new SourceFilter("Fantasy", page => page == 1
-            ? "https://czbooks.net/c/xuanhuan"
-            : $"https://czbooks.net/c/xuanhuan/{page}"),
-        new SourceFilter("Xianxia", page => page == 1
-            ? "https://czbooks.net/c/xianxia"
-            : $"https://czbooks.net/c/xianxia/{page}"),
-        new SourceFilter("GL", page => page == 1
-            ? "https://czbooks.net/c/baihe"
-            : $"https://czbooks.net/c/baihe/{page}"),
-        new SourceFilter("BL", page => page == 1
-            ? "https://czbooks.net/c/danmei"
-            : $"https://czbooks.net/c/danmei/{page}"),
+        CategoryFilter("Popular",           "all"),
+        CategoryFilter("Featured",          "normal"),
+        CategoryFilter("Bookmarked",        "favorite"),
+        CategoryFilter("Completed",         "finish"),
+        CategoryFilter("Originals",         "creator"),
+        CategoryFilter("Fantasy",           "xuanhuan"),
+        CategoryFilter("Romance",           "yanqing"),
+        CategoryFilter("Xianxia",           "xianxia"),
+        CategoryFilter("Military & History","lishi"),
+        CategoryFilter("Sci-Fi",            "wangyou"),
+        CategoryFilter("Supernatural",      "lingyi"),
+        CategoryFilter("Fantasy Adventure", "fanatsy"),
+        CategoryFilter("BL",                "danmei"),
+        CategoryFilter("GL",                "baihe"),
+        CategoryFilter("Female Fanfic",     "tongren"),
+        CategoryFilter("Original & Fanfic", "erciyuan"),
+        CategoryFilter("Japanese",          "japan"),
+        CategoryFilter("TV Drama",          "drama"),
+        CategoryFilter("Classics",          "classicbook"),
+        CategoryFilter("Mystery",           "suspense"),
+        CategoryFilter("Female-Oriented",   "girl"),
+        CategoryFilter("Short Stories",     "short"),
+        CategoryFilter("Adult Ranking",     "hot"),
+        CategoryFilter("Adult",             "herotic"),
+        CategoryFilter("BL Adult",          "blerotic"),
     ];
+
+    private static SourceFilter CategoryFilter(string name, string slug) =>
+        new(name, page => page <= 1
+            ? $"https://czbooks.net/c/{slug}"
+            : $"https://czbooks.net/c/{slug}/{page}");
 
     public ListingPage ParseListing(string html, string pageUrl)
     {
