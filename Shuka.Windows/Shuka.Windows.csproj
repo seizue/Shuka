@@ -18,7 +18,7 @@
 
   <ItemGroup>
     <PackageReference Include="LLamaSharp" Version="0.30.0" />
-    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="0.30.0" />
+    <PackageReference Include="LLamaSharp.Backend.Cpu" Version="1.1.2" />
     <PackageReference Include="Microsoft.Playwright" Version="1.66.0" />
     <PackageReference Include="Spectre.Console" Version="0.57.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
