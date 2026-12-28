@@ -158,4 +158,19 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("SetItemAnimator(null)", sourceBrowse);
         Assert.Contains("ItemSizingStrategy=\"MeasureFirstItem\"", sourceXaml);
     }
+
+    [Fact]
+    public void ExternalBackupJson_writes_only_to_app_external_backups_folder()
+    {
+        string history    = Read("Shuka.Android/Services/HistoryService.cs");
+        string queueStore = Read("Shuka.Android/Services/DownloadQueueStore.cs");
+
+        Assert.Contains("GetExternalFilesDir(null)", history);
+        Assert.Contains("Path.Combine(extRoot.AbsolutePath, \"backups\")", history);
+        Assert.Contains("SaveExternalBackupFileAsync", history);
+        Assert.Contains("SaveExternalBackupFileAsync", queueStore);
+        Assert.DoesNotContain("GetExternalBackupDirs()", history);
+        Assert.DoesNotContain("GetExternalBackupDirs()", queueStore);
+        Assert.DoesNotContain("File.WriteAllTextAsync(backupPath", queueStore);
+    }
 }

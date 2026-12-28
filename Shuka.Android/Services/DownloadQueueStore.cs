@@ -5,9 +5,9 @@ namespace Shuka.Android.Services;
 
 /// <summary>
 /// Persists and restores the download queue (<c>downloads.json</c> inside the app data
-/// directory), mirroring snapshots to any external download folders as a backup. Handles
-/// the debounced write, the legacy/external-backup restore paths, and the fallback that
-/// rebuilds the list from history when the queue file is missing. Extracted from
+/// directory), mirroring snapshots to the single dedicated app external backup folder.
+/// Handles the debounced write, the legacy/external-backup restore paths, and the fallback
+/// that rebuilds the list from history when the queue file is missing. Extracted from
 /// <see cref="DownloadManager"/> so queue processing and queue persistence can be reasoned
 /// about independently.
 /// </summary>
@@ -44,27 +44,10 @@ internal static class DownloadQueueStore
             await File.WriteAllTextAsync(tmpPath, json);
             File.Move(tmpPath, path, overwrite: true);
 
-            // Mirror to external directories ONLY on milestone events (completion, add/remove)
-            // to avoid continuous disk I/O thrashing during active chapter downloads.
+            // Mirror to the single dedicated app external backup folder ONLY on milestone events
+            // (completion, add/remove) to avoid continuous disk I/O thrashing during active downloads.
             if (includeExternalBackup)
-            {
-                try
-                {
-                    foreach (string extDir in HistoryService.GetExternalBackupDirs())
-                    {
-                        try
-                        {
-                            string backupPath = Path.Combine(extDir, ".shuka_downloads_backup.json");
-                            if (list.Count > 0)
-                                await File.WriteAllTextAsync(backupPath, json);
-                            else if (File.Exists(backupPath))
-                                File.Delete(backupPath);
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
-            }
+                await HistoryService.SaveExternalBackupFileAsync(".shuka_downloads_backup.json", json, list.Count > 0);
         }
         catch { }
         finally { _saveLock.Release(); }
@@ -85,24 +68,8 @@ internal static class DownloadQueueStore
         }
         else
         {
-            // Restore from external backup across any known download directory (custom or default)
-            foreach (string extDir in HistoryService.GetExternalBackupDirs())
-            {
-                try
-                {
-                    string backupPath = Path.Combine(extDir, ".shuka_downloads_backup.json");
-                    if (File.Exists(backupPath))
-                    {
-                        json = await File.ReadAllTextAsync(backupPath);
-                        if (!string.IsNullOrWhiteSpace(json))
-                        {
-                            await File.WriteAllTextAsync(path, json);
-                            break;
-                        }
-                    }
-                }
-                catch { }
-            }
+            // Restore from the dedicated backup folder (or legacy download directories from older versions)
+            json = await Task.Run(() => HistoryService.TryRestoreExternalBackup(".shuka_downloads_backup.json", path));
         }
 
         List<DownloadItem>? list = null;

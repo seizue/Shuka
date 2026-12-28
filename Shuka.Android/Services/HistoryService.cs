@@ -174,28 +174,107 @@ public class HistoryService
     private readonly SemaphoreSlim _dismissedSaveLock = new(1, 1);
 
     /// <summary>
-    /// Returns all directories where EPUBs and backups can be stored
-    /// (including user custom folder, SAF tree directory, and default Download/Shuka).
+    /// Returns the single dedicated folder for external backup JSONs
+    /// (<c>Android/data/com.seizue.shuka/files/backups</c> on Android), creating it if needed.
     /// </summary>
-    public static IEnumerable<string> GetExternalBackupDirs()
+    public static string? GetExternalBackupDir()
     {
-        var dirs = new List<string>();
 #if ANDROID
         try
         {
-            foreach (string dir in Shuka.Android.Platforms.Android.EpubOpener.EnumerateDownloadDirectories())
+            var extRoot = global::Android.App.Application.Context.GetExternalFilesDir(null);
+            if (extRoot != null && !string.IsNullOrWhiteSpace(extRoot.AbsolutePath))
             {
-                if (!string.IsNullOrWhiteSpace(dir))
-                {
-                    try { Directory.CreateDirectory(dir); } catch { }
-                    if (Directory.Exists(dir))
-                        dirs.Add(dir);
-                }
+                string dir = Path.Combine(extRoot.AbsolutePath, "backups");
+                Directory.CreateDirectory(dir);
+                return dir;
             }
         }
         catch { }
 #endif
-        return dirs;
+        return null;
+    }
+
+    /// <summary>
+    /// Returns directories to search when restoring an external backup: the dedicated
+    /// <see cref="GetExternalBackupDir"/> first, followed by any existing legacy download
+    /// directories from earlier app versions (without creating missing folders).
+    /// </summary>
+    public static IEnumerable<string> GetExternalBackupSearchDirs()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        string? primary = GetExternalBackupDir();
+        if (!string.IsNullOrWhiteSpace(primary) && seen.Add(primary))
+            yield return primary;
+
+#if ANDROID
+        List<string> legacyDirs;
+        try
+        {
+            legacyDirs = Shuka.Android.Platforms.Android.EpubOpener.EnumerateDownloadDirectories().ToList();
+        }
+        catch
+        {
+            yield break;
+        }
+
+        foreach (string dir in legacyDirs)
+        {
+            if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) && seen.Add(dir))
+                yield return dir;
+        }
+#endif
+    }
+
+    /// <summary>
+    /// Atomically writes or removes a backup JSON file inside the single dedicated
+    /// <see cref="GetExternalBackupDir"/> folder.
+    /// </summary>
+    internal static async Task SaveExternalBackupFileAsync(string fileName, string json, bool hasData)
+    {
+        try
+        {
+            if (GetExternalBackupDir() is not { } dir) return;
+            string backupPath = Path.Combine(dir, fileName);
+            if (hasData)
+            {
+                string tmpBackup = backupPath + ".tmp";
+                await File.WriteAllTextAsync(tmpBackup, json);
+                File.Move(tmpBackup, backupPath, overwrite: true);
+            }
+            else if (File.Exists(backupPath))
+            {
+                File.Delete(backupPath);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Searches <see cref="GetExternalBackupSearchDirs"/> for <paramref name="backupFileName"/>
+    /// and, when found, atomically restores it to <paramref name="targetPath"/>.
+    /// </summary>
+    internal static string? TryRestoreExternalBackup(string backupFileName, string targetPath)
+    {
+        foreach (string dir in GetExternalBackupSearchDirs())
+        {
+            try
+            {
+                string backupPath = Path.Combine(dir, backupFileName);
+                if (!File.Exists(backupPath)) continue;
+
+                string json = File.ReadAllText(backupPath);
+                if (string.IsNullOrWhiteSpace(json)) continue;
+
+                string tmpPath = targetPath + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, targetPath, overwrite: true);
+                return json;
+            }
+            catch { }
+        }
+        return null;
     }
 
     private readonly SemaphoreSlim _saveLock = new(1, 1);
@@ -574,23 +653,7 @@ public class HistoryService
                 }
                 else
                 {
-                    foreach (string dir in GetExternalBackupDirs())
-                    {
-                        try
-                        {
-                            string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
-                            if (File.Exists(backupPath))
-                            {
-                                json = File.ReadAllText(backupPath);
-                                if (!string.IsNullOrWhiteSpace(json))
-                                {
-                                    File.WriteAllText(DismissedFile, json);
-                                    break;
-                                }
-                            }
-                        }
-                        catch { }
-                    }
+                    json = TryRestoreExternalBackup(ExternalDismissedBackupFileName, DismissedFile);
                 }
 
                 if (string.IsNullOrWhiteSpace(json)) return null;
@@ -637,26 +700,17 @@ public class HistoryService
             string json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = false });
 
             if (hasData)
-                await File.WriteAllTextAsync(DismissedFile, json);
-            else if (File.Exists(DismissedFile))
-                File.Delete(DismissedFile);
-
-            try
             {
-                foreach (string dir in GetExternalBackupDirs())
-                {
-                    try
-                    {
-                        string backupPath = Path.Combine(dir, ExternalDismissedBackupFileName);
-                        if (hasData)
-                            await File.WriteAllTextAsync(backupPath, json);
-                        else if (File.Exists(backupPath))
-                            File.Delete(backupPath);
-                    }
-                    catch { }
-                }
+                string tmpPath = DismissedFile + ".tmp";
+                await File.WriteAllTextAsync(tmpPath, json);
+                File.Move(tmpPath, DismissedFile, overwrite: true);
             }
-            catch { }
+            else if (File.Exists(DismissedFile))
+            {
+                File.Delete(DismissedFile);
+            }
+
+            await SaveExternalBackupFileAsync(ExternalDismissedBackupFileName, json, hasData);
         }
         catch { }
         finally { _dismissedSaveLock.Release(); }
@@ -688,24 +742,8 @@ public class HistoryService
                 }
                 else if (!_clearedAll)
                 {
-                    // Restore from external backup across any known download directory (custom or default)
-                    foreach (string dir in GetExternalBackupDirs())
-                    {
-                        try
-                        {
-                            string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
-                            if (File.Exists(backupPath))
-                            {
-                                json = File.ReadAllText(backupPath);
-                                if (!string.IsNullOrWhiteSpace(json))
-                                {
-                                    File.WriteAllText(HistoryFile, json);
-                                    break;
-                                }
-                            }
-                        }
-                        catch { }
-                    }
+                    // Restore from the dedicated backup folder (or legacy download directories from older versions)
+                    json = TryRestoreExternalBackup(".shuka_history_backup.json", HistoryFile);
                 }
 
                 List<HistoryEntry>? loaded = null;
@@ -886,31 +924,15 @@ public class HistoryService
             string json = JsonSerializer.Serialize(list,
                 new JsonSerializerOptions { WriteIndented = false });
 
-            // All file I/O runs off the UI thread. Enumerating/creating the external backup
-            // directories (GetExternalBackupDirs) goes through Android's FUSE layer for
-            // external storage, which blocks for many seconds while MediaProvider rescans the
-            // same folders — doing it on the UI thread caused an ANR during History "Scan".
+            // All file I/O runs off the UI thread so primary and backup writes stay off the main thread.
             await Task.Run(async () =>
             {
-                await File.WriteAllTextAsync(HistoryFile, json);
+                string tmpHistory = HistoryFile + ".tmp";
+                await File.WriteAllTextAsync(tmpHistory, json);
+                File.Move(tmpHistory, HistoryFile, overwrite: true);
 
-                // Also mirror backup across all known download directories (custom and default) so history survives app uninstalls / updates
-                try
-                {
-                    foreach (string dir in GetExternalBackupDirs())
-                    {
-                        try
-                        {
-                            string backupPath = Path.Combine(dir, ".shuka_history_backup.json");
-                            if (list.Count > 0)
-                                await File.WriteAllTextAsync(backupPath, json);
-                            else if (File.Exists(backupPath))
-                                File.Delete(backupPath);
-                        }
-                        catch { }
-                    }
-                }
-                catch { }
+                // Mirror backup into the single dedicated app external backup folder
+                await SaveExternalBackupFileAsync(".shuka_history_backup.json", json, list.Count > 0);
             });
         }
         catch { }
