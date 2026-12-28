@@ -20,9 +20,74 @@ public partial class SettingsPage : ContentPage
     {
         InitializeComponent();
         FooterVersionLabel.Text = $"Shuka v{UpdateService.InstalledVersion}  ·  Seizue";
-        
-        // Initialize ad blocker switch state
+
+        // Initialize ad blocker switch state and collapsed category summaries
         AdBlockerSwitch.IsToggled = AdBlockerService.Instance.IsEnabled;
+        _selectedEngine = TranslationSettings.Engine;
+        RefreshRadios(App.CurrentTheme);
+        RefreshDownloadPath();
+        RefreshUpdateSection();
+        UpdateTranslationStatus();
+    }
+
+    // ── Category accordion ────────────────────────────────────────────────────
+
+    private Dictionary<string, (Border Card, VerticalStackLayout Content, Label Chevron)> GetCategoryMap() => new()
+    {
+        ["Appearance"]  = (AppearanceCard,  AppearanceContent,  AppearanceCategoryChevron),
+        ["Downloads"]   = (DownloadsCard,   DownloadsContent,   DownloadsCategoryChevron),
+        ["Translation"] = (TranslationCard, TranslationContent, TranslationCategoryChevron),
+        ["Bookmarks"]   = (BookmarksCard,   BookmarksContent,   BookmarksCategoryChevron),
+        ["Backup"]      = (BackupCard,      BackupContent,      BackupCategoryChevron),
+        ["Update"]      = (UpdateCard,      UpdateContent,      UpdateCategoryChevron),
+        ["Support"]     = (SupportCard,     SupportContent,     SupportCategoryChevron),
+    };
+
+    private async void OnCategoryTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is not VisualElement header || string.IsNullOrEmpty(header.ClassId))
+            return;
+
+        var categories = GetCategoryMap();
+        if (!categories.TryGetValue(header.ClassId, out var target))
+            return;
+
+        bool shouldOpen = !target.Content.IsVisible;
+
+        foreach (var (key, entry) in categories)
+        {
+            if (key != header.ClassId && entry.Content.IsVisible)
+            {
+                entry.Content.CancelAnimations();
+                entry.Content.IsVisible = false;
+                entry.Chevron.Text = "\uE313";
+            }
+        }
+
+        target.Content.CancelAnimations();
+        target.Content.IsVisible = shouldOpen;
+        target.Chevron.Text = shouldOpen ? "\uE316" : "\uE313";
+
+        _ = AnimateHeaderTapAsync(header);
+
+        if (shouldOpen)
+        {
+            target.Content.Opacity = 0;
+            await target.Content.FadeToAsync(1, 160, Easing.CubicOut);
+            try
+            {
+                await Task.Yield();
+                await BodyScrollView.ScrollToAsync(target.Card, ScrollToPosition.MakeVisible, true);
+            }
+            catch { /* ignore if page is detaching */ }
+        }
+    }
+
+    private static async Task AnimateHeaderTapAsync(VisualElement header)
+    {
+        header.CancelAnimations();
+        await header.FadeToAsync(0.65, 60, Easing.CubicOut);
+        await header.FadeToAsync(1.0, 100, Easing.CubicOut);
     }
 
     protected override async void OnAppearing()
@@ -155,6 +220,7 @@ public partial class SettingsPage : ContentPage
         }
 
         TranslationStatusLabel.Text = $"Active: {active}";
+        TranslationSummaryLabel.Text = active;
     }
 
     // ── Translation engine dropdown sheet ─────────────────────────────────────
@@ -333,6 +399,18 @@ public partial class SettingsPage : ContentPage
         // Animate theme change
         await AnimateThemeChange();
         RefreshRadios(theme);
+        RefreshThemeDynamicColors();
+    }
+
+    private void RefreshThemeDynamicColors()
+    {
+        var res = Application.Current!.Resources;
+        bool hasUpdate = _pendingRelease?.IsNewerThan(UpdateService.InstalledVersion) == true
+                         || UpdateService.HasCachedUpdate();
+        UpdateStatusLabel.TextColor = (Color)res[hasUpdate ? "Success" : "TextMuted"];
+        UpdateActionIcon.TextColor  = (Color)res[hasUpdate ? "Success" : "AccentLight"];
+        SyncUpdateSummary();
+        RefreshEngineRadios();
     }
 
     private async Task AnimateThemeChange()
@@ -366,13 +444,17 @@ public partial class SettingsPage : ContentPage
         RadioAmoled.TextColor    = theme == AppTheme.Amoled     ? accent : muted;
         RadioParchment2.TextColor= theme == AppTheme.Parchment  ? accent : muted;
         RadioBlossom.TextColor   = theme == AppTheme.Blossom    ? accent : muted;
+
+        AppearanceSummaryLabel.Text = $"Theme · {theme}";
     }
 
     // ── Download location ─────────────────────────────────────────────────────
 
     private void RefreshDownloadPath()
     {
-        DownloadPathLabel.Text = OutputDirectoryService.GetOutputDirectory();
+        string path = OutputDirectoryService.GetOutputDirectory();
+        DownloadPathLabel.Text = path;
+        DownloadsSummaryLabel.Text = path;
     }
 
     private async void OnChangeDownloadFolderTapped(object sender, TappedEventArgs e)
@@ -460,6 +542,12 @@ public partial class SettingsPage : ContentPage
 
     // ── Update ────────────────────────────────────────────────────────────────
 
+    private void SyncUpdateSummary()
+    {
+        UpdateSummaryLabel.Text      = $"v{UpdateService.InstalledVersion} · {UpdateStatusLabel.Text}";
+        UpdateSummaryLabel.TextColor = UpdateStatusLabel.TextColor;
+    }
+
     private void RefreshUpdateSection()
     {
         var installed = UpdateService.InstalledVersion;
@@ -483,6 +571,8 @@ public partial class SettingsPage : ContentPage
             UpdateActionIcon.Text       = "\uE923"; // system_update icon
             UpdateActionIcon.TextColor  = (Color)Application.Current.Resources["AccentLight"];
         }
+
+        SyncUpdateSummary();
     }
 
     private async void OnUpdateTapped(object sender, TappedEventArgs e)
@@ -531,6 +621,7 @@ public partial class SettingsPage : ContentPage
             UpdateStatusLabel.TextColor = (Color)Application.Current!.Resources["TextMuted"];
             UpdateActionLabel.Text      = "Check for Updates";
             UpdateActionSub.Text        = "You have the latest version";
+            SyncUpdateSummary();
             await DisplayAlertAsync("Up to Date",
                 $"You're already on the latest version (v{installed}).", "OK");
             return;
@@ -546,6 +637,7 @@ public partial class SettingsPage : ContentPage
         UpdateActionSub.Text        = $"v{release.Version} · {release.SizeMb:F1} MB";
         UpdateActionIcon.Text       = "\uF090";
         UpdateActionIcon.TextColor  = (Color)Application.Current.Resources["Success"];
+        SyncUpdateSummary();
 
         bool confirm = await DisplayAlertAsync(
             $"Update Available — v{release.Version}",

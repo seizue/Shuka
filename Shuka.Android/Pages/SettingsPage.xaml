@@ -39,75 +39,23 @@
         </Grid>
 
         <ScrollView Grid.Row="1" x:Name="BodyScrollView">
-            <VerticalStackLayout Padding="14,20,16,92" Spacing="6">
+            <VerticalStackLayout Padding="14,18,16,96" Spacing="12">
 
                 <!-- ── APPEARANCE ──────────────────────────── -->
-                <Label Text="APPEARANCE"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,0,0,6" />
-
-                <!-- Dark Themes label -->
-                <Label Text="Dark"
-                       FontSize="12"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource TextMuted}"
-                       Margin="4,4,0,4" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <Border x:Name="AppearanceCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Obsidian -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
+                        <Grid ClassId="Appearance"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
-                                    BackgroundColor="#2E1F1F"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="{DynamicResource IconDarkMode}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Obsidian"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Warm charcoal · modern dark"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioObsidian"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeObsidian" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Rosewood -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#3D2422"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
                                     StrokeShape="RoundRectangle 12"
                                     WidthRequest="40" HeightRequest="40"
@@ -116,275 +64,357 @@
                                 <Label Text="{DynamicResource IconPalette}"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="20"
-                                       TextColor="#C4AEA9"
+                                       TextColor="{DynamicResource AccentLight}"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Rosewood"
+                                <Label Text="Appearance"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Warm brown-dark · harmonious"
+                                <Label x:Name="AppearanceSummaryLabel"
+                                       Text="Theme · Slate"
                                        FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
+                                       TextColor="{DynamicResource TextMuted}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
                             </VerticalStackLayout>
-                            <Label x:Name="RadioRosewood"
+                            <Label x:Name="AppearanceCategoryChevron"
                                    Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
+                                   Text="&#xE313;"
                                    FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
+                                   FontSize="22"
                                    TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
                             <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeRosewood" />
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
                             </Grid.GestureRecognizers>
                         </Grid>
 
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+                        <VerticalStackLayout x:Name="AppearanceContent" IsVisible="False">
 
-                        <!-- Slate -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#1A1D27"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="{DynamicResource IconContrast}"
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <Label Text="DARK"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   CharacterSpacing="1.2"
+                                   Margin="16,12,16,2" />
+
+                            <!-- Obsidian -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#2E1F1F"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconDarkMode}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Obsidian"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Warm charcoal · modern dark"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioObsidian"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
                                        FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="#9FA8C0"
-                                       HorizontalOptions="Center"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
                                        VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Slate"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Cool blue-grey · high contrast"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioSlate"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOn}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource Accent}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeSlate" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeObsidian" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
 
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
 
-                        <!-- Amoled -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#000000"
-                                    StrokeThickness="1"
-                                    Stroke="#1C1C1C"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE51C;"
+                            <!-- Rosewood -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#3D2422"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconPalette}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#C4AEA9"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Rosewood"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Warm brown-dark · harmonious"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioRosewood"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
                                        FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="#8B5E5F"
-                                       HorizontalOptions="Center"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
                                        VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Amoled"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="True black · OLED battery saver"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioAmoled"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeAmoled" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeRosewood" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Slate -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#1A1D27"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconContrast}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#9FA8C0"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Slate"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Cool blue-grey · high contrast"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioSlate"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOn}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource Accent}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeSlate" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Amoled -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#000000"
+                                        StrokeThickness="1"
+                                        Stroke="#1C1C1C"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE51C;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#8B5E5F"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Amoled"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="True black · OLED battery saver"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioAmoled"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeAmoled" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <Label Text="LIGHT"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   CharacterSpacing="1.2"
+                                   Margin="16,12,16,2" />
+
+                            <!-- Frost -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#F2E8E8"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconLightMode}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#7A4E4F"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Frost"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Clean white · modern light"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioParchment"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeParchment" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Parchment -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#FBF4E2"
+                                        StrokeThickness="1"
+                                        Stroke="#E8D9B8"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconBook}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#7A4E4F"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Parchment"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Warm cream · aged paper feel"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioParchment2"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeParchment2" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Blossom -->
+                            <Grid ColumnDefinitions="Auto,*,Auto"
+                                  Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="#FEF2F6"
+                                        StrokeThickness="1"
+                                        Stroke="#F5C6D8"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE8F4;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="#7A4E4F"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Blossom"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Soft pink · delicate light theme"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="RadioBlossom"
+                                       Grid.Column="2"
+                                       Text="{DynamicResource IconRadioOff}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="24"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnThemeBlossom" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- Light Themes label -->
-                <Label Text="Light"
-                       FontSize="12"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource TextMuted}"
-                       Margin="4,12,0,4" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <!-- ── DOWNLOADS ───────────────────────────── -->
+                <Border x:Name="DownloadsCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Frost -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#F2E8E8"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="{DynamicResource IconLightMode}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="#7A4E4F"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Frost"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Clean white · modern light"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioParchment"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeParchment" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Parchment -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#FBF4E2"
-                                    StrokeThickness="1"
-                                    Stroke="#E8D9B8"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="{DynamicResource IconBook}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="#7A4E4F"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Parchment"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Warm cream · aged paper feel"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioParchment2"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeParchment2" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Blossom -->
-                        <Grid ColumnDefinitions="Auto,*,Auto"
-                              Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="#FEF2F6"
-                                    StrokeThickness="1"
-                                    Stroke="#F5C6D8"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE8F4;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="#7A4E4F"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Blossom"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Soft pink · delicate light theme"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="RadioBlossom"
-                                   Grid.Column="2"
-                                   Text="{DynamicResource IconRadioOff}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="24"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnThemeBlossom" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                    </VerticalStackLayout>
-                </Border>
-
-                <!-- ── DOWNLOADS ──────────────────────────── -->
-                <Label Text="DOWNLOADS"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
-                        Stroke="{DynamicResource Stroke}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 20"
-                        Padding="0">
-                    <VerticalStackLayout>
-
-                        <!-- Current path display -->
-                        <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,12">
+                        <Grid ClassId="Downloads"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
                                     BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
                                     StrokeShape="RoundRectangle 12"
                                     WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Start"
+                                    VerticalOptions="Center"
                                     Margin="0,0,14,0">
                                 <Label Text="{DynamicResource IconFolder}"
                                        FontFamily="{DynamicResource IconFont}"
@@ -393,167 +423,196 @@
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
-                                <Label Text="Download Location"
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Downloads"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
-                                <Label x:Name="DownloadPathLabel"
-                                       FontSize="11"
+                                <Label x:Name="DownloadsSummaryLabel"
+                                       FontSize="12"
                                        TextColor="{DynamicResource TextMuted}"
                                        LineBreakMode="TailTruncation"
-                                       MaxLines="2" />
+                                       MaxLines="1" />
                             </VerticalStackLayout>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Change button -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE2C8;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Change Folder"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Pick a custom save location"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
+                            <Label x:Name="DownloadsCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="22"
                                    TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
                             <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnChangeDownloadFolderTapped" />
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
                             </Grid.GestureRecognizers>
                         </Grid>
 
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+                        <VerticalStackLayout x:Name="DownloadsContent" IsVisible="False">
 
-                        <!-- Reset to default -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE042;"
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Current path display -->
+                            <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,12">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Start"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconFolder}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
+                                    <Label Text="Download Location"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="DownloadPathLabel"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="2" />
+                                </VerticalStackLayout>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Change button -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE2C8;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Change Folder"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Pick a custom save location"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
                                        FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
                                        VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Reset to Default"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Downloads/Shuka"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnResetDownloadFolderTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnChangeDownloadFolderTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Reset to default -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE042;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Reset to Default"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Downloads/Shuka"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnResetDownloadFolderTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- ── BROWSER ─────────────────────────────── -->
-                <Label Text="BROWSER"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
+                <!-- ── AD BLOCKER (direct toggle) ──────────── -->
                 <Border BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
-                    <VerticalStackLayout>
-
-                        <!-- Ad Blocker Toggle -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE14B;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Ad Blocker"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Block ads and trackers in WebView"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Switch x:Name="AdBlockerSwitch"
-                                    Grid.Column="2"
-                                    IsToggled="True"
-                                    OnColor="{DynamicResource AccentLight}"
-                                    ThumbColor="White"
-                                    VerticalOptions="Center"
-                                    Toggled="OnAdBlockerToggled" />
-                        </Grid>
-
-                    </VerticalStackLayout>
+                    <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                        <Border Grid.Column="0"
+                                BackgroundColor="{DynamicResource AccentContainer}"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 12"
+                                WidthRequest="40" HeightRequest="40"
+                                VerticalOptions="Center"
+                                Margin="0,0,14,0">
+                            <Label Text="&#xE14B;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                        </Border>
+                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                            <Label Text="Ad Blocker"
+                                   FontSize="15"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label Text="Block ads and trackers in WebView"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Switch x:Name="AdBlockerSwitch"
+                                Grid.Column="2"
+                                IsToggled="True"
+                                OnColor="{DynamicResource AccentLight}"
+                                ThumbColor="White"
+                                VerticalOptions="Center"
+                                Toggled="OnAdBlockerToggled" />
+                    </Grid>
                 </Border>
 
                 <!-- ── TRANSLATION ─────────────────────────── -->
-                <Label Text="TRANSLATION"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <Border x:Name="TranslationCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Header -->
-                        <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,12">
+                        <Grid ClassId="Translation"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
                                     BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
                                     StrokeShape="RoundRectangle 12"
                                     WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Start"
+                                    VerticalOptions="Center"
                                     Margin="0,0,14,0">
                                 <Label Text="{DynamicResource IconTranslate}"
                                        FontFamily="{DynamicResource IconFont}"
@@ -562,241 +621,392 @@
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
-                                <Label Text="Translation Engine"
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Translation"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
+                                <Label x:Name="TranslationSummaryLabel"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
+                            </VerticalStackLayout>
+                            <Label x:Name="TranslationCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="22"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                        <VerticalStackLayout x:Name="TranslationContent" IsVisible="False">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Info & active engine status -->
+                            <VerticalStackLayout Padding="16,12,16,10" Spacing="4">
                                 <Label Text="Choose an engine, or add your own API key to translate faster and avoid rate limits"
                                        FontSize="11"
                                        TextColor="{DynamicResource TextMuted}" />
                                 <Label x:Name="TranslationStatusLabel"
                                        FontSize="11"
                                        FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       Margin="0,4,0,0" />
-                            </VerticalStackLayout>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Engine selector (opens a dropdown sheet) -->
-                        <Grid x:Name="EngineRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource BgInput}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 10"
-                                    WidthRequest="36" HeightRequest="36"
-                                    VerticalOptions="Center">
-                                <Label Text="{DynamicResource IconTranslate}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
-                                <Label Text="Preferred engine"
-                                       FontSize="14"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label x:Name="SelectedEngineLabel"
-                                       FontSize="12"
                                        TextColor="{DynamicResource AccentLight}" />
                             </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="20"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnEngineRowTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- API keys (expandable) -->
-                        <Grid x:Name="KeysHeaderRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource BgInput}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 10"
-                                    WidthRequest="36" HeightRequest="36"
-                                    VerticalOptions="Center">
-                                <Label Text="&#xE0DA;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
-                                <Label Text="API keys"
-                                       FontSize="14"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Optional — bring your own provider key"
-                                       FontSize="11"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label x:Name="KeysChevron"
-                                   Grid.Column="2"
-                                   Text="&#xE313;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="20"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnToggleKeysTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <VerticalStackLayout x:Name="KeysSection" IsVisible="False" Spacing="0">
 
                             <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
 
-                            <VerticalStackLayout Padding="16,10" Spacing="4">
-                                <Label Text="DeepL"
-                                       FontSize="13"
-                                       TextColor="{DynamicResource TextSecondary}" />
-                                <Entry x:Name="DeepLKeyEntry"
-                                       IsPassword="True"
-                                       Placeholder="xxxxxxxx-…:fx  (free key) or a paid key"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                            </VerticalStackLayout>
-
-                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                            <VerticalStackLayout Padding="16,10" Spacing="4">
-                                <Label Text="Azure Translator"
-                                       FontSize="13"
-                                       TextColor="{DynamicResource TextSecondary}" />
-                                <Entry x:Name="AzureKeyEntry"
-                                       IsPassword="True"
-                                       Placeholder="Subscription key"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                                <Entry x:Name="AzureRegionEntry"
-                                       Placeholder="Region (e.g. eastasia)"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                            </VerticalStackLayout>
-
-                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                            <VerticalStackLayout Padding="16,10" Spacing="4">
-                                <Label Text="OpenAI (ChatGPT)"
-                                       FontSize="13"
-                                       TextColor="{DynamicResource TextSecondary}" />
-                                <Entry x:Name="OpenAiKeyEntry"
-                                       IsPassword="True"
-                                       Placeholder="sk-..."
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                                <Entry x:Name="OpenAiModelEntry"
-                                       Placeholder="Model (default: gpt-4o-mini)"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                            </VerticalStackLayout>
-
-                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                            <VerticalStackLayout Padding="16,10" Spacing="4">
-                                <Label Text="Anthropic Claude"
-                                       FontSize="13"
-                                       TextColor="{DynamicResource TextSecondary}" />
-                                <Entry x:Name="ClaudeKeyEntry"
-                                       IsPassword="True"
-                                       Placeholder="sk-ant-..."
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                                <Entry x:Name="ClaudeModelEntry"
-                                       Placeholder="Model (default: claude-3-5-haiku-latest)"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                            </VerticalStackLayout>
-
-                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                            <VerticalStackLayout Padding="16,10" Spacing="4">
-                                <Label Text="Google Gemini"
-                                       FontSize="13"
-                                       TextColor="{DynamicResource TextSecondary}" />
-                                <Entry x:Name="GeminiKeyEntry"
-                                       IsPassword="True"
-                                       Placeholder="AIza..."
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                                <Entry x:Name="GeminiModelEntry"
-                                       Placeholder="Model (default: gemini-2.0-flash)"
-                                       PlaceholderColor="{DynamicResource TextMuted}"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       BackgroundColor="Transparent" />
-                            </VerticalStackLayout>
-
-                        </VerticalStackLayout>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Save -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE161;"
+                            <!-- Engine selector (opens a dropdown sheet) -->
+                            <Grid x:Name="EngineRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 10"
+                                        WidthRequest="36" HeightRequest="36"
+                                        VerticalOptions="Center">
+                                    <Label Text="{DynamicResource IconTranslate}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                    <Label Text="Preferred engine"
+                                           FontSize="14"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="SelectedEngineLabel"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource AccentLight}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
+                                       TextColor="{DynamicResource TextMuted}"
                                        VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Save settings"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Applied to your next translation"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnEngineRowTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- API keys (expandable) -->
+                            <Grid x:Name="KeysHeaderRow" ColumnDefinitions="Auto,*,Auto" Padding="16,12" ColumnSpacing="12">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 10"
+                                        WidthRequest="36" HeightRequest="36"
+                                        VerticalOptions="Center">
+                                    <Label Text="&#xE0DA;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                    <Label Text="API keys"
+                                           FontSize="14"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Optional — bring your own provider key"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label x:Name="KeysChevron"
+                                       Grid.Column="2"
+                                       Text="&#xE313;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnToggleKeysTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <VerticalStackLayout x:Name="KeysSection" IsVisible="False" Spacing="0">
+
+                                <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                                <VerticalStackLayout Padding="16,10" Spacing="4">
+                                    <Label Text="DeepL"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Entry x:Name="DeepLKeyEntry"
+                                           IsPassword="True"
+                                           Placeholder="xxxxxxxx-…:fx  (free key) or a paid key"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                </VerticalStackLayout>
+
+                                <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                                <VerticalStackLayout Padding="16,10" Spacing="4">
+                                    <Label Text="Azure Translator"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Entry x:Name="AzureKeyEntry"
+                                           IsPassword="True"
+                                           Placeholder="Subscription key"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                    <Entry x:Name="AzureRegionEntry"
+                                           Placeholder="Region (e.g. eastasia)"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                </VerticalStackLayout>
+
+                                <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                                <VerticalStackLayout Padding="16,10" Spacing="4">
+                                    <Label Text="OpenAI (ChatGPT)"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Entry x:Name="OpenAiKeyEntry"
+                                           IsPassword="True"
+                                           Placeholder="sk-..."
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                    <Entry x:Name="OpenAiModelEntry"
+                                           Placeholder="Model (default: gpt-4o-mini)"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                </VerticalStackLayout>
+
+                                <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                                <VerticalStackLayout Padding="16,10" Spacing="4">
+                                    <Label Text="Anthropic Claude"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Entry x:Name="ClaudeKeyEntry"
+                                           IsPassword="True"
+                                           Placeholder="sk-ant-..."
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                    <Entry x:Name="ClaudeModelEntry"
+                                           Placeholder="Model (default: claude-3-5-haiku-latest)"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                </VerticalStackLayout>
+
+                                <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                                <VerticalStackLayout Padding="16,10" Spacing="4">
+                                    <Label Text="Google Gemini"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Entry x:Name="GeminiKeyEntry"
+                                           IsPassword="True"
+                                           Placeholder="AIza..."
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                    <Entry x:Name="GeminiModelEntry"
+                                           Placeholder="Model (default: gemini-2.0-flash)"
+                                           PlaceholderColor="{DynamicResource TextMuted}"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           BackgroundColor="Transparent" />
+                                </VerticalStackLayout>
+
                             </VerticalStackLayout>
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSaveTranslationApiTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Save -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE161;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Save settings"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Applied to your next translation"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnSaveTranslationApiTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
 
                 <!-- ── BOOKMARKS ───────────────────────────── -->
-                <Label Text="BOOKMARKS"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <Border x:Name="BookmarksCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Backup Bookmarks -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                        <Grid ClassId="Bookmarks"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 12"
+                                    WidthRequest="40" HeightRequest="40"
+                                    VerticalOptions="Center"
+                                    Margin="0,0,14,0">
+                                <Label Text="&#xE866;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Bookmarks"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Text="Export and import saved bookmarks"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </VerticalStackLayout>
+                            <Label x:Name="BookmarksCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="22"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                        <VerticalStackLayout x:Name="BookmarksContent" IsVisible="False">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Backup Bookmarks -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE2C4;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Backup Bookmarks"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Export all bookmarks to a JSON file"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnBackupBookmarksTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Restore Bookmarks -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE2C6;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Restore Bookmarks"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Import bookmarks from a JSON backup file"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRestoreBookmarksTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
+
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- ── BACKUP ──────────────────────────────── -->
+                <Border x:Name="BackupCard"
+                        BackgroundColor="{DynamicResource BgCard}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 20"
+                        Padding="0">
+                    <VerticalStackLayout>
+
+                        <Grid ClassId="Backup"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
                                     BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
@@ -812,182 +1022,128 @@
                                        VerticalOptions="Center" />
                             </Border>
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Backup Bookmarks"
+                                <Label Text="Backup"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Export all bookmarks to a JSON file"
+                                <Label Text="Full app backup &amp; restore (.zip)"
                                        FontSize="12"
                                        TextColor="{DynamicResource TextMuted}" />
                             </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
+                            <Label x:Name="BackupCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="22"
                                    TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
                             <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnBackupBookmarksTapped" />
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
                             </Grid.GestureRecognizers>
                         </Grid>
 
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+                        <VerticalStackLayout x:Name="BackupContent" IsVisible="False">
 
-                        <!-- Restore Bookmarks -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE2C6;"
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Create Backup -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE2C4;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Create Backup"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Bookmarks, history, downloads, covers &amp; pins"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
                                        FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
                                        VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Restore Bookmarks"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Import bookmarks from a JSON backup file"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="22"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRestoreBookmarksTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnCreateBackupTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Restore Backup -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE2C6;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Restore Backup"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Restore from a .zip backup file"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRestoreBackupTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- ── BACKUP ─────────────────────────────── -->
-                <Label Text="BACKUP"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <!-- ── UPDATE ──────────────────────────────── -->
+                <Border x:Name="UpdateCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Create Backup -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                        <Grid ClassId="Update"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
                                     BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
                                     StrokeShape="RoundRectangle 12"
                                     WidthRequest="40" HeightRequest="40"
                                     VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE2C4;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Create Backup"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Bookmarks, history, downloads, covers &amp; pins"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="22"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnCreateBackupTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Restore Backup -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="&#xE2C6;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Restore Backup"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Restore from a .zip backup file"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="22"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRestoreBackupTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                    </VerticalStackLayout>
-                </Border>
-
-                <!-- ── UPDATE ─────────────────────────────── -->
-
-                <Label Text="UPDATE"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
-                        Stroke="{DynamicResource Stroke}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 20"
-                        Padding="0">
-                    <VerticalStackLayout>
-
-                        <!-- Current version + update status -->
-                        <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Start"
                                     Margin="0,0,14,0">
                                 <Label Text="&#xE923;"
                                        FontFamily="{DynamicResource IconFont}"
@@ -996,133 +1152,136 @@
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
-                                <Label x:Name="UpdateVersionLabel"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label x:Name="UpdateStatusLabel"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- Check / Install button -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label x:Name="UpdateActionIcon"
-                                       Text="&#xE923;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label x:Name="UpdateActionLabel"
-                                       Text="Check for Updates"
+                                <Label Text="Update"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
-                                <Label x:Name="UpdateActionSub"
-                                       Text="Tap to check GitHub releases"
+                                <Label x:Name="UpdateSummaryLabel"
                                        FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
+                                       TextColor="{DynamicResource TextMuted}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
                             </VerticalStackLayout>
-                            <!-- Progress bar (visible during download) -->
-                            <VerticalStackLayout Grid.Column="2"
-                                                 x:Name="UpdateProgressStack"
-                                                 IsVisible="False"
-                                                 WidthRequest="60"
-                                                 VerticalOptions="Center">
-                                <Label x:Name="UpdateProgressLabel"
-                                       FontSize="12"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       HorizontalOptions="Center" />
-                                <ProgressBar x:Name="UpdateProgressBar"
-                                             Progress="0"
-                                             ProgressColor="{DynamicResource AccentLight}"
-                                             HeightRequest="4" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   x:Name="UpdateChevron"
-                                   Text="{DynamicResource IconChevronRight}"
+                            <Label x:Name="UpdateCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="22"
                                    TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
                             <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnUpdateTapped" />
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
                             </Grid.GestureRecognizers>
                         </Grid>
+
+                        <VerticalStackLayout x:Name="UpdateContent" IsVisible="False">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Current version + update status -->
+                            <Grid ColumnDefinitions="Auto,*" Padding="16,16,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Start"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE923;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
+                                    <Label x:Name="UpdateVersionLabel"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="UpdateStatusLabel"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Check / Install button -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14,16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label x:Name="UpdateActionIcon"
+                                           Text="&#xE923;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label x:Name="UpdateActionLabel"
+                                           Text="Check for Updates"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="UpdateActionSub"
+                                           Text="Tap to check GitHub releases"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <!-- Progress bar (visible during download) -->
+                                <VerticalStackLayout Grid.Column="2"
+                                                     x:Name="UpdateProgressStack"
+                                                     IsVisible="False"
+                                                     WidthRequest="60"
+                                                     VerticalOptions="Center">
+                                    <Label x:Name="UpdateProgressLabel"
+                                           FontSize="12"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center" />
+                                    <ProgressBar x:Name="UpdateProgressBar"
+                                                 Progress="0"
+                                                 ProgressColor="{DynamicResource AccentLight}"
+                                                 HeightRequest="4" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       x:Name="UpdateChevron"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnUpdateTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
 
                 <!-- ── SUPPORT ─────────────────────────────── -->
-                <Label Text="SUPPORT"
-                       FontSize="11"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource AccentLight}"
-                       CharacterSpacing="1.5"
-                       Margin="4,16,0,6" />
-
-                <Border BackgroundColor="{DynamicResource BgCard}"
+                <Border x:Name="SupportCard"
+                        BackgroundColor="{DynamicResource BgCard}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 20"
                         Padding="0">
                     <VerticalStackLayout>
 
-                        <!-- Bug Report -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,16,16,16">
-                            <Border Grid.Column="0"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    WidthRequest="40" HeightRequest="40"
-                                    VerticalOptions="Center"
-                                    Margin="0,0,14,0">
-                                <Label Text="{DynamicResource IconBug}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource Danger}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="Report a Bug"
-                                       FontSize="15"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Open a GitHub issue"
-                                       FontSize="12"
-                                       TextColor="{DynamicResource TextMuted}" />
-                            </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="22"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                            <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnBugReportTapped" />
-                            </Grid.GestureRecognizers>
-                        </Grid>
-
-                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
-
-                        <!-- About -->
-                        <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,16,16,16">
+                        <Grid ClassId="Support"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
                             <Border Grid.Column="0"
                                     BackgroundColor="{DynamicResource AccentContainer}"
                                     StrokeThickness="0"
@@ -1138,24 +1297,105 @@
                                        VerticalOptions="Center" />
                             </Border>
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="About Shuka"
+                                <Label Text="Support"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="Version, licenses &amp; credits"
+                                <Label Text="Bug reports, version &amp; licenses"
                                        FontSize="12"
                                        TextColor="{DynamicResource TextMuted}" />
                             </VerticalStackLayout>
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
+                            <Label x:Name="SupportCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="22"
                                    TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
                             <Grid.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnAboutTapped" />
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
                             </Grid.GestureRecognizers>
                         </Grid>
+
+                        <VerticalStackLayout x:Name="SupportContent" IsVisible="False">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Bug Report -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconBug}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource Danger}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Report a Bug"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Open a GitHub issue"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnBugReportTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- About -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="{DynamicResource IconInfo}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="About Shuka"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Version, licenses &amp; credits"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="2"
+                                       Text="{DynamicResource IconChevronRight}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="22"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Grid.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnAboutTapped" />
+                                </Grid.GestureRecognizers>
+                            </Grid>
+
+                        </VerticalStackLayout>
 
                     </VerticalStackLayout>
                 </Border>
@@ -1165,7 +1405,7 @@
                        FontSize="12"
                        TextColor="{DynamicResource TextMuted}"
                        HorizontalOptions="Center"
-                       Margin="0,16,0,0" />
+                       Margin="0,12,0,0" />
 
             </VerticalStackLayout>
         </ScrollView>
