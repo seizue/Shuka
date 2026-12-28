@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="48" height="48">
 
   <!-- Petal 1 — top (0°) -->
   <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"

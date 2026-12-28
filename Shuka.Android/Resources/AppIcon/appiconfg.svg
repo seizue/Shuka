@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
 
+  <!-- Scaled to 0.625 so the lily (spanning 50% of the 108dp adaptive icon canvas)
+       sits comfortably inside Android's 66dp safe zone / 72dp launcher mask. -->
+  <g transform="translate(50 50) scale(0.625) translate(-50 -50)">
+
   <!-- Petal 1 — top (0°) -->
   <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
         fill="#7A4E4F"/>
@@ -67,6 +71,8 @@
   <g transform="rotate(300 50 50)">
     <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
     <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+  </g>
+
   </g>
 
 </svg>

@@ -41,7 +41,7 @@
     <MauiImage Include="Resources\Images\tab_downloads.svg" />
     <MauiImage Include="Resources\Images\tab_history.svg" />
     <MauiImage Include="Resources\Images\tab_discover.svg" />
-    <MauiImage Include="Resources\Images\lily.svg" />
+    <MauiImage Include="Resources\Images\lily.svg" BaseSize="48,48" />
   </ItemGroup>
 
   <!-- Android platform resources -->

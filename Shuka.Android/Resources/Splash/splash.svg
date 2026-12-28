@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
 
-  <!-- Lily mark scaled to 0.55 so petal tips (radius ~22) sit comfortably inside
-       Android 12+'s circular splash mask safe zone (~33.3 radius inside the 100x100 viewBox).
+  <!-- Lily mark scaled to 1.05 inside the 100x100 viewBox (rendered at 108dp on Android 12+,
+       fitting cleanly inside Android 12+'s 160dp circular splash safe zone).
        Background fill is supplied by MauiSplashScreen Color="#0F1117". -->
-  <g transform="translate(50 50) scale(0.55) translate(-50 -50)">
+  <g transform="translate(50 50) scale(1.05) translate(-50 -50)">
 
     <!-- Petal 1 — top (0°) -->
     <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
