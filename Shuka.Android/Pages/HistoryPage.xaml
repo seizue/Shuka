@@ -521,6 +521,60 @@
                                    VerticalOptions="Center" />
                         </Grid>
 
+                        <!-- Missing file status banner (shown when dot is orange) -->
+                        <Border x:Name="OptionsSheetMissingBanner"
+                                IsVisible="False"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="#FB923C"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="12,10">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Border WidthRequest="10"
+                                        HeightRequest="10"
+                                        StrokeThickness="0"
+                                        StrokeShape="Ellipse"
+                                        BackgroundColor="#FB923C"
+                                        VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="File not available — select location or scan folders below"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       TextColor="#FB923C"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Reading Progress Option -->
+                        <Border x:Name="OptionsSheetProgressBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                <Label Text="{DynamicResource IconBook}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Reading Progress"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="OptionsSheetProgressValueLabel"
+                                       Grid.Column="2"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetProgressTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
                         <!-- Share Option -->
                         <Border x:Name="OptionsSheetShareBtn"
                                 BackgroundColor="{DynamicResource BgInput}"
@@ -571,7 +625,7 @@
                             </Border.GestureRecognizers>
                         </Border>
 
-                        <!-- Locate / Link Moved File Option -->
+                        <!-- Locate / Select File Location Option -->
                         <Border x:Name="OptionsSheetLocateBtn"
                                 BackgroundColor="{DynamicResource BgInput}"
                                 Stroke="{DynamicResource Stroke}"
@@ -581,10 +635,10 @@
                                 <Label Text="&#xE2C8;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
+                                       TextColor="#FB923C"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
-                                       Text="Locate EPUB File"
+                                       Text="Select File Location"
                                        FontSize="13"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}"
@@ -592,6 +646,30 @@
                             </Grid>
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnOptionsSheetLocateTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Scan Location Option -->
+                        <Border x:Name="OptionsSheetScanBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE5D5;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="#FB923C"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Scan Location"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetScanTapped" />
                             </Border.GestureRecognizers>
                         </Border>
 
@@ -769,6 +847,195 @@
                         </Grid>
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnRemoveSheetDeleteEpubTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Reading Progress bottom sheet -->
+        <Grid x:Name="ProgressSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnProgressSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="ProgressSheet"
+                    Margin="12,0,12,16"
+                    Padding="16,14,16,14"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnProgressSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="12">
+
+                    <!-- Header -->
+                    <Grid ColumnDefinitions="*,Auto">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Reading Progress"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="ProgressSheetSubtitle"
+                                   FontSize="11"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressSheetCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <!-- Current percentage display -->
+                    <Grid ColumnDefinitions="*,Auto" Padding="4,2">
+                        <Label x:Name="ProgressSheetPercentLabel"
+                               Text="0%"
+                               FontSize="28"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                        <Border Grid.Column="1"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="10,4"
+                                VerticalOptions="Center">
+                            <Label x:Name="ProgressSheetStatusLabel"
+                                   Text="Unread"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextSecondary}" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Slider -->
+                    <Slider x:Name="ProgressSlider"
+                            Minimum="0"
+                            Maximum="100"
+                            MinimumTrackColor="{DynamicResource AccentLight}"
+                            MaximumTrackColor="{DynamicResource ProgressTrack}"
+                            ThumbColor="{DynamicResource AccentLight}"
+                            ValueChanged="OnProgressSliderChanged" />
+
+                    <!-- Quick preset chips -->
+                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                        <Border Grid.Column="0" ClassId="0"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10" Padding="0,8">
+                            <Label Text="0%" FontSize="11" FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="1" ClassId="25"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10" Padding="0,8">
+                            <Label Text="25%" FontSize="11" FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="2" ClassId="50"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10" Padding="0,8">
+                            <Label Text="50%" FontSize="11" FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="3" ClassId="75"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10" Padding="0,8">
+                            <Label Text="75%" FontSize="11" FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="4" ClassId="100"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10" Padding="0,8">
+                            <Label Text="100%" FontSize="11" FontAttributes="Bold"
+                                   TextColor="{DynamicResource Success}"
+                                   HorizontalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </Grid>
+
+                    <!-- Optional jump by chapter -->
+                    <Border x:Name="ProgressChapterRow"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,4">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                            <Label Text="Chapter"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextSecondary}"
+                                   VerticalOptions="Center" />
+                            <Entry Grid.Column="1"
+                                   x:Name="ProgressChapterEntry"
+                                   Keyboard="Numeric"
+                                   Placeholder="0"
+                                   WidthRequest="72"
+                                   HeightRequest="38"
+                                   FontSize="13"
+                                   HorizontalTextAlignment="End"
+                                   TextChanged="OnProgressChapterTextChanged" />
+                            <Label Grid.Column="2"
+                                   x:Name="ProgressChapterTotalLabel"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Save button -->
+                    <Border BackgroundColor="{DynamicResource AccentContainer}"
+                            Stroke="{DynamicResource AccentLight}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="14,12">
+                        <Label Text="Save Progress"
+                               FontSize="14"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               HorizontalOptions="Center" />
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnProgressSaveTapped" />
                         </Border.GestureRecognizers>
                     </Border>
 

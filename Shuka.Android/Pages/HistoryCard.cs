@@ -51,6 +51,14 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
         }
     }
 
+    public int ReadProgress => Entry.ReadProgress;
+
+    public bool IsFileAvailable => Entry.IsFileAvailable;
+
+    public void NotifyProgressChanged() => OnPropertyChanged(nameof(ReadProgress));
+
+    public void NotifyFileStatusChanged() => OnPropertyChanged(nameof(IsFileAvailable));
+
     public HistoryDisplayEntry(HistoryEntry entry, bool isSelectMode, bool isSelected, double gridCardHeight)
     {
         Entry = entry;
@@ -89,15 +97,27 @@ public class HistoryCard : ContentView
     private Border? _coverBorder;
     private Label? _authorLabel;
     private Label? _metaLabel;
-    private Label? _fileLabel;
-    private Span? _fileIconSpan;
-    private Span? _fileTextSpan;
+
+    // Shared file-availability indicator dot (top-left on both Grid and List cards).
+    private static readonly Color MissingFileOrange = Color.FromArgb("#FB923C");
+    private Border? _fileStatusDot;
+    private bool? _appliedFileAvailable;
+
+    // Reading progress parts (shared bar + grid badge / list row).
+    private Grid? _progressTrackGrid;
+    private ColumnDefinition? _progressFillCol;
+    private ColumnDefinition? _progressRemCol;
+    private BoxView? _progressFillBar;
+    private Border? _gridProgressBadge;
+    private Label? _gridProgressLabel;
+    private Grid? _listProgressRow;
+    private Label? _listProgressLabel;
 
     private HistoryDisplayEntry? _display;
-    private bool _fileExists;
     private string? _appliedStrokeKey;
     private string? _appliedCoverBgKey;
-    private string? _appliedFileColorKey;
+    private string? _appliedProgressColorKey;
+    private bool? _appliedHasProgress;
 
     public HistoryCard(bool isCompact)
     {
@@ -154,6 +174,14 @@ public class HistoryCard : ContentView
             VerticalOptions = LayoutOptions.Center,
         };
 
+        CreateProgressBarTrack(height: 3, translucentTrack: true);
+
+        var overlayStack = new VerticalStackLayout
+        {
+            Spacing  = 0,
+            Children = { _titleLabel, _progressTrackGrid! },
+        };
+
         var titleOverlay = new Border
         {
             StrokeThickness = 0,
@@ -163,7 +191,28 @@ public class HistoryCard : ContentView
                 CornerRadius = new CornerRadius(0, 0, 12, 12)
             },
             VerticalOptions = LayoutOptions.End,
-            Content         = _titleLabel,
+            Content         = overlayStack,
+        };
+
+        _gridProgressLabel = new Label
+        {
+            FontSize          = 9.5,
+            FontAttributes    = FontAttributes.Bold,
+            TextColor         = Colors.White,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions   = LayoutOptions.Center,
+        };
+
+        _gridProgressBadge = new Border
+        {
+            StrokeThickness   = 0,
+            BackgroundColor   = Color.FromRgba(0, 0, 0, 180),
+            StrokeShape       = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
+            Padding           = new Thickness(6, 2),
+            VerticalOptions   = LayoutOptions.Center,
+            Opacity           = 0,
+            InputTransparent  = true,
+            Content           = _gridProgressLabel,
         };
 
         var moreIcon = new Label
@@ -200,10 +249,24 @@ public class HistoryCard : ContentView
             })
         });
 
+        _fileStatusDot = CreateFileStatusDot(9);
+        _fileStatusDot.VerticalOptions = LayoutOptions.Center;
+
+        var topLeftCluster = new HorizontalStackLayout
+        {
+            Spacing           = 4,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions   = LayoutOptions.Start,
+            Margin            = new Thickness(5),
+            InputTransparent  = true,
+            Children          = { _fileStatusDot, _gridProgressBadge },
+        };
+
         var cardGrid = new Grid();
         cardGrid.Add(_coverFallbackBg);
         cardGrid.Add(_coverImg);
         cardGrid.Add(titleOverlay);
+        cardGrid.Add(topLeftCluster);
         cardGrid.Add(moreBtn);
         cardGrid.Add(_checkOverlay);
 
@@ -284,28 +347,47 @@ public class HistoryCard : ContentView
         _metaLabel = new Label { FontSize = 11 };
         _metaLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
-        _fileLabel = new Label { FontSize = 11 };
-        _fileLabel.SetDynamicResource(Label.TextColorProperty, "Success");
+        CreateProgressBarTrack(height: 4, translucentTrack: false);
 
-        _fileIconSpan = new Span
+        var trackContainer = new Border
         {
-            FontFamily = "MaterialSymbols",
-            FontSize   = 12,
+            StrokeThickness = 0,
+            StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 2 },
+            HeightRequest   = 4,
+            VerticalOptions = LayoutOptions.Center,
+            Content         = _progressTrackGrid!,
         };
-        _fileTextSpan = new Span
+        trackContainer.SetDynamicResource(Border.BackgroundColorProperty, "ProgressTrack");
+
+        _listProgressLabel = new Label
         {
-            // No FontFamily → inherits app default font
+            FontSize        = 10.5,
+            FontAttributes  = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
         };
-        _fileLabel.FormattedText = new FormattedString
+
+        _listProgressRow = new Grid
         {
-            Spans = { _fileIconSpan, _fileTextSpan }
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            ColumnSpacing = 8,
+            IsVisible     = false,
+            Children      = { trackContainer, _listProgressLabel },
         };
+        Grid.SetColumn(trackContainer, 0);
+        Grid.SetColumn(_listProgressLabel, 1);
+
+        _fileStatusDot = CreateFileStatusDot(10);
+        _fileStatusDot.Margin = new Thickness(4);
 
         var textStack = new VerticalStackLayout
         {
             Spacing         = 4,
             VerticalOptions = LayoutOptions.Center,
-            Children        = { _titleLabel, _authorLabel, _metaLabel, _fileLabel }
+            Children        = { _titleLabel, _authorLabel, _metaLabel, _listProgressRow }
         };
 
         var moreIcon = new Label
@@ -346,6 +428,7 @@ public class HistoryCard : ContentView
             VerticalOptions = LayoutOptions.Center,
         };
         coverContainer.Add(_coverBorder);
+        coverContainer.Add(_fileStatusDot);
         coverContainer.Add(_checkOverlay);
 
         var contentGrid = new Grid
@@ -412,6 +495,12 @@ public class HistoryCard : ContentView
                 case nameof(HistoryDisplayEntry.GridCardHeight):
                     ApplyGridHeight();
                     break;
+                case nameof(HistoryDisplayEntry.ReadProgress):
+                    ApplyProgress();
+                    break;
+                case nameof(HistoryDisplayEntry.IsFileAvailable):
+                    ApplyFileStatus();
+                    break;
                 default:
                     Apply();
                     break;
@@ -472,29 +561,137 @@ public class HistoryCard : ContentView
                 if (_metaLabel.Text != meta)
                     _metaLabel.Text = meta;
             }
+        }
 
-            _fileExists = entry.IsFileAvailable;
-            string fileColorKey = _fileExists ? "Success" : "Warning";
-            if (_fileLabel != null && _appliedFileColorKey != fileColorKey)
+        ApplyFileStatus();
+        ApplyProgress();
+        ApplySelection();
+    }
+
+    private static Border CreateFileStatusDot(double size)
+    {
+        var dot = new Border
+        {
+            StrokeThickness   = 1.5,
+            StrokeShape       = new Microsoft.Maui.Controls.Shapes.Ellipse(),
+            WidthRequest      = size,
+            HeightRequest     = size,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions   = LayoutOptions.Start,
+            InputTransparent  = true,
+        };
+        dot.SetDynamicResource(Border.StrokeProperty, "BgCard");
+        return dot;
+    }
+
+    private void ApplyFileStatus()
+    {
+        var entry = _display?.Entry;
+        if (entry == null || _fileStatusDot == null) return;
+
+        bool exists = entry.IsFileAvailable;
+        if (_appliedFileAvailable == exists)
+            return;
+
+        _appliedFileAvailable = exists;
+        if (exists)
+        {
+            _fileStatusDot.SetDynamicResource(Border.BackgroundColorProperty, "Success");
+        }
+        else
+        {
+            _fileStatusDot.RemoveDynamicResource(Border.BackgroundColorProperty);
+            _fileStatusDot.BackgroundColor = MissingFileOrange;
+        }
+    }
+
+    private void CreateProgressBarTrack(double height, bool translucentTrack)
+    {
+        _progressFillCol = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
+        _progressRemCol  = new ColumnDefinition { Width = new GridLength(100, GridUnitType.Star) };
+
+        _progressFillBar = new BoxView
+        {
+            HeightRequest     = height,
+            VerticalOptions   = LayoutOptions.Fill,
+            HorizontalOptions = LayoutOptions.Fill,
+        };
+
+        _progressTrackGrid = new Grid
+        {
+            HeightRequest     = height,
+            ColumnDefinitions = new ColumnDefinitionCollection { _progressFillCol, _progressRemCol },
+            IsVisible         = false,
+        };
+        if (translucentTrack)
+            _progressTrackGrid.BackgroundColor = Color.FromRgba(255, 255, 255, 45);
+
+        _progressTrackGrid.Add(_progressFillBar, 0, 0);
+    }
+
+    private void ApplyProgress()
+    {
+        var entry = _display?.Entry;
+        if (entry == null) return;
+
+        int progress = Math.Clamp(entry.ReadProgress, 0, 100);
+        bool hasProgress = progress > 0;
+
+        if (_progressFillCol != null && _progressRemCol != null)
+        {
+            _progressFillCol.Width = new GridLength(progress, GridUnitType.Star);
+            _progressRemCol.Width  = new GridLength(Math.Max(0, 100 - progress), GridUnitType.Star);
+        }
+
+        string colorKey = progress >= 100 ? "Success" : "AccentLight";
+        if (_appliedProgressColorKey != colorKey)
+        {
+            _appliedProgressColorKey = colorKey;
+            _progressFillBar?.SetDynamicResource(BoxView.ColorProperty, colorKey);
+            _listProgressLabel?.SetDynamicResource(Label.TextColorProperty, colorKey);
+        }
+
+        if (_appliedHasProgress != hasProgress)
+        {
+            _appliedHasProgress = hasProgress;
+            if (_isCompact && _progressTrackGrid != null)
+                _progressTrackGrid.IsVisible = hasProgress;
+            if (!_isCompact)
             {
-                _appliedFileColorKey = fileColorKey;
-                _fileLabel.SetDynamicResource(Label.TextColorProperty, fileColorKey);
-            }
-            if (_fileIconSpan != null)
-            {
-                string iconText = _fileExists ? "\uE876" : "\uE5CD";
-                if (_fileIconSpan.Text != iconText)
-                    _fileIconSpan.Text = iconText;
-            }
-            if (_fileTextSpan != null)
-            {
-                string fileText = _fileExists ? " File available" : " File missing / moved";
-                if (_fileTextSpan.Text != fileText)
-                    _fileTextSpan.Text = fileText;
+                if (_progressTrackGrid != null)
+                    _progressTrackGrid.IsVisible = hasProgress;
+                if (_listProgressRow != null)
+                    _listProgressRow.IsVisible = hasProgress;
             }
         }
 
-        ApplySelection();
+        if (_isCompact)
+        {
+            if (_gridProgressLabel != null)
+            {
+                string badgeText = progress >= 100 ? "100%" : $"{progress}%";
+                if (_gridProgressLabel.Text != badgeText)
+                    _gridProgressLabel.Text = badgeText;
+            }
+            UpdateGridProgressBadgeOpacity();
+        }
+        else if (_listProgressLabel != null)
+        {
+            string text = progress >= 100 ? "100%" : $"{progress}%";
+            if (_listProgressLabel.Text != text)
+                _listProgressLabel.Text = text;
+        }
+    }
+
+    private void UpdateGridProgressBadgeOpacity()
+    {
+        bool isSelected = _display != null && _display.IsSelectMode && _display.IsSelected;
+        if (_fileStatusDot != null)
+            _fileStatusDot.Opacity = isSelected ? 0 : 1;
+
+        if (!_isCompact || _gridProgressBadge == null) return;
+        int progress = Math.Clamp(_display?.Entry.ReadProgress ?? 0, 0, 100);
+        _gridProgressBadge.Opacity = (progress > 0 && !isSelected) ? 1 : 0;
     }
 
     private void ApplyGridHeight()
@@ -511,9 +708,7 @@ public class HistoryCard : ContentView
         // The selection visuals only change when a cell enters/leaves select mode. Applying them
         // on every recycle would re-issue a SetDynamicResource (resource-system churn) for each
         // cell bound during a scroll, so skip the work unless the resulting stroke actually differs.
-        string strokeKey = isSelected
-            ? "AccentLight"
-            : (_isCompact || _fileExists) ? "Stroke" : "Warning";
+        string strokeKey = isSelected ? "AccentLight" : "Stroke";
 
         if (_appliedStrokeKey == strokeKey)
             return;
@@ -523,6 +718,7 @@ public class HistoryCard : ContentView
         _checkOverlay.IsVisible = isSelected;
         _card.StrokeThickness   = isSelected ? 3 : 1;
         _card.SetDynamicResource(Border.StrokeProperty, strokeKey);
+        UpdateGridProgressBadgeOpacity();
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

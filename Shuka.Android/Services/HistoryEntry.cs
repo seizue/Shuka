@@ -18,6 +18,8 @@ public class HistoryEntry
     public int      ChapterLimit   { get; set; }
     public bool     Translate      { get; set; } = true;
     public DateTime CompletedAt    { get; set; }  = DateTime.Now;
+    public int      ReadProgress   { get; set; }  // 0..100 (%)
+    public int      LastReadChapter { get; set; } // optional chapter number (0 when unset)
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsFileAvailable { get; set; }

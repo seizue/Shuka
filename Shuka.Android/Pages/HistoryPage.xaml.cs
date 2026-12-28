@@ -24,6 +24,9 @@ public partial class HistoryPage : ContentPage
 
     private bool _isOptionsSheetOpen;
     private HistoryEntry? _activeOptionsEntry;
+    private bool _isProgressSheetOpen;
+    private HistoryEntry? _activeProgressEntry;
+    private bool _updatingProgressControls;
     private bool _isRemoveSheetOpen;
     private TaskCompletionSource<RemoveSheetChoice>? _removeSheetTcs;
     private bool _isPageActionsSheetOpen;
@@ -119,6 +122,13 @@ public partial class HistoryPage : ContentPage
         {
             _isPageActionsSheetOpen = false;
             PageActionsSheetOverlay.IsVisible = false;
+        }
+
+        if (_isProgressSheetOpen)
+        {
+            _isProgressSheetOpen = false;
+            ProgressSheetOverlay.IsVisible = false;
+            _activeProgressEntry = null;
         }
     }
 
@@ -442,6 +452,11 @@ public partial class HistoryPage : ContentPage
         if (_isOptionsSheetOpen)
         {
             _ = HideOptionsSheetAsync();
+            return true;
+        }
+        if (_isProgressSheetOpen)
+        {
+            _ = HideProgressSheetAsync();
             return true;
         }
         if (_selectMode)
@@ -1166,14 +1181,17 @@ public partial class HistoryPage : ContentPage
         _isOptionsSheetOpen = true;
         _activeOptionsEntry = entry;
         OptionsSheetSubtitle.Text = entry.Title;
+        OptionsSheetProgressValueLabel.Text = entry.ReadProgress > 0 ? $"{Math.Clamp(entry.ReadProgress, 0, 100)}%" : "Unread";
         UpdateOptionsSheetBookmarkButton(entry);
 
         // Show the sheet immediately with buttons hidden — don't block the UI
         // waiting for file I/O. Resolve the path on a background thread and
         // update the buttons once done.
+        OptionsSheetMissingBanner.IsVisible = false;
         OptionsSheetShareBtn.IsVisible      = false;
         OptionsSheetRedownloadBtn.IsVisible = false;
         OptionsSheetLocateBtn.IsVisible     = false;
+        OptionsSheetScanBtn.IsVisible       = false;
         OptionsSheetCheckingRow.IsVisible   = true;
 
         OptionsSheetOverlay.IsVisible = true;
@@ -1210,16 +1228,20 @@ public partial class HistoryPage : ContentPage
             entry.IsFileAvailable = true;
             _ = HistoryService.Instance.SaveAsync();
         }
-        else if (fileExists)
+        else
         {
-            entry.IsFileAvailable = true;
+            entry.IsFileAvailable = fileExists;
         }
+
+        NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
 
         // Hide the checking indicator and reveal the correct buttons
         OptionsSheetCheckingRow.IsVisible   = false;
+        OptionsSheetMissingBanner.IsVisible = !fileExists;
         OptionsSheetShareBtn.IsVisible      = fileExists;
         OptionsSheetRedownloadBtn.IsVisible = !fileExists;
         OptionsSheetLocateBtn.IsVisible     = !fileExists;
+        OptionsSheetScanBtn.IsVisible       = !fileExists;
     }
 
     private async Task HideOptionsSheetAsync()
@@ -1260,6 +1282,216 @@ public partial class HistoryPage : ContentPage
         OnShareRequested(entry);
     }
 
+    private async void OnOptionsSheetProgressTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsEntry == null) return;
+        var entry = _activeOptionsEntry;
+        await HideOptionsSheetAsync();
+        await ShowProgressSheetAsync(entry);
+    }
+
+    // ── Reading Progress sheet ────────────────────────────────────────────────
+
+    private async Task ShowProgressSheetAsync(HistoryEntry entry)
+    {
+        if (_isProgressSheetOpen || entry == null)
+            return;
+
+        _isProgressSheetOpen = true;
+        _activeProgressEntry = entry;
+
+        int progress = Math.Clamp(entry.ReadProgress, 0, 100);
+        ProgressSheetSubtitle.Text = entry.Title;
+
+        _updatingProgressControls = true;
+        try
+        {
+            ProgressSlider.Value = progress;
+            UpdateProgressSheetLabels(progress);
+
+            if (entry.ChapterCount > 0)
+            {
+                ProgressChapterRow.IsVisible = true;
+                ProgressChapterTotalLabel.Text = $"/ {entry.ChapterCount}";
+                int ch = entry.LastReadChapter > 0
+                    ? Math.Clamp(entry.LastReadChapter, 0, entry.ChapterCount)
+                    : (int)Math.Round(progress * entry.ChapterCount / 100.0);
+                ProgressChapterEntry.Text = ch > 0 ? ch.ToString() : "";
+            }
+            else
+            {
+                ProgressChapterRow.IsVisible = false;
+                ProgressChapterEntry.Text = "";
+            }
+        }
+        finally
+        {
+            _updatingProgressControls = false;
+        }
+
+        ProgressSheetOverlay.IsVisible = true;
+        ProgressSheetOverlay.Opacity   = 0;
+        ProgressSheet.Opacity          = 0;
+        ProgressSheet.TranslationY     = 28;
+
+        UpdateSheetBottomMargins();
+
+        await Task.WhenAll(
+            ProgressSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            ProgressSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            ProgressSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideProgressSheetAsync()
+    {
+        if (!_isProgressSheetOpen)
+            return;
+
+        _isProgressSheetOpen = false;
+        ProgressSheet.CancelAnimations();
+        ProgressSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            ProgressSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            ProgressSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            ProgressSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        ProgressSheetOverlay.IsVisible = false;
+        _activeProgressEntry = null;
+    }
+
+    private void UpdateProgressSheetLabels(int progress)
+    {
+        ProgressSheetPercentLabel.Text = $"{progress}%";
+        ProgressSheetPercentLabel.SetDynamicResource(
+            Label.TextColorProperty, progress >= 100 ? "Success" : "AccentLight");
+
+        if (progress <= 0)
+        {
+            ProgressSheetStatusLabel.Text = "Unread";
+            ProgressSheetStatusLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        }
+        else if (progress >= 100)
+        {
+            ProgressSheetStatusLabel.Text = "Completed";
+            ProgressSheetStatusLabel.SetDynamicResource(Label.TextColorProperty, "Success");
+        }
+        else
+        {
+            ProgressSheetStatusLabel.Text = "Reading";
+            ProgressSheetStatusLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+        }
+    }
+
+    private void ApplyProgressToControls(int progress, bool updateSlider, int? explicitChapter = null)
+    {
+        progress = Math.Clamp(progress, 0, 100);
+        _updatingProgressControls = true;
+        try
+        {
+            if (updateSlider)
+                ProgressSlider.Value = progress;
+            UpdateProgressSheetLabels(progress);
+
+            if (_activeProgressEntry is { ChapterCount: > 0 } entry)
+            {
+                int ch = explicitChapter is > 0
+                    ? Math.Clamp(explicitChapter.Value, 0, entry.ChapterCount)
+                    : (int)Math.Round(progress * entry.ChapterCount / 100.0);
+                ProgressChapterEntry.Text = ch > 0 ? ch.ToString() : "";
+            }
+        }
+        finally
+        {
+            _updatingProgressControls = false;
+        }
+    }
+
+    private void OnProgressSliderChanged(object sender, ValueChangedEventArgs e)
+    {
+        if (_updatingProgressControls) return;
+        ApplyProgressToControls((int)Math.Round(e.NewValue), updateSlider: false);
+    }
+
+    private void OnProgressPresetTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is not Element el || !int.TryParse(el.ClassId, out int preset))
+            return;
+
+        ApplyProgressToControls(preset, updateSlider: true);
+    }
+
+    private void OnProgressChapterTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingProgressControls || _activeProgressEntry is not { ChapterCount: > 0 } entry)
+            return;
+
+        int ch = 0;
+        if (!string.IsNullOrWhiteSpace(e.NewTextValue) && !int.TryParse(e.NewTextValue.Trim(), out ch))
+            return;
+
+        ch = Math.Clamp(ch, 0, entry.ChapterCount);
+        int pct = ch == 0
+            ? 0
+            : Math.Clamp((int)Math.Round(ch * 100.0 / entry.ChapterCount), 1, 100);
+
+        _updatingProgressControls = true;
+        try
+        {
+            ProgressSlider.Value = pct;
+            UpdateProgressSheetLabels(pct);
+        }
+        finally
+        {
+            _updatingProgressControls = false;
+        }
+    }
+
+    private async void OnProgressSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HideProgressSheetAsync();
+
+    private void OnProgressSheetTapped(object sender, TappedEventArgs e)
+    {
+        // Swallow tap so overlay handler does not close it.
+    }
+
+    private async void OnProgressSheetCloseTapped(object sender, TappedEventArgs e)
+        => await HideProgressSheetAsync();
+
+    private async void OnProgressSaveTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeProgressEntry is not { } entry) return;
+
+        int pct = Math.Clamp((int)Math.Round(ProgressSlider.Value), 0, 100);
+        entry.ReadProgress = pct;
+
+        if (entry.ChapterCount > 0 &&
+            int.TryParse(ProgressChapterEntry.Text?.Trim(), out int ch))
+        {
+            entry.LastReadChapter = Math.Clamp(ch, 0, entry.ChapterCount);
+        }
+        else
+        {
+            entry.LastReadChapter = 0;
+        }
+
+        NotifyDisplayEntry(entry.Id, d => d.NotifyProgressChanged());
+
+        await HideProgressSheetAsync();
+        _ = HistoryService.Instance.SaveAsync();
+    }
+
+    private void NotifyDisplayEntry(Guid entryId, Action<HistoryDisplayEntry> notify)
+    {
+        foreach (var display in _displayEntries)
+        {
+            if (display.Entry.Id == entryId)
+            {
+                notify(display);
+                break;
+            }
+        }
+    }
+
     private async void OnOptionsSheetRedownloadTapped(object sender, TappedEventArgs e)
     {
         if (_activeOptionsEntry == null) return;
@@ -1274,6 +1506,36 @@ public partial class HistoryPage : ContentPage
         var entry = _activeOptionsEntry;
         await HideOptionsSheetAsync();
         await LocateAndAdoptEpubAsync(entry);
+    }
+
+    private async void OnOptionsSheetScanTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsEntry == null) return;
+        var entry = _activeOptionsEntry;
+        await HideOptionsSheetAsync();
+
+        await ReconcileMissingFilesAsync(force: true);
+
+        string? resolved = await Task.Run(() =>
+            EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url));
+
+        if (resolved != null)
+        {
+            entry.EpubPath = resolved;
+            entry.IsFileAvailable = true;
+            NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+            _ = HistoryService.Instance.SaveAsync();
+            await DisplayAlertAsync("File Found",
+                $"\"{entry.Title}\" was found at:\n{resolved}", "OK");
+        }
+        else
+        {
+            entry.IsFileAvailable = false;
+            NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+            await DisplayAlertAsync("File Not Found",
+                $"Could not find \"{entry.Title}\" in the scanned folders. Use \"Select File Location\" to pick it manually.",
+                "OK");
+        }
     }
 
     private async void OnOptionsSheetRemoveTapped(object sender, TappedEventArgs e)
@@ -1417,6 +1679,7 @@ public partial class HistoryPage : ContentPage
 #endif
 
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        ProgressSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);

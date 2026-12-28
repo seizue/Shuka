@@ -173,4 +173,25 @@ public class AndroidBugFixRegressionTests
         Assert.DoesNotContain("GetExternalBackupDirs()", queueStore);
         Assert.DoesNotContain("File.WriteAllTextAsync(backupPath", queueStore);
     }
+
+    [Fact]
+    public void HistoryCards_and_HistoryPage_support_reading_progress_percentage()
+    {
+        string entry    = Read("Shuka.Android/Services/HistoryEntry.cs");
+        string card     = Read("Shuka.Android/Pages/HistoryCard.cs");
+        string pageXaml = Read("Shuka.Android/Pages/HistoryPage.xaml");
+        string pageCs   = Read("Shuka.Android/Pages/HistoryPage.xaml.cs");
+
+        Assert.Contains("public int      ReadProgress", entry);
+        Assert.Contains("NotifyProgressChanged", card);
+        Assert.Contains("ApplyProgress", card);
+        Assert.Contains("_gridProgressBadge", card);
+        Assert.Contains("_listProgressRow", card);
+        Assert.Contains("_fileStatusDot", card);
+        Assert.Contains("ProgressSheetOverlay", pageXaml);
+        Assert.Contains("OptionsSheetMissingBanner", pageXaml);
+        Assert.Contains("OptionsSheetScanBtn", pageXaml);
+        Assert.Contains("OnProgressSaveTapped", pageCs);
+        Assert.Contains("OnOptionsSheetScanTapped", pageCs);
+    }
 }
