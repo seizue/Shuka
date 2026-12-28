@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+
+  <!-- Rounded dark background (transparent outside corners) -->
+  <rect x="2" y="2" width="96" height="96" rx="21" ry="21" fill="#0F1117"/>
+
+  <!-- Lily mark (uniform 60° radial symmetry, matching ShukaIcon.png & lily.svg) -->
+  <g transform="translate(50 50) scale(0.95) translate(-50 -50)">
+
+    <!-- Petal 1 — top (0°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          fill="#7A4E4F"/>
+
+    <!-- Petal 2 — top-right (60°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          transform="rotate(60 50 50)"
+          fill="#8B5E5F"/>
+
+    <!-- Petal 3 — bottom-right (120°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          transform="rotate(120 50 50)"
+          fill="#7A4E4F"/>
+
+    <!-- Petal 4 — bottom (180°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          transform="rotate(180 50 50)"
+          fill="#8B5E5F"/>
+
+    <!-- Petal 5 — bottom-left (240°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          transform="rotate(240 50 50)"
+          fill="#7A4E4F"/>
+
+    <!-- Petal 6 — top-left (300°) -->
+    <path d="M50 48 C40 38 34 22 50 10 C66 22 60 38 50 48Z"
+          transform="rotate(300 50 50)"
+          fill="#8B5E5F"/>
+
+    <!-- Petal veins -->
+    <path d="M50 48 L50 10" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+    <path d="M50 48 L50 10" transform="rotate(60 50 50)" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+    <path d="M50 48 L50 10" transform="rotate(120 50 50)" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+    <path d="M50 48 L50 10" transform="rotate(180 50 50)" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+    <path d="M50 48 L50 10" transform="rotate(240 50 50)" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+    <path d="M50 48 L50 10" transform="rotate(300 50 50)" stroke="#533738" stroke-width="0.6" fill="none" opacity="0.5"/>
+
+    <!-- Center -->
+    <circle cx="50" cy="50" r="8" fill="#533738"/>
+    <circle cx="50" cy="50" r="5" fill="#8B5E5F"/>
+    <circle cx="50" cy="50" r="2.5" fill="#C4888A"/>
+
+    <!-- Stamens — 6 radiating outward -->
+    <g>
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+    <g transform="rotate(60 50 50)">
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+    <g transform="rotate(120 50 50)">
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+    <g transform="rotate(180 50 50)">
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+    <g transform="rotate(240 50 50)">
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+    <g transform="rotate(300 50 50)">
+      <line x1="50" y1="44" x2="50" y2="36" stroke="#C4888A" stroke-width="1" stroke-linecap="round"/>
+      <circle cx="50" cy="35" r="1.8" fill="#EBCB8B"/>
+    </g>
+
+  </g>
+
+</svg>
