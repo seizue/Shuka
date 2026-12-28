@@ -1,5 +1,5 @@
 <div align="center">
-<img src="https://github.com/user-attachments/assets/92bec4c5-db17-4f5a-bbfa-c8bc658acb1f"
+<img src="https://github.com/user-attachments/assets/9163ff79-6f05-41aa-a52a-b296bf8ba088"
      width="140"
      height="140"
      alt="appicon" />
