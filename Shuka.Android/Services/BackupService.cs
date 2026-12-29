@@ -271,6 +271,7 @@ public static class BackupService
 
         if (useLiveSnapshots)
         {
+            await BookmarkService.Instance.LoadedTask;
             var bookmarks = BookmarkService.Instance.GetExportSnapshot();
             bookmarkCount = bookmarks.Count;
             bookmarksJson = JsonSerializer.Serialize(bookmarks);

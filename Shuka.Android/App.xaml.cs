@@ -15,6 +15,7 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        ApplyStatusBarTopPadding();
         
         // Eagerly load reading history in the background so it is ready when navigated to
         _ = HistoryService.Instance;
@@ -495,6 +496,59 @@ public partial class App : Application
     }
 
 #if ANDROID
+    private static void ApplyStatusBarTopPadding()
+    {
+        try
+        {
+            var ctx = global::Android.App.Application.Context;
+            var res = ctx?.Resources;
+            if (ctx == null || res == null) return;
+
+            int px = 0;
+
+            if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.R)
+            {
+#pragma warning disable CA1416
+                var wm = ctx.GetSystemService(global::Android.Content.Context.WindowService)
+                    as global::Android.Views.IWindowManager;
+                var insets = wm?.CurrentWindowMetrics?.WindowInsets;
+                if (insets != null)
+                {
+                    int types = global::Android.Views.WindowInsets.Type.StatusBars()
+                              | global::Android.Views.WindowInsets.Type.DisplayCutout();
+                    px = insets.GetInsetsIgnoringVisibility(types).Top;
+                }
+#pragma warning restore CA1416
+            }
+
+            if (px <= 0)
+            {
+                int resId = res.GetIdentifier("status_bar_height", "dimen", "android");
+                px = resId > 0 ? res.GetDimensionPixelSize(resId) : 0;
+
+                if (global::Android.OS.Build.VERSION.SdkInt >= global::Android.OS.BuildVersionCodes.P)
+                {
+#pragma warning disable CA1416, CA1422
+                    var wm = ctx.GetSystemService(global::Android.Content.Context.WindowService)
+                        as global::Android.Views.IWindowManager;
+                    int cutoutTop = wm?.DefaultDisplay?.Cutout?.SafeInsetTop ?? 0;
+                    if (cutoutTop > px) px = cutoutTop;
+#pragma warning restore CA1416, CA1422
+                }
+            }
+
+            float density = res.DisplayMetrics?.Density ?? 1f;
+            if (density <= 0) density = 1f;
+
+            // Add 5dp below status_bar_height so BgCard starts cleanly below the status bar
+            // icons (matching the ~38dp/105px status bar band on 1080p).
+            double topDip = px > 0 ? (px / (double)density) + 5 : 0;
+            if (Current?.Resources != null)
+                Current.Resources["StatusBarTopPadding"] = new Thickness(0, topDip, 0, 0);
+        }
+        catch { /* fall back to default 0 */ }
+    }
+
     private static global::Android.Graphics.Color ToAndroidColor(Color c) =>
         global::Android.Graphics.Color.Argb(
             (int)(c.Alpha * 255),

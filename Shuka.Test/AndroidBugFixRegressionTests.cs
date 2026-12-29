@@ -354,4 +354,55 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("await HistoryService.Instance.ReplaceCoverAsync(item, coverBytes, coverMime, newCoverUrl);", cs);
         Assert.Contains("NotifyDisplayEntry(item.Id, d => d.NotifyCoverChanged());", cs);
     }
+
+    [Fact]
+    public void Startup_defers_AppShell_tab_prewarm_and_loads_bookmarks_off_ui_thread()
+    {
+        string shell   = Read("Shuka.Android/AppShell.xaml.cs").Replace("\r\n", "\n");
+        string service = Read("Shuka.Android/Services/BookmarkService.cs").Replace("\r\n", "\n");
+        string page    = Read("Shuka.Android/Pages/BookmarksPage.xaml.cs").Replace("\r\n", "\n");
+        string backup  = Read("Shuka.Android/Services/BackupService.cs").Replace("\r\n", "\n");
+
+        Assert.Contains("_ = PrewarmTabsAsync();", shell);
+        Assert.Contains("await Task.Delay(450);", shell);
+        Assert.DoesNotContain("Dispatcher.Dispatch(() =>", shell);
+
+        Assert.Contains("_ = LoadBookmarksAsync();", service);
+        Assert.Contains("public Task LoadedTask => _loadedTcs.Task;", service);
+        Assert.Contains("await Task.Run(() =>", service);
+        Assert.Contains("await BookmarkService.Instance.LoadedTask;", page);
+        Assert.Contains("await BookmarkService.Instance.LoadedTask;", backup);
+    }
+
+    [Fact]
+    public void Tab_pages_lock_header_row_height_use_sync_status_bar_padding_and_MainPage_badge_uses_opacity()
+    {
+        string appXaml      = Read("Shuka.Android/App.xaml");
+        string appCs        = Read("Shuka.Android/App.xaml.cs");
+        string mainXaml     = Read("Shuka.Android/Pages/MainPage.xaml");
+        string mainCs       = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string downloads    = Read("Shuka.Android/Pages/DownloadsPage.xaml");
+        string history      = Read("Shuka.Android/Pages/HistoryPage.xaml");
+        string settings     = Read("Shuka.Android/Pages/SettingsPage.xaml");
+
+        Assert.Contains("x:Key=\"StatusBarTopPadding\"", appXaml);
+        Assert.Contains("ApplyStatusBarTopPadding();", appCs);
+        Assert.Contains("GetIdentifier(\"status_bar_height\", \"dimen\", \"android\")", appCs);
+        Assert.Contains("(px / (double)density) + 5", appCs);
+
+        Assert.Contains("<Grid x:Name=\"RootGrid\" RowDefinitions=\"110,48,*\" Padding=\"{DynamicResource StatusBarTopPadding}\" Opacity=\"1\" SafeAreaEdges=\"None, None, None, SoftInput\">", mainXaml);
+        Assert.Contains("<Grid x:Name=\"RootGrid\" RowDefinitions=\"110,Auto,*\" Padding=\"{DynamicResource StatusBarTopPadding}\" Opacity=\"0\" SafeAreaEdges=\"None, None, None, SoftInput\">", downloads);
+        Assert.Contains("<Grid x:Name=\"RootGrid\" RowDefinitions=\"110,Auto,Auto,*\" Padding=\"{DynamicResource StatusBarTopPadding}\" Opacity=\"0\" SafeAreaEdges=\"None, None, None, SoftInput\">", history);
+        Assert.Contains("<Grid x:Name=\"RootGrid\" RowDefinitions=\"110,*\" Padding=\"{DynamicResource StatusBarTopPadding}\" Opacity=\"0\" SafeAreaEdges=\"None, None, None, SoftInput\">", settings);
+
+        foreach (string xaml in new[] { mainXaml, downloads, history, settings })
+        {
+            Assert.Contains("Padding=\"20,52,20,16\"", xaml);
+            Assert.Contains("HeightRequest=\"110\"", xaml);
+            Assert.Contains("SafeAreaEdges=\"None\"", xaml);
+        }
+
+        Assert.Contains("BookmarksBadge.Opacity = count > 0 ? 1 : 0;", mainCs);
+        Assert.DoesNotContain("BookmarksBadge.IsVisible", mainCs);
+    }
 }

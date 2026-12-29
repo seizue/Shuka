@@ -25,9 +25,13 @@ public class BookmarkService
     private readonly object _defaultTagsLock = new();
     private List<string> _defaultTags = new();
     private long _mutationVersion;
+    private readonly TaskCompletionSource _loadedTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _savedVersion;
 
     public long MutationVersion => Interlocked.Read(ref _mutationVersion);
+
+    /// <summary>Awaitable task that completes once initial bookmarks have been loaded from disk.</summary>
+    public Task LoadedTask => _loadedTcs.Task;
 
     public ObservableCollection<BookmarkItem> Bookmarks { get; } = new();
 
@@ -39,7 +43,7 @@ public class BookmarkService
     private BookmarkService()
     {
         LoadDefaultTags();
-        LoadBookmarks();
+        _ = LoadBookmarksAsync();
     }
 
     /// <summary>
@@ -597,50 +601,70 @@ public class BookmarkService
     public List<BookmarkItem> GetExportSnapshot()
         => RunOnMainThread(CreateSnapshot);
 
-    private void LoadBookmarks()
+    private async Task LoadBookmarksAsync()
     {
         try
         {
-            string filePath = BookmarksFilePath;
-            bool migratedFromPreferences = false;
-            string? json = null;
+            var (items, migratedFromPreferences) = await Task.Run(() =>
+            {
+                string filePath = BookmarksFilePath;
+                bool migrated = false;
+                string? json = null;
 
-            if (File.Exists(filePath))
-            {
-                json = File.ReadAllText(filePath);
-            }
-            else
-            {
-                string legacyJson = Preferences.Default.Get(LegacyPrefKeyBookmarks, "");
-                if (!string.IsNullOrWhiteSpace(legacyJson))
+                if (File.Exists(filePath))
                 {
-                    json = legacyJson;
-                    migratedFromPreferences = true;
+                    json = File.ReadAllText(filePath);
                 }
-            }
-
-            if (string.IsNullOrWhiteSpace(json))
-                return;
-
-            var items = JsonSerializer.Deserialize<List<BookmarkItem>>(json);
-            if (items == null)
-                return;
-
-            RunOnMainThread(() =>
-            {
-                foreach (var item in items)
+                else
                 {
-                    item.Tags ??= new List<string>();
-                    Bookmarks.Add(item);
+                    string legacyJson = Preferences.Default.Get(LegacyPrefKeyBookmarks, "");
+                    if (!string.IsNullOrWhiteSpace(legacyJson))
+                    {
+                        json = legacyJson;
+                        migrated = true;
+                    }
                 }
+
+                if (string.IsNullOrWhiteSpace(json))
+                    return ((List<BookmarkItem>?)null, migrated);
+
+                return (JsonSerializer.Deserialize<List<BookmarkItem>>(json), migrated);
             });
+
+            if (items != null && items.Count > 0)
+            {
+                bool addedAny = false;
+                await MainThread.InvokeOnMainThreadAsync(() =>
+                {
+                    var existingKeys = new HashSet<string>(
+                        Bookmarks.Select(b => NormalizeUrlKey(b.Url)),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    foreach (var item in items)
+                    {
+                        if (item == null) continue;
+                        string key = NormalizeUrlKey(item.Url);
+                        if (!existingKeys.Add(key)) continue;
+
+                        item.Tags ??= new List<string>();
+                        Bookmarks.Add(item);
+                        addedAny = true;
+                    }
+
+                    if (addedAny)
+                        Interlocked.Increment(ref _mutationVersion);
+                });
+
+                if (addedAny)
+                    RaiseBookmarksChanged();
+            }
 
             if (migratedFromPreferences)
             {
                 long version = 0;
                 List<BookmarkItem>? snapshot = null;
-                RunOnMainThread(() => (snapshot, version) = CaptureSnapshotLockedVersion());
-                if (snapshot != null && SaveBookmarks(snapshot, version))
+                await MainThread.InvokeOnMainThreadAsync(() => (snapshot, version) = CaptureSnapshotLockedVersion());
+                if (snapshot != null && await Task.Run(() => SaveBookmarks(snapshot, version)))
                     Preferences.Default.Remove(LegacyPrefKeyBookmarks);
             }
             else if (Preferences.Default.ContainsKey(LegacyPrefKeyBookmarks))
@@ -651,6 +675,10 @@ public class BookmarkService
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"[BookmarkService] Error loading bookmarks: {ex.Message}");
+        }
+        finally
+        {
+            _loadedTcs.TrySetResult();
         }
     }
 

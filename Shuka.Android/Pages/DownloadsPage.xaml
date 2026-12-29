@@ -6,14 +6,15 @@
              x:Class="Shuka.Android.Pages.DownloadsPage"
              BackgroundColor="{DynamicResource BgPage}">
 
-    <Grid x:Name="RootGrid" RowDefinitions="Auto,Auto,*" Opacity="0">
+    <Grid x:Name="RootGrid" RowDefinitions="110,Auto,*" Padding="{DynamicResource StatusBarTopPadding}" Opacity="0" SafeAreaEdges="None, None, None, SoftInput">
 
         <!-- ── Top App Bar ──────────────────────────────────── -->
         <Grid Grid.Row="0"
               ColumnDefinitions="Auto,*,Auto,12,Auto"
               Padding="20,52,20,16"
               BackgroundColor="{DynamicResource BgCard}"
-              HeightRequest="110">
+              HeightRequest="110"
+              SafeAreaEdges="None">
 
             <!-- Icon -->
             <Border Grid.Column="0"

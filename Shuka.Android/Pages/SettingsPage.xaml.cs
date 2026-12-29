@@ -790,6 +790,7 @@ public partial class SettingsPage : ContentPage
         await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
         await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
 
+        await BookmarkService.Instance.LoadedTask;
         var allBookmarks = BookmarkService.Instance.GetExportSnapshot();
         if (allBookmarks.Count == 0)
         {
@@ -918,6 +919,7 @@ public partial class SettingsPage : ContentPage
         }
 
         // Separate into new vs. duplicates
+        await BookmarkService.Instance.LoadedTask;
         var service    = BookmarkService.Instance;
         var newEntries = new List<BookmarkBackupEntry>();
         var duplicates = new List<BookmarkBackupEntry>();

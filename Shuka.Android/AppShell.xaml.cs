@@ -28,43 +28,43 @@ public partial class AppShell : Shell
         Navigating += OnShellNavigating;
         Navigated  += (_, _) => SyncTabBarToCurrentPage();
 
-        // Eagerly instantiate background tabs after startup to avoid delayed first-transition
-        Dispatcher.Dispatch(() =>
+        // Pre-warm background tabs after the initial launch frame settles so inflating
+        // Downloads/History/Settings does not compete with MainPage's first render.
+        _ = PrewarmTabsAsync();
+    }
+
+    private async Task PrewarmTabsAsync()
+    {
+        try
         {
-            var currentPage = Shell.Current?.CurrentPage;
+            await Task.Delay(450);
 
-            if (currentPage is DownloadsPage downloadsPage)
-            {
-                DownloadsContent.ContentTemplate = null;
-                DownloadsContent.Content = downloadsPage;
-            }
-            else
-            {
-                DownloadsContent.ContentTemplate = null;
-                DownloadsContent.Content = new DownloadsPage();
-            }
+            await PrewarmTabAsync(DownloadsContent, () => new DownloadsPage());
+            await Task.Delay(60);
+            await PrewarmTabAsync(HistoryContent, () => new HistoryPage());
+            await Task.Delay(60);
+            await PrewarmTabAsync(SettingsContent, () => new SettingsPage());
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AppShell] Tab prewarm error: {ex.Message}");
+        }
+    }
 
-            if (currentPage is HistoryPage historyPage)
-            {
-                HistoryContent.ContentTemplate = null;
-                HistoryContent.Content = historyPage;
-            }
-            else
-            {
-                HistoryContent.ContentTemplate = null;
-                HistoryContent.Content = new HistoryPage();
-            }
+    private async Task PrewarmTabAsync(ShellContent slot, Func<Page> factory)
+    {
+        await MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            // Bail out if this Shell was torn down (e.g. Activity recreation).
+            if (Handler == null)
+                return;
 
-            if (currentPage is SettingsPage settingsPage)
-            {
-                SettingsContent.ContentTemplate = null;
-                SettingsContent.Content = settingsPage;
-            }
-            else
-            {
-                SettingsContent.ContentTemplate = null;
-                SettingsContent.Content = new SettingsPage();
-            }
+            // Skip if already materialized (either pre-warmed or visited early by the user).
+            if (slot.Content != null || (slot as IShellContentController)?.Page != null)
+                return;
+
+            slot.ContentTemplate = null;
+            slot.Content = factory();
         });
     }
 

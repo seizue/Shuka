@@ -5,14 +5,15 @@
              x:Class="Shuka.Android.Pages.SettingsPage"
              BackgroundColor="{DynamicResource BgPage}">
 
-    <Grid x:Name="RootGrid" RowDefinitions="Auto,*" Opacity="0">
+    <Grid x:Name="RootGrid" RowDefinitions="110,*" Padding="{DynamicResource StatusBarTopPadding}" Opacity="0" SafeAreaEdges="None, None, None, SoftInput">
 
         <!-- Top Bar -->
         <Grid Grid.Row="0"
               ColumnDefinitions="Auto,*"
               Padding="20,52,20,16"
               BackgroundColor="{DynamicResource BgCard}"
-              HeightRequest="110">
+              HeightRequest="110"
+              SafeAreaEdges="None">
             <Border Grid.Column="0"
                     BackgroundColor="{DynamicResource AccentContainer}"
                     StrokeThickness="0"

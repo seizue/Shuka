@@ -106,7 +106,7 @@ public partial class MainPage : ContentPage
     private void UpdateBookmarksBadge()
     {
         int count = BookmarkService.Instance.Bookmarks.Count;
-        BookmarksBadge.IsVisible = count > 0;
+        BookmarksBadge.Opacity = count > 0 ? 1 : 0;
         if (count > 0)
             BookmarksBadgeLabel.Text = count.ToString();
     }

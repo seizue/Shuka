@@ -32,6 +32,9 @@
             <Color x:Key="NavBarSelected">#8B5E5F</Color>
             <Color x:Key="NavBarUnselected">#4A5270</Color>
 
+            <!-- Synchronous status-bar top inset for RootGrid (updated from Android status_bar_height in App()) -->
+            <Thickness x:Key="StatusBarTopPadding">0</Thickness>
+
             <!-- Material Symbols font -->
             <x:String x:Key="IconFont">MaterialSymbols</x:String>
 

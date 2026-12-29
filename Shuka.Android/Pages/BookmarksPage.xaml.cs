@@ -89,6 +89,8 @@ public partial class BookmarksPage : ContentPage
         MainActivity.Instance?.SetTabBarVisible(false);
         UpdateSheetBottomMargins();
 
+        await BookmarkService.Instance.LoadedTask;
+
         long currentVersion = BookmarkService.Instance.MutationVersion;
         if (!_hasLoadedOnce || currentVersion != _loadedMutationVersion)
         {

@@ -239,6 +239,25 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnCreate(savedInstanceState);
         Instance = this;
+
+        // Apply system bar colors immediately after base.OnCreate (before permission checks
+        // or overlay creation) so the theme matches before the first layout pass completes.
+        var bgColor  = (Microsoft.Maui.Graphics.Color)Microsoft.Maui.Controls.Application.Current!.Resources["BgPage"];
+        var navColor = (Microsoft.Maui.Graphics.Color)Microsoft.Maui.Controls.Application.Current!.Resources["NavBar"];
+        bool lightIcons = App.CurrentTheme != AppTheme.Frost
+                       && App.CurrentTheme != AppTheme.Parchment
+                       && App.CurrentTheme != AppTheme.Blossom;
+
+        var androidBg  = global::Android.Graphics.Color.Argb(
+            (int)(bgColor.Alpha * 255), (int)(bgColor.Red * 255),
+            (int)(bgColor.Green * 255), (int)(bgColor.Blue * 255));
+        var androidNav = global::Android.Graphics.Color.Argb(
+            (int)(navColor.Alpha * 255), (int)(navColor.Red * 255),
+            (int)(navColor.Green * 255), (int)(navColor.Blue * 255));
+
+        ApplyStatusBarColor(androidBg,  lightIcons);
+        ApplyNavBarColor(androidNav, lightIcons);
+
         HandleNotificationIntent(Intent);
 
 #if DEBUG
@@ -259,22 +278,6 @@ public class MainActivity : MauiAppCompatActivity
             }
         }
 #pragma warning restore CA1416
-
-        var bgColor  = (Microsoft.Maui.Graphics.Color)Microsoft.Maui.Controls.Application.Current!.Resources["BgPage"];
-        var navColor = (Microsoft.Maui.Graphics.Color)Microsoft.Maui.Controls.Application.Current!.Resources["NavBar"];
-        bool lightIcons = App.CurrentTheme != AppTheme.Frost
-                       && App.CurrentTheme != AppTheme.Parchment
-                       && App.CurrentTheme != AppTheme.Blossom;
-
-        var androidBg  = global::Android.Graphics.Color.Argb(
-            (int)(bgColor.Alpha * 255), (int)(bgColor.Red * 255),
-            (int)(bgColor.Green * 255), (int)(bgColor.Blue * 255));
-        var androidNav = global::Android.Graphics.Color.Argb(
-            (int)(navColor.Alpha * 255), (int)(navColor.Red * 255),
-            (int)(navColor.Green * 255), (int)(navColor.Blue * 255));
-
-        ApplyStatusBarColor(androidBg,  lightIcons);
-        ApplyNavBarColor(androidNav, lightIcons);
 
         // Add the persistent tab bar as a native overlay on the DecorView.
         // This places it completely outside the MAUI/Shell/fragment hierarchy
