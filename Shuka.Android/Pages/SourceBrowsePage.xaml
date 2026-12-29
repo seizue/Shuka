@@ -275,7 +275,7 @@
                                 <Label Text="&#xE2C4;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource Accent}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Fetch to Download"
@@ -370,7 +370,7 @@
                                 <Label Text="&#xE89E;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Open image in new tab"
@@ -402,7 +402,7 @@
                                 <Label Text="&#xE3F4;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Copy image"
@@ -434,7 +434,7 @@
                                 <Label Text="&#xE14D;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextMuted}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Copy image URL"

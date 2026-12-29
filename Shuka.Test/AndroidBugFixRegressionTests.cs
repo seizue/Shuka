@@ -284,4 +284,33 @@ public class AndroidBugFixRegressionTests
         Assert.DoesNotContain("icon.SetDynamicResource(Label.TextColorProperty, isActive ? \"AccentLight\" : \"TextSecondary\");", fn);
         Assert.Contains("title.SetDynamicResource(Label.TextColorProperty, \"TextPrimary\");", fn);
     }
+
+    [Fact]
+    public void SourceBrowsePage_card_options_sheet_uses_AccentLight_for_action_icons()
+    {
+        string xaml = Read("Shuka.Android/Pages/SourceBrowsePage.xaml").Replace("\r\n", "\n");
+
+        int menuStart = xaml.IndexOf("x:Name=\"ImageContextMenuOverlay\"", StringComparison.Ordinal);
+        int menuEnd   = xaml.IndexOf("x:Name=\"ImageActionToast\"", StringComparison.Ordinal);
+        Assert.True(menuStart >= 0 && menuEnd > menuStart);
+
+        string menu = xaml[menuStart..menuEnd];
+
+        foreach (string label in new[]
+        {
+            "Fetch to Download",
+            "Copy novel title",
+            "Copy link address",
+            "Open image in new tab",
+            "Copy image",
+            "Copy image URL"
+        })
+        {
+            int labelIdx = menu.IndexOf($"Text=\"{label}\"", StringComparison.Ordinal);
+            Assert.True(labelIdx >= 0, $"Expected option '{label}' in Card Options");
+            int rowStart = menu.LastIndexOf("<Border ", labelIdx, StringComparison.Ordinal);
+            string rowBeforeLabel = menu[rowStart..labelIdx];
+            Assert.Contains("TextColor=\"{DynamicResource AccentLight}\"", rowBeforeLabel);
+        }
+    }
 }
