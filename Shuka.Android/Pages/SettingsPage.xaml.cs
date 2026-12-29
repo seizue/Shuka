@@ -16,6 +16,10 @@ public partial class SettingsPage : ContentPage
     private bool                        _isDuplicateSheetOpen;
     private TaskCompletionSource<string?>? _duplicateSheetTcs;
 
+    // ── Automatic backup UI state ─────────────────────────────────────────────
+    private bool _isInitializingAutoBackup;
+    private bool _isAutoBackupRunning;
+
     public SettingsPage()
     {
         InitializeComponent();
@@ -26,6 +30,7 @@ public partial class SettingsPage : ContentPage
         _selectedEngine = TranslationSettings.Engine;
         RefreshRadios(App.CurrentTheme);
         RefreshDownloadPath();
+        RefreshAutoBackupSection();
         RefreshUpdateSection();
         UpdateTranslationStatus();
     }
@@ -106,6 +111,7 @@ public partial class SettingsPage : ContentPage
 
         RefreshRadios(App.CurrentTheme);
         RefreshDownloadPath();
+        RefreshAutoBackupSection();
         RefreshUpdateSection();
         RefreshTranslationSection();
     }
@@ -411,6 +417,7 @@ public partial class SettingsPage : ContentPage
         UpdateActionIcon.TextColor  = (Color)res[hasUpdate ? "Success" : "AccentLight"];
         SyncUpdateSummary();
         RefreshEngineRadios();
+        RefreshAutoBackupUnitButtons();
     }
 
     private async Task AnimateThemeChange()
@@ -1083,14 +1090,325 @@ public partial class SettingsPage : ContentPage
     // ── Complete Backup & Restore ─────────────────────────────────────────────
 
     /// <summary>Names of the JSON entries inside a complete backup zip.</summary>
-    private const string BackupKeyBookmarks = "bookmarks.json";
-    private const string BackupKeyHistory   = "history.json";
-    private const string BackupKeyDownloads = "downloads.json";
-    private const string BackupKeyPins      = "pinned_sources.json";
-    private const string BackupCoversPrefix = "covers/";
+    private const string BackupKeyBookmarks = BackupService.BackupKeyBookmarks;
+    private const string BackupKeyHistory   = BackupService.BackupKeyHistory;
+    private const string BackupKeyDownloads = BackupService.BackupKeyDownloads;
+    private const string BackupKeyPins      = BackupService.BackupKeyPins;
+    private const string BackupCoversPrefix = BackupService.BackupCoversPrefix;
 
-    private static string CoversDirPath =>
-        Path.Combine(FileSystem.AppDataDirectory, "covers");
+    private static string CoversDirPath => BackupService.CoversDirPath;
+
+    // ── Backup sub-section toggles ────────────────────────────────────────────
+
+    private async void OnToggleAutoBackupSectionTapped(object sender, TappedEventArgs e)
+    {
+        bool shouldOpen = !AutoBackupContent.IsVisible;
+        AutoBackupContent.CancelAnimations();
+        AutoBackupContent.IsVisible = shouldOpen;
+        AutoBackupChevron.Text = shouldOpen ? "\uE316" : "\uE313";
+        _ = AnimateHeaderTapAsync(AutoBackupHeaderRow);
+
+        if (shouldOpen)
+        {
+            RefreshAutoBackupSection();
+            AutoBackupContent.Opacity = 0;
+            await AutoBackupContent.FadeToAsync(1, 160, Easing.CubicOut);
+        }
+    }
+
+    private async void OnToggleManualBackupSectionTapped(object sender, TappedEventArgs e)
+    {
+        bool shouldOpen = !ManualBackupContent.IsVisible;
+        ManualBackupContent.CancelAnimations();
+        ManualBackupContent.IsVisible = shouldOpen;
+        ManualBackupChevron.Text = shouldOpen ? "\uE316" : "\uE313";
+        _ = AnimateHeaderTapAsync(ManualBackupHeaderRow);
+
+        if (shouldOpen)
+        {
+            ManualBackupContent.Opacity = 0;
+            await ManualBackupContent.FadeToAsync(1, 160, Easing.CubicOut);
+        }
+    }
+
+    // ── Automatic Backup settings ─────────────────────────────────────────────
+
+    private void RefreshAutoBackupSection()
+    {
+        _isInitializingAutoBackup = true;
+        try
+        {
+            bool enabled = BackupService.IsAutoBackupEnabled;
+            int value = BackupService.IntervalValue;
+            var unit = BackupService.IntervalUnit;
+
+            AutoBackupSwitch.IsToggled = enabled;
+            AutoBackupValueEntry.Text = value.ToString();
+
+            string intervalText = BackupService.FormatInterval(value, unit);
+            AutoBackupFrequencyLabel.Text = intervalText;
+            RefreshAutoBackupUnitButtons();
+
+            string locationDisplay = BackupService.GetBackupLocationDisplay();
+            AutoBackupLocationLabel.Text = locationDisplay;
+            AutoBackupResetFolderRow.IsVisible = BackupService.HasCustomLocation;
+
+            string folderShort = BackupService.HasCustomLocation ? "Custom folder" : "Default Shuka folder";
+            AutoBackupHeaderSummaryLabel.Text = enabled
+                ? $"{intervalText} · {folderShort}"
+                : "Off · tap to configure";
+            BackupSummaryLabel.Text = enabled
+                ? $"Auto · {intervalText}"
+                : "Full app backup & restore (.zip)";
+
+            var lastUtc = BackupService.LastBackupUtc;
+            string lastStatus = BackupService.LastBackupStatus;
+            if (lastUtc != null)
+            {
+                string localLast = lastUtc.Value.ToLocalTime().ToString("MMM d, yyyy h:mm tt");
+                AutoBackupLastLabel.Text = lastStatus.StartsWith("Failed:", StringComparison.OrdinalIgnoreCase)
+                    ? $"Last backup: {localLast} ({lastStatus})"
+                    : $"Last backup: {localLast}";
+            }
+            else
+            {
+                AutoBackupLastLabel.Text = string.IsNullOrWhiteSpace(lastStatus)
+                    ? "Last backup: Never"
+                    : $"Last backup: {lastStatus}";
+            }
+
+            if (enabled)
+            {
+                var nextUtc = BackupService.NextBackupUtc;
+                AutoBackupNextLabel.Text = nextUtc != null
+                    ? $"Next backup: {nextUtc.Value.ToLocalTime():MMM d, yyyy h:mm tt}"
+                    : "Next backup: Scheduled";
+            }
+            else
+            {
+                AutoBackupNextLabel.Text = "Next backup: Off";
+            }
+        }
+        finally
+        {
+            _isInitializingAutoBackup = false;
+        }
+    }
+
+    private void RefreshAutoBackupUnitButtons()
+    {
+        var res = Application.Current!.Resources;
+        var activeBg     = (Color)res["AccentContainer"];
+        var activeStroke = (Color)res["AccentLight"];
+        var activeText   = (Color)res["AccentLight"];
+        var idleBg       = (Color)res["BgInput"];
+        var idleStroke   = (Color)res["Stroke"];
+        var idleText     = (Color)res["TextSecondary"];
+
+        var selectedUnit = BackupService.IntervalUnit;
+
+        void Style(Border border, Label label, AutoBackupUnit unit)
+        {
+            bool selected = selectedUnit == unit;
+            border.BackgroundColor = selected ? activeBg : idleBg;
+            border.Stroke = selected ? activeStroke : idleStroke;
+            label.TextColor = selected ? activeText : idleText;
+        }
+
+        Style(AutoBackupUnitHoursBorder,  AutoBackupUnitHoursLabel,  AutoBackupUnit.Hours);
+        Style(AutoBackupUnitDaysBorder,   AutoBackupUnitDaysLabel,   AutoBackupUnit.Days);
+        Style(AutoBackupUnitMonthsBorder, AutoBackupUnitMonthsLabel, AutoBackupUnit.Months);
+    }
+
+    private async void OnAutoBackupToggled(object sender, ToggledEventArgs e)
+    {
+        if (_isInitializingAutoBackup) return;
+
+        if (e.Value)
+        {
+            // Ask user first where to save automatic backups if no custom location is configured.
+            if (!BackupService.HasCustomLocation)
+            {
+                bool pickFolder = await DisplayAlertAsync(
+                    "Backup Location",
+                    "Choose where automatic backups should be saved. If you skip, Shuka will save them in the default Shuka folder (Downloads/Shuka).",
+                    "Choose Folder",
+                    "Use Default");
+
+                if (pickFolder)
+                    await PickAutoBackupFolderAsync(showSavedAlert: false);
+            }
+
+            BackupService.IsAutoBackupEnabled = true;
+        }
+        else
+        {
+            BackupService.IsAutoBackupEnabled = false;
+        }
+
+        RefreshAutoBackupSection();
+    }
+
+    private void OnAutoBackupDecrementTapped(object sender, TappedEventArgs e)
+    {
+        int current = ParseAutoBackupEntryValue();
+        int next = BackupService.ClampIntervalValue(current - 1, BackupService.IntervalUnit);
+        BackupService.SetSchedule(next, BackupService.IntervalUnit);
+        RefreshAutoBackupSection();
+    }
+
+    private void OnAutoBackupIncrementTapped(object sender, TappedEventArgs e)
+    {
+        int current = ParseAutoBackupEntryValue();
+        int next = BackupService.ClampIntervalValue(current + 1, BackupService.IntervalUnit);
+        BackupService.SetSchedule(next, BackupService.IntervalUnit);
+        RefreshAutoBackupSection();
+    }
+
+    private void OnAutoBackupValueUnfocused(object sender, FocusEventArgs e) => ApplyAutoBackupEntryValue();
+
+    private void OnAutoBackupValueCompleted(object sender, EventArgs e) => ApplyAutoBackupEntryValue();
+
+    private int ParseAutoBackupEntryValue()
+    {
+        if (int.TryParse(AutoBackupValueEntry.Text?.Trim(), out int parsed) && parsed >= 1)
+            return parsed;
+        return BackupService.IntervalValue;
+    }
+
+    private void ApplyAutoBackupEntryValue()
+    {
+        if (_isInitializingAutoBackup) return;
+        int val = BackupService.ClampIntervalValue(ParseAutoBackupEntryValue(), BackupService.IntervalUnit);
+        BackupService.SetSchedule(val, BackupService.IntervalUnit);
+        RefreshAutoBackupSection();
+    }
+
+    private void OnAutoBackupUnitTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is not Element element ||
+            !Enum.TryParse<AutoBackupUnit>(element.ClassId, out var unit))
+            return;
+
+        int current = ParseAutoBackupEntryValue();
+        int clamped = BackupService.ClampIntervalValue(current, unit);
+        BackupService.SetSchedule(clamped, unit);
+        RefreshAutoBackupSection();
+    }
+
+    private async Task<bool> PickAutoBackupFolderAsync(bool showSavedAlert)
+    {
+#if ANDROID
+        if (MainActivity.Instance is { } activity)
+        {
+            global::Android.Net.Uri? initialUri = null;
+            try
+            {
+                initialUri = global::Android.Net.Uri.Parse(
+                    "content://com.android.externalstorage.documents/tree/primary%3ADownload");
+            }
+            catch { }
+
+            var treeUri = await activity.PickFolderAsync(initialUri);
+            if (treeUri == null) return false;
+
+            BackupService.SetCustomLocationFromUri(treeUri.ToString()!);
+            if (showSavedAlert)
+            {
+                await DisplayAlertAsync("Backup Location Saved",
+                    $"Automatic backups will be saved to:\n{BackupService.GetBackupLocationDisplay()}",
+                    "OK");
+            }
+            return true;
+        }
+        return false;
+#else
+        string current = OutputDirectoryService.GetOutputDirectory();
+        string? result = await DisplayPromptAsync(
+            "Backup Location",
+            "Enter the folder path where automatic backups will be saved:",
+            initialValue: current, maxLength: 300, keyboard: Keyboard.Url);
+        if (string.IsNullOrWhiteSpace(result)) return false;
+        result = result.Trim();
+        try
+        {
+            Directory.CreateDirectory(result);
+            BackupService.SetCustomLocationFromUri(result);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlertAsync("Invalid Path", $"Could not create folder:\n{ex.Message}", "OK");
+            return false;
+        }
+#endif
+    }
+
+    private async void OnChangeAutoBackupFolderTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is Grid grid)
+        {
+            await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
+            await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
+        }
+
+        if (await PickAutoBackupFolderAsync(showSavedAlert: true))
+            RefreshAutoBackupSection();
+    }
+
+    private async void OnResetAutoBackupFolderTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is Grid grid)
+        {
+            await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
+            await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
+        }
+
+        BackupService.ResetToDefaultLocation();
+        RefreshAutoBackupSection();
+        await DisplayAlertAsync("Default Folder Set",
+            $"Automatic backups will be saved to the default Shuka folder:\n{OutputDirectoryService.GetOutputDirectory()}",
+            "OK");
+    }
+
+    private async void OnRunAutoBackupNowTapped(object sender, TappedEventArgs e)
+    {
+        if (_isAutoBackupRunning) return;
+
+        if (sender is Grid grid)
+        {
+            await grid.ScaleToAsync(0.95, 100, Easing.CubicOut);
+            await grid.ScaleToAsync(1.0, 100, Easing.CubicOut);
+        }
+
+        _isAutoBackupRunning = true;
+        AutoBackupRunNowLabel.Text = "Backing up...";
+        try
+        {
+            var result = await BackupService.RunAutoBackupNowAsync(useLiveSnapshots: true);
+            RefreshAutoBackupSection();
+
+            if (result.Succeeded && result.Archive is { } a)
+            {
+                await DisplayAlertAsync("Backup Saved",
+                    $"Automatic backup saved to:\n{result.LocationDescription}\n\n" +
+                    $"Contents: {a.BookmarkCount} bookmark(s), {a.HistoryCount} history entr(y/ies), " +
+                    $"{a.DownloadCount} download(s), {a.CoverCount} cover image(s), {a.PinCount} pinned source(s).",
+                    "OK");
+            }
+            else
+            {
+                await DisplayAlertAsync("Backup Failed",
+                    result.ErrorMessage ?? "Could not save automatic backup.",
+                    "OK");
+            }
+        }
+        finally
+        {
+            _isAutoBackupRunning = false;
+            AutoBackupRunNowLabel.Text = "Back Up Now";
+        }
+    }
 
     private async void OnCreateBackupTapped(object sender, TappedEventArgs e)
     {
@@ -1101,85 +1419,8 @@ public partial class SettingsPage : ContentPage
 
         try
         {
-            // ── Gather data ─────────────────────────────────────────────────
-            var bookmarks = BookmarkService.Instance.GetExportSnapshot();
-            int bookmarkCount = bookmarks.Count;
-
-            var history = HistoryService.Instance.Entries.ToList();
-            int historyCount = history.Count;
-
-            var downloads = DownloadManager.Instance.Downloads.ToList();
-            int downloadCount = downloads.Count;
-
-            string pinsRaw = Preferences.Default.Get("discover_pinned_sources", "");
-            var pins = pinsRaw
-                .Split('|', StringSplitOptions.RemoveEmptyEntries)
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Select(p => p.Trim())
-                .ToList();
-
-            // Read raw JSON files from disk so the backup is byte-identical to
-            // what the app persists (avoids reserializing live objects).
-            string appData = FileSystem.AppDataDirectory;
-            string? historyJson = File.Exists(Path.Combine(appData, "history.json"))
-                ? await File.ReadAllTextAsync(Path.Combine(appData, "history.json"))
-                : JsonSerializer.Serialize(history);
-
-            string? downloadsJson = File.Exists(Path.Combine(appData, "downloads.json"))
-                ? await File.ReadAllTextAsync(Path.Combine(appData, "downloads.json"))
-                : JsonSerializer.Serialize(downloads);
-
-            // ── Build zip in memory ──────────────────────────────────────────
-            byte[] zipBytes;
-            int coverCount = 0;
-            using (var ms = new MemoryStream())
-            {
-                using (var zip = new System.IO.Compression.ZipArchive(ms,
-                    System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
-                {
-                    var bmEntry = zip.CreateEntry(BackupKeyBookmarks);
-                    using (var w = new StreamWriter(bmEntry.Open()))
-                        await w.WriteAsync(JsonSerializer.Serialize(bookmarks));
-
-                    var histEntry = zip.CreateEntry(BackupKeyHistory);
-                    using (var w = new StreamWriter(histEntry.Open()))
-                        await w.WriteAsync(historyJson);
-
-                    var dlEntry = zip.CreateEntry(BackupKeyDownloads);
-                    using (var w = new StreamWriter(dlEntry.Open()))
-                        await w.WriteAsync(downloadsJson);
-
-                    var pinEntry = zip.CreateEntry(BackupKeyPins);
-                    using (var w = new StreamWriter(pinEntry.Open()))
-                        await w.WriteAsync(JsonSerializer.Serialize(pins));
-
-                    // Covers cache
-                    try
-                    {
-                        if (Directory.Exists(CoversDirPath))
-                        {
-                            foreach (string file in Directory.EnumerateFiles(CoversDirPath))
-                            {
-                                try
-                                {
-                                    string name = Path.GetFileName(file);
-                                    var entry = zip.CreateEntry(BackupCoversPrefix + name,
-                                        System.IO.Compression.CompressionLevel.Optimal);
-                                    using var src = File.OpenRead(file);
-                                    using var dst = entry.Open();
-                                    await src.CopyToAsync(dst);
-                                    coverCount++;
-                                }
-                                catch { /* skip unreadable cover */ }
-                            }
-                        }
-                    }
-                    catch { /* covers dir missing — fine */ }
-                }
-                zipBytes = ms.ToArray();
-            }
-
-            if (zipBytes.Length == 0)
+            var archive = await BackupService.BuildBackupArchiveAsync(useLiveSnapshots: true);
+            if (archive.ZipBytes.Length == 0)
             {
                 await DisplayAlertAsync("Backup Failed", "Could not build backup archive.", "OK");
                 return;
@@ -1193,11 +1434,11 @@ public partial class SettingsPage : ContentPage
                 var uri = await activity.PickSaveFileAsync(suggestedName, "application/zip");
                 if (uri == null) return;  // user cancelled
 
-                await Task.Run(() => activity.WriteBytesToUri(uri, zipBytes));
+                await Task.Run(() => activity.WriteBytesToUri(uri, archive.ZipBytes));
                 await DisplayAlertAsync("Backup Saved",
                     "Complete backup saved successfully.\n\n" +
-                    $"Contents: {bookmarkCount} bookmark(s), {historyCount} history entr(y/ies), " +
-                    $"{downloadCount} download(s), {coverCount} cover image(s), {pins.Count} pinned source(s).",
+                    $"Contents: {archive.BookmarkCount} bookmark(s), {archive.HistoryCount} history entr(y/ies), " +
+                    $"{archive.DownloadCount} download(s), {archive.CoverCount} cover image(s), {archive.PinCount} pinned source(s).",
                     "OK");
                 return;
             }
@@ -1214,11 +1455,11 @@ public partial class SettingsPage : ContentPage
             path = path.Trim();
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, zipBytes);
+            await File.WriteAllBytesAsync(path, archive.ZipBytes);
             await DisplayAlertAsync("Backup Saved",
                 "Complete backup saved successfully.\n\n" +
-                $"Contents: {bookmarkCount} bookmark(s), {historyCount} history entr(y/ies), " +
-                $"{downloadCount} download(s), {coverCount} cover image(s), {pins.Count} pinned source(s).\n\n{path}",
+                $"Contents: {archive.BookmarkCount} bookmark(s), {archive.HistoryCount} history entr(y/ies), " +
+                $"{archive.DownloadCount} download(s), {archive.CoverCount} cover image(s), {archive.PinCount} pinned source(s).\n\n{path}",
                 "OK");
 #endif
         }

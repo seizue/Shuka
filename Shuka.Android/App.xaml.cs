@@ -10,6 +10,7 @@ public partial class App : Application
     public static AppTheme CurrentTheme { get; private set; } = AppTheme.Obsidian;
     private const string PrefKeyLastNotifiedTag = "update_last_notified_tag";
     private static readonly TimeSpan UpdatePollInterval = TimeSpan.FromHours(6);
+    private static readonly TimeSpan AutoBackupPollInterval = TimeSpan.FromMinutes(15);
 
     public App()
     {
@@ -32,6 +33,10 @@ public partial class App : Application
 
         // Background update checks — run in a low-frequency loop while app is alive.
         _ = RunBackgroundUpdateLoopAsync();
+
+        // Keep scheduled automatic backups armed and catch up if a backup is due.
+        BackupService.SyncPlatformScheduler();
+        _ = RunBackgroundAutoBackupLoopAsync();
 
         // After an in-app APK update, Android revokes SAF tree URI permissions.
         // Detect this and prompt once so the user can re-grant the folder access.
@@ -112,6 +117,29 @@ public partial class App : Application
         }
         catch { /* never crash on startup check */ }
 #endif
+    }
+
+    // ── Silent automatic backups ──────────────────────────────────────────────
+
+    private static async Task RunBackgroundAutoBackupLoopAsync()
+    {
+        // Wait for startup UI and history load before checking if a backup is due.
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        try { await HistoryService.Instance.LoadedTask; } catch { }
+
+        while (true)
+        {
+            try
+            {
+                await BackupService.RunIfDueAsync(useLiveSnapshots: true);
+            }
+            catch
+            {
+                // Never break the loop because of backup errors.
+            }
+
+            await Task.Delay(AutoBackupPollInterval);
+        }
     }
 
     // ── Silent update checks ──────────────────────────────────────────────────
