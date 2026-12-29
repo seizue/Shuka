@@ -732,7 +732,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,12">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE034;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE034;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Pause All Downloads" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -747,7 +747,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,12">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE037;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE037;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Resume All Downloads" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -777,7 +777,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,12">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE872;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE872;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Clear Completed Downloads" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -792,7 +792,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,12">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE164;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE164;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Sort Downloads" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -857,7 +857,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,10">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label Text="&#xE2C4;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE2C4;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Downloading" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                                 <Border x:Name="CategoryPickerDownloadingBadge" Grid.Column="2" BackgroundColor="{DynamicResource Stroke}" StrokeThickness="0" StrokeShape="RoundRectangle 8" Padding="6,2" VerticalOptions="Center">
                                     <Label x:Name="CategoryPickerDownloadingCount" Text="0" FontSize="10" FontAttributes="Bold" TextColor="{DynamicResource TextSecondary}" />
@@ -877,7 +877,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,10">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label Text="&#xE8B6;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE8B6;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Queued" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                                 <Border x:Name="CategoryPickerQueuedBadge" Grid.Column="2" BackgroundColor="{DynamicResource Stroke}" StrokeThickness="0" StrokeShape="RoundRectangle 8" Padding="6,2" VerticalOptions="Center">
                                     <Label x:Name="CategoryPickerQueuedCount" Text="0" FontSize="10" FontAttributes="Bold" TextColor="{DynamicResource TextSecondary}" />
@@ -897,7 +897,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,10">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label Text="&#xE034;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE034;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Paused" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                                 <Border x:Name="CategoryPickerPausedBadge" Grid.Column="2" BackgroundColor="{DynamicResource Stroke}" StrokeThickness="0" StrokeShape="RoundRectangle 8" Padding="6,2" VerticalOptions="Center">
                                     <Label x:Name="CategoryPickerPausedCount" Text="0" FontSize="10" FontAttributes="Bold" TextColor="{DynamicResource TextSecondary}" />
@@ -917,7 +917,7 @@
                                 StrokeShape="RoundRectangle 14"
                                 Padding="14,10">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label Text="&#xE876;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE876;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Completed" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                                 <Border x:Name="CategoryPickerCompletedBadge" Grid.Column="2" BackgroundColor="{DynamicResource Stroke}" StrokeThickness="0" StrokeShape="RoundRectangle 8" Padding="6,2" VerticalOptions="Center">
                                     <Label x:Name="CategoryPickerCompletedCount" Text="0" FontSize="10" FontAttributes="Bold" TextColor="{DynamicResource TextSecondary}" />

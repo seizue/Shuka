@@ -207,4 +207,81 @@ public class AndroidBugFixRegressionTests
         Assert.True(instanceIdx >= 0, "Expected HistoryService.Instance declaration in HistoryService.cs");
         Assert.True(tagsIdx < instanceIdx, "InitialDefaultTags must be declared before Instance so LoadDefaultTags() does not see null.");
     }
+
+    [Fact]
+    public void HistoryPage_selection_action_bar_shows_Tags_icon_and_text()
+    {
+        string xaml = Read("Shuka.Android/Pages/HistoryPage.xaml").Replace("\r\n", "\n");
+
+        int barStart = xaml.IndexOf("x:Name=\"SelectionActionBar\"", StringComparison.Ordinal);
+        int barEnd   = xaml.IndexOf("x:Name=\"PageActionsSheetOverlay\"", StringComparison.Ordinal);
+        Assert.True(barStart >= 0 && barEnd > barStart);
+
+        string bar = xaml[barStart..barEnd];
+        int iconIdx = bar.IndexOf("Text=\"&#xE893;\"", StringComparison.Ordinal);
+        int textIdx = bar.IndexOf("Text=\"Tags\"", StringComparison.Ordinal);
+        int tapIdx  = bar.IndexOf("Tapped=\"OnTagSelectedTapped\"", StringComparison.Ordinal);
+
+        Assert.True(iconIdx >= 0 && textIdx > iconIdx && tapIdx > textIdx);
+    }
+
+    [Fact]
+    public void DownloadsPage_menu_sheet_uses_AccentLight_for_non_destructive_icons_and_keeps_TextPrimary_labels()
+    {
+        string xaml = Read("Shuka.Android/Pages/DownloadsPage.xaml").Replace("\r\n", "\n");
+
+        int menuStart = xaml.IndexOf("x:Name=\"PageActionsSheetOverlay\"", StringComparison.Ordinal);
+        int menuEnd   = xaml.IndexOf("x:Name=\"CategoryPickerOverlay\"", StringComparison.Ordinal);
+        Assert.True(menuStart >= 0 && menuEnd > menuStart);
+
+        string menu = xaml[menuStart..menuEnd];
+
+        Assert.Contains("Text=\"&#xE034;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", menu);
+        Assert.Contains("Text=\"&#xE037;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", menu);
+        Assert.Contains("Text=\"&#xE872;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", menu);
+        Assert.Contains("Text=\"&#xE164;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", menu);
+        Assert.DoesNotContain("TextColor=\"{DynamicResource TextSecondary}\"", menu);
+        Assert.Contains("Text=\"Pause All Downloads\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", menu);
+        Assert.Contains("Text=\"Resume All Downloads\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", menu);
+        Assert.Contains("Text=\"Clear Completed Downloads\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", menu);
+        Assert.Contains("Text=\"Sort Downloads\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", menu);
+    }
+
+    [Fact]
+    public void DownloadsPage_filter_by_status_sheet_uses_AccentLight_for_non_danger_icons()
+    {
+        string xaml = Read("Shuka.Android/Pages/DownloadsPage.xaml").Replace("\r\n", "\n");
+
+        int pickerStart = xaml.IndexOf("x:Name=\"CategoryPickerOverlay\"", StringComparison.Ordinal);
+        int pickerEnd   = xaml.IndexOf("x:Name=\"SortSheetOverlay\"", StringComparison.Ordinal);
+        Assert.True(pickerStart >= 0 && pickerEnd > pickerStart);
+
+        string picker = xaml[pickerStart..pickerEnd];
+
+        Assert.Contains("Text=\"&#xE2C4;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", picker);
+        Assert.Contains("Text=\"&#xE8B6;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", picker);
+        Assert.Contains("Text=\"&#xE034;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", picker);
+        Assert.Contains("Text=\"&#xE876;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource AccentLight}\"", picker);
+        Assert.Contains("Text=\"&#xE5CD;\" FontFamily=\"MaterialSymbols\" FontSize=\"18\" TextColor=\"{DynamicResource Danger}\"", picker);
+        Assert.Contains("Text=\"Downloading\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", picker);
+        Assert.Contains("Text=\"Queued\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", picker);
+        Assert.Contains("Text=\"Paused\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", picker);
+        Assert.Contains("Text=\"Completed\" FontSize=\"13\" FontAttributes=\"Bold\" TextColor=\"{DynamicResource TextPrimary}\"", picker);
+    }
+
+    [Fact]
+    public void BookmarksPage_filter_by_tag_sheet_uses_AccentLight_for_icons_and_keeps_TextPrimary_labels()
+    {
+        string cs = Read("Shuka.Android/Pages/BookmarksPage.xaml.cs").Replace("\r\n", "\n");
+
+        int fnStart = cs.IndexOf("private Border CreateTagFilterRow(", StringComparison.Ordinal);
+        int fnEnd   = cs.IndexOf("private void OnTagFilterSelectorTapped(", StringComparison.Ordinal);
+        Assert.True(fnStart >= 0 && fnEnd > fnStart);
+
+        string fn = cs[fnStart..fnEnd];
+
+        Assert.Contains("icon.SetDynamicResource(Label.TextColorProperty, \"AccentLight\");", fn);
+        Assert.DoesNotContain("icon.SetDynamicResource(Label.TextColorProperty, isActive ? \"AccentLight\" : \"TextSecondary\");", fn);
+        Assert.Contains("title.SetDynamicResource(Label.TextColorProperty, \"TextPrimary\");", fn);
+    }
 }

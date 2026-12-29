@@ -334,12 +334,17 @@
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 12"
                         Padding="10,8">
-                    <Label Text="&#xE893;"
-                           FontFamily="{DynamicResource IconFont}"
-                           FontSize="16"
-                           TextColor="{DynamicResource AccentLight}"
-                           VerticalOptions="Center"
-                           HorizontalOptions="Center" />
+                    <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                        <Label Text="&#xE893;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="14"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                        <Label Text="Tags"
+                               FontSize="12" FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                    </HorizontalStackLayout>
                     <Border.GestureRecognizers>
                         <TapGestureRecognizer Tapped="OnTagSelectedTapped" />
                     </Border.GestureRecognizers>

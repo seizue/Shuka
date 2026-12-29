@@ -2014,7 +2014,7 @@ public partial class BookmarksPage : ContentPage
             FontSize = 18,
             VerticalOptions = LayoutOptions.Center,
         };
-        icon.SetDynamicResource(Label.TextColorProperty, isActive ? "AccentLight" : "TextSecondary");
+        icon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
 
         var title = new Label
         {
