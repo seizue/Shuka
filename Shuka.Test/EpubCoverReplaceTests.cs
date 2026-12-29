@@ -193,4 +193,57 @@ public class EpubCoverReplaceTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task CoverRebuildService_ReadsMetadata_FetchesWithCustomDelegate_AndRebuildsInPlace()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"shuka_cover_svc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string epubPath = Path.Combine(tempDir, "novel.epub");
+            EpubBuilder.Build(
+                epubPath,
+                titleZh: "测试书",
+                titleEn: "Service Test Book",
+                authorZh: "作者",
+                authorEn: "Service Author",
+                chapters: [(1, "Ch 1", "Body text.")],
+                coverBytes: MakeJpgStub(),
+                coverMime: "image/jpeg",
+                translate: true);
+
+            var meta = CoverRebuildService.ReadMetadataFromFile(epubPath);
+            Assert.Equal("Service Test Book", meta.Title);
+            Assert.Equal("Service Author", meta.Author);
+            Assert.True(meta.Translate);
+
+            // Reject unsafe URL scheme
+            var badUrl = await CoverRebuildService.FetchCoverFromUrlAsync("javascript:alert(1)");
+            Assert.False(badUrl.Succeeded);
+
+            // Accept image payload via custom fetcher delegate
+            byte[] png = MakePngStub();
+            var fetched = await CoverRebuildService.FetchCoverFromUrlAsync(
+                "https://example.com/cover",
+                customFetcher: (_, _, _) => Task.FromResult<byte[]?>(png));
+            Assert.True(fetched.Succeeded);
+            Assert.NotNull(fetched.Payload);
+            Assert.Equal("image/png", fetched.Payload!.Mime);
+
+            var rebuild = await CoverRebuildService.RebuildFileInPlaceAsync(
+                epubPath, fetched.Payload.Bytes, fetched.Payload.Mime, meta.Title, meta.Author, meta.Translate);
+            Assert.True(rebuild.Succeeded, rebuild.ErrorMessage);
+            Assert.True(EpubValidator.Validate(epubPath).IsValid);
+
+            var entries = ReadAllEntries(epubPath);
+            Assert.True(entries.ContainsKey("OEBPS/cover.png"));
+            Assert.False(entries.ContainsKey("OEBPS/cover.jpg"));
+            Assert.Equal(png, entries["OEBPS/cover.png"]);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

@@ -1620,30 +1620,20 @@ public partial class HistoryPage : ContentPage
             }
             else if (!_pendingCoverUseDefault && !string.IsNullOrWhiteSpace(urlInput))
             {
-                if (!Uri.TryCreate(urlInput, UriKind.Absolute, out var coverUri) ||
-                    (coverUri.Scheme != Uri.UriSchemeHttp && coverUri.Scheme != Uri.UriSchemeHttps))
-                {
-                    await DisplayAlertAsync("Invalid URL", "Please enter a valid http:// or https:// image URL.", "OK");
-                    return;
-                }
+                var fetchResult = await Shuka.Core.CoverRebuildService.FetchCoverFromUrlAsync(
+                    urlInput,
+                    customFetcher: (uri, referer, ct) => CoverImageCacheService.FetchBytesAsync(uri, referer, ct));
 
-                string fetchUrl = Shuka.Core.Adapters.NoveldexAdapter.NormalizeCoverUrl(urlInput) ?? urlInput;
-                Uri.TryCreate(fetchUrl, UriKind.Absolute, out var fetchUri);
-                fetchUri ??= coverUri;
-                string? referer = Shuka.Core.Adapters.NoveldexAdapter.GetCoverReferer(fetchUrl)
-                    ?? $"{fetchUri.Scheme}://{fetchUri.Host}/";
-
-                byte[]? fetched = await CoverImageCacheService.FetchBytesAsync(fetchUri, referer);
-                if (fetched == null || fetched.Length == 0 || Shuka.Core.ImageResponseValidation.LooksLikeHtml(fetched))
+                if (!fetchResult.Succeeded || fetchResult.Payload is not { } payload)
                 {
                     await DisplayAlertAsync("Download Failed",
-                        "Could not download a valid image from that URL. Check the link or pick a photo instead.",
+                        fetchResult.ErrorMessage ?? "Could not download a valid image from that URL. Check the link or pick a photo instead.",
                         "OK");
                     return;
                 }
 
-                (coverMime, _) = Shuka.Core.EpubBuilder.DetectImageFormat(fetched);
-                coverBytes = fetched;
+                coverBytes = payload.Bytes;
+                coverMime = payload.Mime;
                 newCoverUrl = urlInput;
             }
             // else: coverBytes stays null → default generated cover
@@ -1652,7 +1642,7 @@ public partial class HistoryPage : ContentPage
             await HistoryService.Instance.ReplaceCoverAsync(entry, coverBytes, coverMime, newCoverUrl);
             NotifyDisplayEntry(entry.Id, d => d.NotifyCoverChanged());
 
-            // 2. Rewrite the EPUB file's embedded cover if accessible
+            // 2. Rewrite the EPUB file's embedded cover (validated before replacing) if accessible
             bool epubUpdated = false;
             string? epubError = null;
             string? resolvedPath = await Task.Run(() =>
@@ -1663,17 +1653,26 @@ public partial class HistoryPage : ContentPage
                 try
                 {
                     string targetPath = EpubOpener.PreferFilesystemPath(resolvedPath);
-                    await Task.Run(() => RewriteEpubCover(
+                    var rebuildResult = await Task.Run(() => RewriteEpubCoverAsync(
                         targetPath, coverBytes, coverMime, entry.Title, entry.Author, entry.Translate));
 
-                    if (!string.Equals(targetPath, entry.EpubPath, StringComparison.Ordinal))
+                    if (rebuildResult.Succeeded)
                     {
-                        entry.EpubPath = targetPath;
-                        entry.IsFileAvailable = true;
-                        _ = HistoryService.Instance.SaveAsync();
-                        NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+                        if (!string.Equals(targetPath, entry.EpubPath, StringComparison.Ordinal))
+                        {
+                            entry.EpubPath = targetPath;
+                            entry.IsFileAvailable = true;
+                            _ = HistoryService.Instance.SaveAsync();
+                            NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+                        }
+                        epubUpdated = true;
                     }
-                    epubUpdated = true;
+                    else
+                    {
+                        epubError = rebuildResult.ErrorMessage ?? "Could not rewrite EPUB.";
+                        if (rebuildResult.ValidationErrors is { Count: > 0 })
+                            epubError += $"\n{rebuildResult.ValidationErrors[0]}";
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1713,71 +1712,43 @@ public partial class HistoryPage : ContentPage
         }
     }
 
-    private static void RewriteEpubCover(
+    private static async Task<Shuka.Core.CoverRebuildResult> RewriteEpubCoverAsync(
         string epubPath, byte[]? coverBytes, string? coverMime, string title, string author, bool translate)
     {
-        string tempPath = Path.Combine(
-            FileSystem.CacheDirectory,
-            $"cover_rebuild_{Guid.NewGuid():N}.epub");
-        try
-        {
 #if ANDROID
-            if (epubPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
-            {
-                var ctx = global::Android.App.Application.Context;
-                var cr = ctx.ContentResolver
-                    ?? throw new IOException("ContentResolver unavailable.");
-                var uri = global::Android.Net.Uri.Parse(epubPath)
-                    ?? throw new IOException("Invalid EPUB URI.");
-
-                using (var src = cr.OpenInputStream(uri)
-                    ?? throw new IOException("Could not open EPUB for reading."))
-                using (var dst = File.Create(tempPath))
-                {
-                    Shuka.Core.EpubBuilder.ReplaceCover(
-                        src, dst, coverBytes, coverMime, title, author, translate);
-                }
-
-                using (var outStream = cr.OpenOutputStream(uri, "wt")
-                    ?? throw new IOException("Could not open EPUB for writing."))
-                using (var rebuilt = File.OpenRead(tempPath))
-                {
-                    rebuilt.CopyTo(outStream);
-                    outStream.Flush();
-                }
-                return;
-            }
-#endif
-            using (var src = File.OpenRead(epubPath))
-            using (var dst = File.Create(tempPath))
-            {
-                Shuka.Core.EpubBuilder.ReplaceCover(
-                    src, dst, coverBytes, coverMime, title, author, translate);
-            }
-
-            // Prefer same-directory atomic replace when allowed; fall back to stream copy across filesystems.
-            string? dir = Path.GetDirectoryName(epubPath);
-            if (!string.IsNullOrEmpty(dir))
-            {
-                string siblingTmp = Path.Combine(dir, $".{Path.GetFileName(epubPath)}.tmp");
-                try
-                {
-                    File.Copy(tempPath, siblingTmp, overwrite: true);
-                    File.Move(siblingTmp, epubPath, overwrite: true);
-                    return;
-                }
-                catch
-                {
-                    try { if (File.Exists(siblingTmp)) File.Delete(siblingTmp); } catch { }
-                }
-            }
-
-            File.Copy(tempPath, epubPath, overwrite: true);
-        }
-        finally
+        if (epubPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
         {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            var ctx = global::Android.App.Application.Context;
+            var cr = ctx.ContentResolver
+                ?? throw new IOException("ContentResolver unavailable.");
+            var uri = global::Android.Net.Uri.Parse(epubPath)
+                ?? throw new IOException("Invalid EPUB URI.");
+
+            using var src = cr.OpenInputStream(uri)
+                ?? throw new IOException("Could not open EPUB for reading.");
+
+            return await Shuka.Core.CoverRebuildService.RebuildValidatedAsync(
+                src,
+                coverBytes,
+                coverMime,
+                title,
+                author,
+                translate,
+                commitAsync: async tempPath =>
+                {
+                    await using var outStream = cr.OpenOutputStream(uri, "wt")
+                        ?? throw new IOException("Could not open EPUB for writing.");
+                    await using var rebuilt = File.OpenRead(tempPath);
+                    await rebuilt.CopyToAsync(outStream);
+                    await outStream.FlushAsync();
+                },
+                tempDirectory: FileSystem.CacheDirectory,
+                disposeSourceBeforeCommit: true);
         }
+#endif
+        return await Shuka.Core.CoverRebuildService.RebuildFileInPlaceAsync(
+            epubPath, coverBytes, coverMime, title, author, translate,
+            tempDirectory: FileSystem.CacheDirectory);
     }
 
     // ── Reading Progress sheet ────────────────────────────────────────────────

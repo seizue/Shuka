@@ -29,6 +29,7 @@ internal static class Tui
                             "Download single novel",
                             "Batch download (multiple novels)",
                             "EPUB from checkpoint",
+                            "Rebuild EPUB cover",
                             "Fix Cloudflare (--solve-cf)",
                             "Browser (Cloudflare engine)",
                             "View supported sites",
@@ -47,6 +48,9 @@ internal static class Tui
                         break;
                     case "EPUB from checkpoint":
                         await CheckpointsScreen.RunAsync(downloader, defaultTranslate);
+                        break;
+                    case "Rebuild EPUB cover":
+                        await RebuildCoverScreen.RunAsync();
                         break;
                     case "Fix Cloudflare (--solve-cf)":
                         await SettingsScreens.RunSolveCfAsync(downloader);
