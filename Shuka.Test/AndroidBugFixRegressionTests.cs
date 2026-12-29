@@ -194,4 +194,17 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("OnProgressSaveTapped", pageCs);
         Assert.Contains("OnOptionsSheetScanTapped", pageCs);
     }
+
+    [Fact]
+    public void HistoryService_initializes_InitialDefaultTags_before_Instance_singleton()
+    {
+        string src = Read("Shuka.Android/Services/HistoryService.cs");
+
+        int tagsIdx     = src.IndexOf("InitialDefaultTags =", StringComparison.Ordinal);
+        int instanceIdx = src.IndexOf("public static readonly HistoryService Instance = new();", StringComparison.Ordinal);
+
+        Assert.True(tagsIdx >= 0, "Expected InitialDefaultTags declaration in HistoryService.cs");
+        Assert.True(instanceIdx >= 0, "Expected HistoryService.Instance declaration in HistoryService.cs");
+        Assert.True(tagsIdx < instanceIdx, "InitialDefaultTags must be declared before Instance so LoadDefaultTags() does not see null.");
+    }
 }

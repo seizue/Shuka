@@ -12,12 +12,17 @@ namespace Shuka.Android.Services;
 /// </summary>
 public class HistoryService
 {
+    private const string PrefKeyDefaultTags = "history_default_tags_json";
+    private static readonly string[] InitialDefaultTags =
+        { "Reading", "Completed", "Favorite", "To Read", "Archived" };
+    private static readonly Dictionary<string, ImageSource?> _coverImageCache = new();
+    private static readonly object _coverImageLock = new();
+
+    // Keep Instance after all static fields used during construction (e.g. InitialDefaultTags)
+    // so C# static field initialization order never passes null into HistoryService().
     public static readonly HistoryService Instance = new();
 
     public ObservableCollectionEx<HistoryEntry> Entries { get; } = new();
-
-    private static readonly Dictionary<string, ImageSource?> _coverImageCache = new();
-    private static readonly object _coverImageLock = new();
 
     // Covers are stored at full resolution (often 100 KB – 1 MB) and MAUI decodes the bitmap on
     // every cell bind. A 4-column grid realizes far more cells per screen than the list, so those
@@ -283,9 +288,6 @@ public class HistoryService
     /// <summary>Awaitable task that completes once history has been loaded from disk.</summary>
     public Task LoadedTask => _loadedTcs.Task;
 
-    private const string PrefKeyDefaultTags = "history_default_tags_json";
-    private static readonly string[] InitialDefaultTags =
-        { "Reading", "Completed", "Favorite", "To Read", "Archived" };
     private readonly object _defaultTagsLock = new();
     private List<string> _defaultTags = new();
 
