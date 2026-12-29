@@ -173,7 +173,90 @@ public static class EpubOpener
     {
         var sendIntent = BuildSendIntent(epubPath, title);
         var chooser = Intent.CreateChooser(sendIntent, "Share EPUB")!;
+        chooser.AddFlags(ActivityFlags.GrantReadUriPermission);
         Launch(chooser, "No app found to share the EPUB file.");
+    }
+
+    /// <summary>
+    /// Share one or more EPUB files via the system share sheet. Uses <c>ACTION_SEND</c>
+    /// for a single file and <c>ACTION_SEND_MULTIPLE</c> (with <c>ClipData</c> so read
+    /// permission propagates to every URI on modern Android) for multiple files.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">None of the provided EPUB files could be accessed.</exception>
+    /// <exception cref="InvalidOperationException">No app found to share the EPUB files.</exception>
+    public static void ShareMultiple(IReadOnlyList<(string Path, string Title)> items)
+    {
+        if (items == null || items.Count == 0)
+            throw new FileNotFoundException("No EPUB files to share.");
+
+        var ctx = global::Android.App.Application.Context;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var uris = new List<global::Android.Net.Uri>();
+        var titles = new List<string>();
+
+        foreach (var (path, title) in items)
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+            var uri = ResolveShareUri(ctx, path);
+            if (uri == null) continue;
+            if (!seen.Add(uri.ToString() ?? path)) continue;
+            uris.Add(uri);
+            titles.Add(title);
+        }
+
+        if (uris.Count == 0)
+            throw new FileNotFoundException("No accessible EPUB files found to share.");
+
+        if (uris.Count == 1)
+        {
+            var singleIntent = new Intent(Intent.ActionSend);
+            singleIntent.SetType("application/epub+zip");
+            singleIntent.PutExtra(Intent.ExtraStream, uris[0]);
+            singleIntent.PutExtra(Intent.ExtraSubject, titles[0]);
+            singleIntent.ClipData = ClipData.NewRawUri(titles[0], uris[0]);
+            singleIntent.AddFlags(ActivityFlags.GrantReadUriPermission);
+
+            var singleChooser = Intent.CreateChooser(singleIntent, "Share EPUB")!;
+            singleChooser.AddFlags(ActivityFlags.GrantReadUriPermission);
+            Launch(singleChooser, "No app found to share the EPUB file.");
+            return;
+        }
+
+        var parcelables = new List<global::Android.OS.IParcelable>(uris.Count);
+        ClipData? clipData = null;
+        foreach (var uri in uris)
+        {
+            parcelables.Add(uri);
+            if (clipData == null)
+                clipData = ClipData.NewRawUri("EPUB files", uri);
+            else
+                clipData.AddItem(new ClipData.Item(uri));
+        }
+
+        var multiIntent = new Intent(Intent.ActionSendMultiple);
+        multiIntent.SetType("application/epub+zip");
+        multiIntent.PutParcelableArrayListExtra(Intent.ExtraStream, parcelables);
+        multiIntent.PutExtra(Intent.ExtraSubject, $"{uris.Count} EPUB files");
+        multiIntent.ClipData = clipData;
+        multiIntent.AddFlags(ActivityFlags.GrantReadUriPermission);
+
+        var chooser = Intent.CreateChooser(multiIntent, $"Share {uris.Count} EPUBs")!;
+        chooser.AddFlags(ActivityFlags.GrantReadUriPermission);
+        Launch(chooser, "No app found to share the EPUB files.");
+    }
+
+    private static global::Android.Net.Uri? ResolveShareUri(global::Android.Content.Context ctx, string epubPath)
+    {
+        if (epubPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+            return global::Android.Net.Uri.Parse(epubPath);
+
+        if (File.Exists(epubPath))
+        {
+            var file = new Java.IO.File(epubPath);
+            return AndroidX.Core.Content.FileProvider.GetUriForFile(ctx, Authority, file);
+        }
+
+        return null;
     }
 
     // ── Intent builders ─────────────────────────────────────────────────────

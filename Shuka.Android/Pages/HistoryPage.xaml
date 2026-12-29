@@ -314,27 +314,29 @@
                 Grid.RowSpan="4"
                 IsVisible="False"
                 Margin="12,0,12,96"
-                Padding="16,12"
+                Padding="12,12"
                 VerticalOptions="End"
                 Stroke="{DynamicResource Stroke}"
                 StrokeThickness="1"
                 StrokeShape="RoundRectangle 18"
                 BackgroundColor="{DynamicResource BgCard}">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
                 <Label Grid.Column="0"
                        x:Name="SelectionCountLabel"
                        Text="0 selected"
-                       FontSize="14" FontAttributes="Bold"
+                       FontSize="13" FontAttributes="Bold"
                        TextColor="{DynamicResource TextPrimary}"
+                       LineBreakMode="TailTruncation"
+                       MaxLines="1"
                        VerticalOptions="Center" />
                 <Border Grid.Column="1"
                         BackgroundColor="{DynamicResource BgInput}"
                         Stroke="{DynamicResource Stroke}"
                         StrokeThickness="1"
                         StrokeShape="RoundRectangle 12"
-                        Padding="12,8">
+                        Padding="10,8">
                     <Label Text="Cancel"
-                           FontSize="13" FontAttributes="Bold"
+                           FontSize="12" FontAttributes="Bold"
                            TextColor="{DynamicResource TextSecondary}"
                            VerticalOptions="Center" />
                     <Border.GestureRecognizers>
@@ -342,12 +344,33 @@
                     </Border.GestureRecognizers>
                 </Border>
                 <Border Grid.Column="2"
+                        BackgroundColor="{DynamicResource AccentContainer}"
+                        Stroke="{DynamicResource AccentLight}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 12"
+                        Padding="10,8">
+                    <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                        <Label Text="&#xE6B8;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="14"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                        <Label Text="Share"
+                               FontSize="12" FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                    </HorizontalStackLayout>
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnShareSelectedTapped" />
+                    </Border.GestureRecognizers>
+                </Border>
+                <Border Grid.Column="3"
                         BackgroundColor="{DynamicResource Warning}"
                         StrokeThickness="0"
                         StrokeShape="RoundRectangle 12"
-                        Padding="14,8">
+                        Padding="12,8">
                     <Label Text="Delete"
-                           FontSize="13" FontAttributes="Bold"
+                           FontSize="12" FontAttributes="Bold"
                            TextColor="White"
                            VerticalOptions="Center" />
                     <Border.GestureRecognizers>
@@ -421,6 +444,30 @@
                             </Grid>
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnPageActionScanTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Share all -->
+                        <Border x:Name="PageActionShareAllBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE6B8;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource TextSecondary}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Share All Novels"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnPageActionShareAllTapped" />
                             </Border.GestureRecognizers>
                         </Border>
 

@@ -413,6 +413,19 @@ public partial class HistoryPage : ContentPage
         ExitSelectMode();
     }
 
+    private async void OnShareSelectedTapped(object sender, TappedEventArgs e)
+    {
+        if (_selectedIds.Count == 0) return;
+
+        var selectedIds = _selectedIds.ToHashSet();
+        var toShare = HistoryService.Instance.Entries
+            .Where(entry => selectedIds.Contains(entry.Id))
+            .ToList();
+        if (toShare.Count == 0) return;
+
+        await ShareEntriesAsync(toShare, exitSelectModeOnLaunch: true);
+    }
+
     private async void OnDeleteSelectedTapped(object sender, TappedEventArgs e)
     {
         if (_selectedIds.Count == 0) return;
@@ -733,10 +746,99 @@ public partial class HistoryPage : ContentPage
         await RunScanAsync();
     }
 
+    private async void OnPageActionShareAllTapped(object sender, TappedEventArgs e)
+    {
+        await HidePageActionsSheetAsync();
+        var allEntries = HistoryService.Instance.Entries.ToList();
+        await ShareEntriesAsync(allEntries, exitSelectModeOnLaunch: false);
+    }
+
     private async void OnPageActionDeleteAllTapped(object sender, TappedEventArgs e)
     {
         await HidePageActionsSheetAsync();
         await DeleteAllAsync();
+    }
+
+    private async Task ShareEntriesAsync(IReadOnlyList<HistoryEntry> entries, bool exitSelectModeOnLaunch)
+    {
+        if (entries.Count == 0)
+        {
+            await DisplayAlertAsync("Nothing to Share", "No novels found in History.", "OK");
+            return;
+        }
+
+        // Resolve accessible EPUB paths off the UI thread (also heals stale paths).
+        var resolved = await Task.Run(() =>
+        {
+            var available = new List<(string Path, string Title)>();
+            var healed = new List<(HistoryEntry Entry, string Path)>();
+            int missing = 0;
+
+            foreach (var entry in entries)
+            {
+                string? path = EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url);
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    missing++;
+                    continue;
+                }
+
+                string preferred = EpubOpener.PreferFilesystemPath(path);
+                if (!string.Equals(preferred, entry.EpubPath, StringComparison.Ordinal))
+                    healed.Add((entry, preferred));
+
+                available.Add((preferred, entry.Title));
+            }
+
+            return (Available: available, Healed: healed, Missing: missing);
+        });
+
+        if (resolved.Healed.Count > 0)
+        {
+            foreach (var (entry, path) in resolved.Healed)
+            {
+                entry.EpubPath = path;
+                entry.IsFileAvailable = true;
+            }
+            _ = HistoryService.Instance.SaveAsync();
+            foreach (var (entry, _) in resolved.Healed)
+                NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+        }
+
+        if (resolved.Available.Count == 0)
+        {
+            await DisplayAlertAsync(
+                "No Files Available",
+                entries.Count == 1
+                    ? "The EPUB file is not available on disk."
+                    : "None of the EPUB files are available on disk.",
+                "OK");
+            return;
+        }
+
+        if (resolved.Missing > 0)
+        {
+            bool proceed = await DisplayAlertAsync(
+                "Some Files Missing",
+                $"{resolved.Available.Count} of {entries.Count} EPUB files are available on disk. Share the {resolved.Available.Count} available file{(resolved.Available.Count == 1 ? "" : "s")}?",
+                "Share",
+                "Cancel");
+            if (!proceed) return;
+        }
+
+        try
+        {
+            if (exitSelectModeOnLaunch)
+                ExitSelectMode();
+
+            EpubOpener.ShareMultiple(resolved.Available);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryPage] ShareMultiple failed: {ex.Message}");
+            await DisplayAlertAsync("Share Failed",
+                $"Could not share the EPUB files.\n{ex.Message}", "OK");
+        }
     }
 
     /// <summary>
