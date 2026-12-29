@@ -17,7 +17,7 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 ## Screenshot
   <img width="1366" alt="Shuka Screenshot"
-       src=<img width="1366" height="736" alt="Shuka" src="https://github.com/user-attachments/assets/9ad583cc-1875-4872-8ece-2311140860c4" />
+       src="https://github.com/user-attachments/assets/9ad583cc-1875-4872-8ece-2311140860c4" />
 
 ## Features
 
