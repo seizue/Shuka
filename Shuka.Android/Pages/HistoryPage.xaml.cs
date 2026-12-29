@@ -30,6 +30,9 @@ public partial class HistoryPage : ContentPage
     private bool _isRebuildCoverSheetOpen;
     private bool _isRebuildingCover;
     private HistoryEntry? _activeCoverEntry;
+    private string? _activeCoverFilePath;
+    private string? _activeCoverFileName;
+    private Shuka.Core.EpubBasicMetadata? _activeCoverFileMeta;
     private byte[]? _pendingCoverBytes;
     private string? _pendingCoverMime;
     private bool _pendingCoverUseDefault;
@@ -142,6 +145,9 @@ public partial class HistoryPage : ContentPage
             _isRebuildCoverSheetOpen = false;
             RebuildCoverSheetOverlay.IsVisible = false;
             _activeCoverEntry = null;
+            _activeCoverFilePath = null;
+            _activeCoverFileName = null;
+            _activeCoverFileMeta = null;
             _pendingCoverBytes = null;
             _pendingCoverMime = null;
             _pendingCoverUseDefault = false;
@@ -766,6 +772,77 @@ public partial class HistoryPage : ContentPage
         await HidePageActionsSheetAsync();
         await RunScanAsync();
     }
+
+    private async void OnPageActionRebuildCoverFromFileTapped(object sender, TappedEventArgs e)
+    {
+        await HidePageActionsSheetAsync();
+
+#if ANDROID
+        var activity = MainActivity.Instance;
+        if (activity == null)
+        {
+            await DisplayAlertAsync("Error", "Cannot open file picker right now.", "OK");
+            return;
+        }
+
+        try
+        {
+            var uri = await activity.PickOpenFileAsync("application/epub+zip", requestWriteAccess: true);
+            if (uri == null)
+            {
+                uri = await activity.PickOpenFileAsync("*/*", requestWriteAccess: true);
+                if (uri == null) return;
+            }
+
+            string uriStr = uri.ToString() ?? "";
+            if (string.IsNullOrWhiteSpace(uriStr)) return;
+
+            string displayName = GetSafDisplayName(uri) ?? "novel.epub";
+            string fallbackTitle = Path.GetFileNameWithoutExtension(displayName);
+            Shuka.Core.EpubBasicMetadata meta;
+
+            try
+            {
+                using var stream = activity.ContentResolver?.OpenInputStream(uri)
+                    ?? throw new IOException("Could not open EPUB for reading.");
+                meta = await Task.Run(() => Shuka.Core.CoverRebuildService.ReadMetadata(stream, fallbackTitle));
+            }
+            catch (Exception ex)
+            {
+                await DisplayAlertAsync("Invalid File", $"Could not read the selected EPUB:\n{ex.Message}", "OK");
+                return;
+            }
+
+            await ShowRebuildCoverSheetForFileAsync(uriStr, displayName, meta);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryPage] RebuildCoverFromFile pick error: {ex.Message}");
+            await DisplayAlertAsync("Error", $"Could not open the EPUB file:\n{ex.Message}", "OK");
+        }
+#else
+        await DisplayAlertAsync("Not Supported", "File picking is only available on Android.", "OK");
+#endif
+    }
+
+#if ANDROID
+    private static string? GetSafDisplayName(global::Android.Net.Uri uri)
+    {
+        try
+        {
+            var cr = global::Android.App.Application.Context.ContentResolver;
+            if (cr == null) return null;
+            using var cursor = cr.Query(uri, [global::Android.Provider.IOpenableColumns.DisplayName], null, null, null);
+            if (cursor != null && cursor.MoveToFirst())
+            {
+                int idx = cursor.GetColumnIndex(global::Android.Provider.IOpenableColumns.DisplayName);
+                if (idx >= 0) return cursor.GetString(idx);
+            }
+        }
+        catch { }
+        return null;
+    }
+#endif
 
     private async void OnPageActionShareAllTapped(object sender, TappedEventArgs e)
     {
@@ -1429,6 +1506,9 @@ public partial class HistoryPage : ContentPage
 
         _isRebuildCoverSheetOpen = true;
         _activeCoverEntry = entry;
+        _activeCoverFilePath = null;
+        _activeCoverFileName = null;
+        _activeCoverFileMeta = null;
         _pendingCoverBytes = null;
         _pendingCoverMime = null;
         _pendingCoverUseDefault = false;
@@ -1443,6 +1523,43 @@ public partial class HistoryPage : ContentPage
             : null;
         RebuildCoverPreviewImg.Source = currentSource;
         RebuildCoverPreviewImg.Opacity = currentSource != null ? 1 : 0;
+
+        UpdateRebuildCoverStatus();
+
+        RebuildCoverSheetOverlay.IsVisible = true;
+        RebuildCoverSheetOverlay.Opacity = 0;
+        RebuildCoverSheet.Opacity = 0;
+        RebuildCoverSheet.TranslationY = 28;
+
+        UpdateSheetBottomMargins();
+
+        await Task.WhenAll(
+            RebuildCoverSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            RebuildCoverSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            RebuildCoverSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task ShowRebuildCoverSheetForFileAsync(
+        string epubUriOrPath, string displayName, Shuka.Core.EpubBasicMetadata meta)
+    {
+        if (_isRebuildCoverSheetOpen) return;
+
+        _isRebuildCoverSheetOpen = true;
+        _activeCoverEntry = null;
+        _activeCoverFilePath = epubUriOrPath;
+        _activeCoverFileName = displayName;
+        _activeCoverFileMeta = meta;
+        _pendingCoverBytes = null;
+        _pendingCoverMime = null;
+        _pendingCoverUseDefault = false;
+
+        RebuildCoverSheetSubtitle.Text = $"{meta.Title} · {displayName}";
+        RebuildCoverUrlEntry.Text = "";
+        RebuildCoverClearUrlBtn.IsVisible = false;
+        RebuildCoverApplyLabel.Text = "Rebuild Cover";
+
+        RebuildCoverPreviewImg.Source = null;
+        RebuildCoverPreviewImg.Opacity = 0;
 
         UpdateRebuildCoverStatus();
 
@@ -1474,6 +1591,9 @@ public partial class HistoryPage : ContentPage
         RebuildCoverSheetOverlay.IsVisible = false;
 
         _activeCoverEntry = null;
+        _activeCoverFilePath = null;
+        _activeCoverFileName = null;
+        _activeCoverFileMeta = null;
         _pendingCoverBytes = null;
         _pendingCoverMime = null;
         _pendingCoverUseDefault = false;
@@ -1600,7 +1720,13 @@ public partial class HistoryPage : ContentPage
 
     private async void OnRebuildCoverApplyTapped(object sender, TappedEventArgs e)
     {
-        if (_isRebuildingCover || _activeCoverEntry is not { } entry) return;
+        if (_isRebuildingCover) return;
+        var entry = _activeCoverEntry;
+        var filePath = _activeCoverFilePath;
+        var fileMeta = _activeCoverFileMeta;
+        var fileName = _activeCoverFileName ?? "novel.epub";
+
+        if (entry == null && string.IsNullOrWhiteSpace(filePath)) return;
 
         _isRebuildingCover = true;
         RebuildCoverApplyLabel.Text = "Rebuilding…";
@@ -1638,9 +1764,70 @@ public partial class HistoryPage : ContentPage
             }
             // else: coverBytes stays null → default generated cover
 
+            // Standalone file mode (EPUB not in History — does NOT modify History)
+            if (entry == null && !string.IsNullOrWhiteSpace(filePath))
+            {
+                string title = fileMeta?.Title ?? Path.GetFileNameWithoutExtension(fileName);
+                string author = fileMeta?.Author ?? "Unknown";
+                bool translate = fileMeta?.Translate ?? true;
+
+                var result = await Task.Run(() =>
+                    RewriteEpubCoverAsync(filePath, coverBytes, coverMime, title, author, translate));
+
+                bool savedAsCopy = false;
+                if (!result.Succeeded)
+                {
+                    string errText = result.ErrorMessage ?? "Could not overwrite the EPUB file.";
+                    if (result.ValidationErrors is { Count: > 0 })
+                    {
+                        await DisplayAlertAsync("Rebuild Failed",
+                            $"{errText}\n{result.ValidationErrors[0]}", "OK");
+                        return;
+                    }
+
+#if ANDROID
+                    // If the picked document provider is read-only / denies "wt" writes, offer Save as Copy.
+                    bool saveCopy = await DisplayAlertAsync(
+                        "Cannot Overwrite File",
+                        $"The selected file could not be overwritten ({errText}).\n\nSave a rebuilt copy to a new location instead?",
+                        "Save Copy", "Cancel");
+                    if (!saveCopy || MainActivity.Instance is not { } activity) return;
+
+                    var saveUri = await activity.PickSaveFileAsync(fileName, "application/epub+zip");
+                    if (saveUri == null) return;
+
+                    var copyResult = await Task.Run(() =>
+                        RewriteEpubCoverToTargetAsync(filePath, saveUri.ToString()!, coverBytes, coverMime, title, author, translate));
+                    if (!copyResult.Succeeded)
+                    {
+                        await DisplayAlertAsync("Save Failed",
+                            copyResult.ErrorMessage ?? "Could not save the rebuilt EPUB copy.", "OK");
+                        return;
+                    }
+                    savedAsCopy = true;
+#else
+                    await DisplayAlertAsync("Rebuild Failed", errText, "OK");
+                    return;
+#endif
+                }
+
+                _isRebuildingCover = false;
+                await HideRebuildCoverSheetAsync();
+
+                await DisplayAlertAsync("Cover Rebuilt",
+                    savedAsCopy
+                        ? $"Saved a copy of \"{title}\" with only the cover updated."
+                        : coverBytes == null
+                            ? $"\"{title}\" now uses the default cover. Chapter content was not modified."
+                            : $"Cover updated for \"{title}\". Chapter content was not modified.",
+                    "OK");
+                return;
+            }
+
+            // History entry mode (existing flow)
             // 1. Update cached History cover & metadata
-            await HistoryService.Instance.ReplaceCoverAsync(entry, coverBytes, coverMime, newCoverUrl);
-            NotifyDisplayEntry(entry.Id, d => d.NotifyCoverChanged());
+            await HistoryService.Instance.ReplaceCoverAsync(entry!, coverBytes, coverMime, newCoverUrl);
+            NotifyDisplayEntry(entry!.Id, d => d.NotifyCoverChanged());
 
             // 2. Rewrite the EPUB file's embedded cover (validated before replacing) if accessible
             bool epubUpdated = false;
@@ -1711,6 +1898,41 @@ public partial class HistoryPage : ContentPage
             RebuildCoverApplyLabel.Text = "Rebuild Cover";
         }
     }
+
+#if ANDROID
+    private static async Task<Shuka.Core.CoverRebuildResult> RewriteEpubCoverToTargetAsync(
+        string sourceUriStr, string destUriStr, byte[]? coverBytes, string? coverMime, string title, string author, bool translate)
+    {
+        var ctx = global::Android.App.Application.Context;
+        var cr = ctx.ContentResolver
+            ?? throw new IOException("ContentResolver unavailable.");
+        var srcUri = global::Android.Net.Uri.Parse(sourceUriStr)
+            ?? throw new IOException("Invalid source EPUB URI.");
+        var dstUri = global::Android.Net.Uri.Parse(destUriStr)
+            ?? throw new IOException("Invalid destination EPUB URI.");
+
+        using var src = cr.OpenInputStream(srcUri)
+            ?? throw new IOException("Could not open EPUB for reading.");
+
+        return await Shuka.Core.CoverRebuildService.RebuildValidatedAsync(
+            src,
+            coverBytes,
+            coverMime,
+            title,
+            author,
+            translate,
+            commitAsync: async tempPath =>
+            {
+                await using var outStream = cr.OpenOutputStream(dstUri, "wt")
+                    ?? throw new IOException("Could not open destination file for writing.");
+                await using var rebuilt = File.OpenRead(tempPath);
+                await rebuilt.CopyToAsync(outStream);
+                await outStream.FlushAsync();
+            },
+            tempDirectory: FileSystem.CacheDirectory,
+            disposeSourceBeforeCommit: true);
+    }
+#endif
 
     private static async Task<Shuka.Core.CoverRebuildResult> RewriteEpubCoverAsync(
         string epubPath, byte[]? coverBytes, string? coverMime, string title, string author, bool translate)

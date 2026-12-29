@@ -43,6 +43,7 @@ public class MainActivity : MauiAppCompatActivity
     public const int FileOpenPickerRequestCode = 9003;
     private TaskCompletionSource<AndroidUri?>? _fileSavePickerTcs;
     private TaskCompletionSource<AndroidUri?>? _fileOpenPickerTcs;
+    private bool _fileOpenRequestWrite;
 
     /// <summary>
     /// Opens the system folder picker and returns the selected tree URI, or null if cancelled.
@@ -92,13 +93,17 @@ public class MainActivity : MauiAppCompatActivity
     /// Opens the system file-open picker (OPEN_DOCUMENT) filtered to the given MIME type.
     /// Returns the chosen URI or null.
     /// </summary>
-    public Task<AndroidUri?> PickOpenFileAsync(string mimeType = "application/json")
+    public Task<AndroidUri?> PickOpenFileAsync(string mimeType = "application/json", bool requestWriteAccess = false)
     {
         _fileOpenPickerTcs = new TaskCompletionSource<AndroidUri?>();
+        _fileOpenRequestWrite = requestWriteAccess;
         var intent = new Intent(Intent.ActionOpenDocument);
         intent.SetType(mimeType);
         intent.AddCategory(Intent.CategoryOpenable);
-        intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+        var flags = ActivityFlags.GrantReadUriPermission;
+        if (requestWriteAccess)
+            flags |= ActivityFlags.GrantWriteUriPermission;
+        intent.AddFlags(flags);
         if (mimeType == "application/epub+zip")
         {
             // Support broad picker filters so users can select .epub files reliably across different file managers
@@ -189,14 +194,31 @@ public class MainActivity : MauiAppCompatActivity
         }
         else if (requestCode == FileOpenPickerRequestCode)
         {
+            bool wantWrite = _fileOpenRequestWrite;
+            _fileOpenRequestWrite = false;
             if (resultCode == Result.Ok && data?.Data is AndroidUri openUri)
             {
-                try
+                if (wantWrite)
                 {
-                    var flags = ActivityFlags.GrantReadUriPermission;
-                    ContentResolver?.TakePersistableUriPermission(openUri, flags);
+                    try
+                    {
+                        var rwFlags = ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission;
+                        ContentResolver?.TakePersistableUriPermission(openUri, rwFlags);
+                    }
+                    catch
+                    {
+                        try { ContentResolver?.TakePersistableUriPermission(openUri, ActivityFlags.GrantReadUriPermission); } catch { }
+                    }
                 }
-                catch { }
+                else
+                {
+                    try
+                    {
+                        var flags = ActivityFlags.GrantReadUriPermission;
+                        ContentResolver?.TakePersistableUriPermission(openUri, flags);
+                    }
+                    catch { }
+                }
                 _fileOpenPickerTcs?.TrySetResult(openUri);
             }
             else
