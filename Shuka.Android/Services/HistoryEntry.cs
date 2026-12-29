@@ -12,7 +12,7 @@ public class HistoryEntry
     public string   Url            { get; init; } = "";
     public string?  EpubPath       { get; set; }
     public string?  CoverLocalPath { get; set; }  // cached local image path
-    public string?  CoverUrl       { get; init; } // original remote URL
+    public string?  CoverUrl       { get; set; }  // original remote URL (or user-replaced URL)
     public int      ChapterCount   { get; set; }
     public int      ChapterFrom    { get; set; }
     public int      ChapterLimit   { get; set; }

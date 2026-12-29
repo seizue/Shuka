@@ -59,6 +59,8 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
 
     public void NotifyFileStatusChanged() => OnPropertyChanged(nameof(IsFileAvailable));
 
+    public void NotifyCoverChanged() => OnPropertyChanged(nameof(Entry));
+
     public HistoryDisplayEntry(HistoryEntry entry, bool isSelectMode, bool isSelected, double gridCardHeight)
     {
         Entry = entry;

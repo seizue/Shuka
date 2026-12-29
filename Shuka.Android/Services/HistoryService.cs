@@ -1114,4 +1114,88 @@ public class HistoryService
             return null;
         }
     }
+
+    /// <summary>
+    /// Replaces a history entry's cached cover image (using a fresh filename so ImageViews
+    /// reload immediately instead of showing a stale Glide-cached bitmap) and persists
+    /// <c>history.json</c>. Pass <paramref name="coverBytes"/> = <c>null</c> to reset to the
+    /// default placeholder cover.
+    /// </summary>
+    public async Task ReplaceCoverAsync(
+        HistoryEntry entry,
+        byte[]? coverBytes,
+        string? coverMime,
+        string? newCoverUrl)
+    {
+        string? oldPath = entry.CoverLocalPath;
+        string idPrefix = $"{entry.Id:N}";
+
+        string? newPath = await Task.Run(() =>
+        {
+            Directory.CreateDirectory(CoversDir);
+
+            // Evict cached ImageSource entries for old cover files.
+            var filesToDelete = new List<string>();
+            if (!string.IsNullOrWhiteSpace(oldPath))
+                EvictCoverCache(oldPath);
+
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(CoversDir, $"{idPrefix}*"))
+                    filesToDelete.Add(file);
+            }
+            catch { }
+
+            string? writtenPath = null;
+            if (coverBytes != null && coverBytes.Length > 0)
+            {
+                var (_, ext) = EpubBuilder.DetectImageFormat(coverBytes, coverMime);
+                if (ext == "svg")
+                {
+                    // Android BitmapFactory/MAUI Image can't render raw SVG files from disk,
+                    // so keep the history placeholder clean when using an SVG/default cover.
+                    writtenPath = null;
+                }
+                else
+                {
+                    string fileName = $"{idPrefix}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}.{ext}";
+                    writtenPath = Path.Combine(CoversDir, fileName);
+                    string tmpPath = writtenPath + ".tmp";
+                    File.WriteAllBytes(tmpPath, coverBytes);
+                    File.Move(tmpPath, writtenPath, overwrite: true);
+                    EnsureCoverThumbnail(writtenPath);
+                }
+            }
+
+            foreach (string oldFile in filesToDelete)
+            {
+                if (writtenPath != null && string.Equals(oldFile, writtenPath, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                EvictCoverCache(oldFile);
+                try { if (File.Exists(oldFile)) File.Delete(oldFile); } catch { }
+                try
+                {
+                    string thumb = ThumbnailPathFor(oldFile);
+                    if (File.Exists(thumb)) File.Delete(thumb);
+                }
+                catch { }
+            }
+
+            return writtenPath;
+        });
+
+        entry.CoverLocalPath   = newPath;
+        entry.IsCoverAvailable = newPath != null && File.Exists(newPath);
+        entry.CoverUrl         = newCoverUrl;
+
+        await SaveAsync();
+    }
+
+    private static void EvictCoverCache(string localPath)
+    {
+        lock (_coverImageLock)
+        {
+            _coverImageCache.Remove(localPath);
+        }
+    }
 }

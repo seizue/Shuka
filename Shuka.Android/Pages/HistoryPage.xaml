@@ -622,6 +622,30 @@
                             </Border.GestureRecognizers>
                         </Border>
 
+                        <!-- Rebuild Cover Option -->
+                        <Border x:Name="OptionsSheetRebuildCoverBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="{DynamicResource IconImage}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Rebuild Cover"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetRebuildCoverTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
                         <!-- Share Option -->
                         <Border x:Name="OptionsSheetShareBtn"
                                 BackgroundColor="{DynamicResource BgInput}"
@@ -1083,6 +1107,203 @@
                                HorizontalOptions="Center" />
                         <Border.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnProgressSaveTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- Rebuild Cover bottom sheet -->
+        <Grid x:Name="RebuildCoverSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnRebuildCoverSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="RebuildCoverSheet"
+                    Margin="12,0,12,16"
+                    Padding="16,14,16,14"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnRebuildCoverSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="12">
+
+                    <!-- Header -->
+                    <Grid ColumnDefinitions="*,Auto">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Rebuild Cover"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="RebuildCoverSheetSubtitle"
+                                   FontSize="11"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnRebuildCoverSheetCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <!-- Preview row -->
+                    <Border BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="10">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <Border Grid.Column="0"
+                                    WidthRequest="52"
+                                    HeightRequest="76"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 8"
+                                    BackgroundColor="{DynamicResource AccentContainer}">
+                                <Grid>
+                                    <Image Source="lily.png"
+                                           Aspect="AspectFit"
+                                           WidthRequest="24"
+                                           HeightRequest="24"
+                                           Opacity="0.45"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                    <Image x:Name="RebuildCoverPreviewImg"
+                                           Aspect="AspectFill"
+                                           HorizontalOptions="Fill"
+                                           VerticalOptions="Fill" />
+                                </Grid>
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                <Label x:Name="RebuildCoverStatusTitle"
+                                       Text="Current Cover"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label x:Name="RebuildCoverStatusSub"
+                                       Text="Enter a URL, pick a photo, or leave empty for the default cover."
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       MaxLines="3"
+                                       LineBreakMode="WordWrap" />
+                            </VerticalStackLayout>
+                        </Grid>
+                    </Border>
+
+                    <!-- Cover URL input -->
+                    <Border BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,0">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <Label Grid.Column="0"
+                                   Text="{DynamicResource IconLink}"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Entry Grid.Column="1"
+                                   x:Name="RebuildCoverUrlEntry"
+                                   Placeholder="Cover image URL (optional)"
+                                   Keyboard="Url"
+                                   HeightRequest="44"
+                                   FontSize="13"
+                                   TextChanged="OnRebuildCoverUrlTextChanged" />
+                            <Label Grid.Column="2"
+                                   x:Name="RebuildCoverClearUrlBtn"
+                                   Text="&#xE5CD;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center"
+                                   IsVisible="False">
+                                <Label.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRebuildCoverClearUrlTapped" />
+                                </Label.GestureRecognizers>
+                            </Label>
+                        </Grid>
+                    </Border>
+
+                    <!-- Quick source buttons: From Photos / Use Default -->
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Border Grid.Column="0"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="12,11">
+                            <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
+                                <Label Text="{DynamicResource IconImage}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="17"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Text="From Photos"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnRebuildCoverPickPhotoTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border Grid.Column="1"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="12,11">
+                            <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
+                                <Label Text="&#xE042;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="17"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Text="Use Default"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnRebuildCoverUseDefaultTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </Grid>
+
+                    <!-- Apply button -->
+                    <Border BackgroundColor="{DynamicResource AccentContainer}"
+                            Stroke="{DynamicResource AccentLight}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="14,12">
+                        <Label x:Name="RebuildCoverApplyLabel"
+                               Text="Rebuild Cover"
+                               FontSize="14"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               HorizontalOptions="Center" />
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRebuildCoverApplyTapped" />
                         </Border.GestureRecognizers>
                     </Border>
 

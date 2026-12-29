@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Shuka.Core.Adapters;
 
 namespace Shuka.Core;
@@ -365,4 +366,270 @@ public static class EpubBuilder
         c == '\t' || c == '\n' || c == '\r' ||
         (c >= 0x20 && c <= 0xD7FF) ||
         (c >= 0xE000 && c <= 0xFFFD);
+
+    /// <summary>
+    /// Detects the real image MIME type and file extension from magic bytes, falling back to
+    /// <paramref name="hintedMime"/> and finally JPEG.
+    /// </summary>
+    public static (string Mime, string Extension) DetectImageFormat(byte[] bytes, string? hintedMime = null)
+    {
+        if (bytes.Length >= 12)
+        {
+            if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+                return ("image/png", "png");
+            if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46)
+                return ("image/gif", "gif");
+            if (bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
+                bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
+                return ("image/webp", "webp");
+            if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+                return ("image/jpeg", "jpg");
+            if (bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70)
+            {
+                string brand = Encoding.ASCII.GetString(bytes, 8, 4).ToLowerInvariant();
+                if (brand is "avif" or "avis")
+                    return ("image/avif", "avif");
+            }
+        }
+        else if (bytes.Length >= 4)
+        {
+            if (bytes[0] == 0x89 && bytes[1] == 0x50) return ("image/png", "png");
+            if (bytes[0] == 0x47 && bytes[1] == 0x49) return ("image/gif", "gif");
+            if (bytes[0] == 0xFF && bytes[1] == 0xD8) return ("image/jpeg", "jpg");
+        }
+
+        string lower = (hintedMime ?? "").Split(';')[0].Trim().ToLowerInvariant();
+        return lower switch
+        {
+            "image/png"     => ("image/png", "png"),
+            "image/gif"     => ("image/gif", "gif"),
+            "image/webp"    => ("image/webp", "webp"),
+            "image/avif"    => ("image/avif", "avif"),
+            "image/svg+xml" => ("image/svg+xml", "svg"),
+            "image/jpg"     => ("image/jpeg", "jpg"),
+            "image/jpeg"    => ("image/jpeg", "jpg"),
+            _               => ("image/jpeg", "jpg"),
+        };
+    }
+
+    /// <summary>
+    /// Rewrites an existing EPUB archive, replacing only its cover image, cover page, and OPF
+    /// cover manifest reference while copying all chapter and asset entries untouched.
+    /// Pass <paramref name="coverBytes"/> = <c>null</c> to embed the generated default SVG cover.
+    /// </summary>
+    public static void ReplaceCover(
+        Stream sourceEpub,
+        Stream destEpub,
+        byte[]? coverBytes,
+        string? coverMime,
+        string title,
+        string author,
+        bool translate = true)
+    {
+        using var srcZip = new ZipArchive(sourceEpub, ZipArchiveMode.Read, leaveOpen: true);
+
+        // Locate content.opf via META-INF/container.xml
+        string opfPath = "OEBPS/content.opf";
+        var containerEntry = srcZip.Entries.FirstOrDefault(e =>
+            string.Equals(e.FullName, "META-INF/container.xml", StringComparison.OrdinalIgnoreCase));
+        if (containerEntry != null)
+        {
+            try
+            {
+                using var cs = containerEntry.Open();
+                var containerDoc = XDocument.Load(cs);
+                var rootfile = containerDoc.Descendants()
+                    .FirstOrDefault(el => el.Name.LocalName == "rootfile");
+                string? fullPath = rootfile?.Attribute("full-path")?.Value;
+                if (!string.IsNullOrWhiteSpace(fullPath))
+                    opfPath = fullPath.Replace('\\', '/');
+            }
+            catch { /* fall back to OEBPS/content.opf */ }
+        }
+
+        string opfDir = "";
+        int lastSlash = opfPath.LastIndexOf('/');
+        if (lastSlash >= 0)
+            opfDir = opfPath[..(lastSlash + 1)];
+
+        var opfEntry = srcZip.Entries.FirstOrDefault(e =>
+            string.Equals(e.FullName.Replace('\\', '/'), opfPath, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidDataException("EPUB is missing its package manifest (content.opf).");
+
+        XDocument opfDoc;
+        using (var os = opfEntry.Open())
+            opfDoc = XDocument.Load(os);
+
+        var opfNs = opfDoc.Root?.Name.Namespace ?? XNamespace.None;
+        var metadataEl = opfDoc.Root?.Element(opfNs + "metadata");
+        var manifestEl = opfDoc.Root?.Element(opfNs + "manifest")
+            ?? throw new InvalidDataException("EPUB content.opf is missing a manifest element.");
+
+        // Determine new cover payload & filename
+        bool isDefaultCover = coverBytes == null || coverBytes.Length == 0;
+        byte[] finalCoverBytes;
+        string finalCoverMime;
+        string finalCoverExt;
+
+        if (isDefaultCover)
+        {
+            string safeTitle = string.IsNullOrWhiteSpace(title) ? "Untitled" : title;
+            string safeAuthor = string.IsNullOrWhiteSpace(author) ? "Unknown" : author;
+            string svg = GenerateCoverSvg(safeTitle, safeTitle, safeAuthor, safeAuthor, translate);
+            finalCoverBytes = Encoding.UTF8.GetBytes(svg);
+            finalCoverMime = "image/svg+xml";
+            finalCoverExt = "svg";
+        }
+        else
+        {
+            (finalCoverMime, finalCoverExt) = DetectImageFormat(coverBytes!, coverMime);
+            finalCoverBytes = coverBytes!;
+        }
+
+        string newCoverHref = $"cover.{finalCoverExt}";
+        string newCoverEntryPath = opfDir + newCoverHref;
+        const string coverItemId = "cover-image";
+
+        // Identify old cover image entry path(s) to drop so no stale cover.* remains
+        var skipPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "mimetype",
+            opfEntry.FullName.Replace('\\', '/'),
+            newCoverEntryPath,
+        };
+
+        var metaCoverEl = metadataEl?.Elements(opfNs + "meta")
+            .FirstOrDefault(m => string.Equals(m.Attribute("name")?.Value, "cover", StringComparison.OrdinalIgnoreCase));
+        string? oldCoverId = metaCoverEl?.Attribute("content")?.Value;
+
+        var oldCoverItems = manifestEl.Elements(opfNs + "item")
+            .Where(item =>
+            {
+                string id = item.Attribute("id")?.Value ?? "";
+                string props = item.Attribute("properties")?.Value ?? "";
+                string media = item.Attribute("media-type")?.Value ?? "";
+                string href = item.Attribute("href")?.Value ?? "";
+                bool isImage = media.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+
+                if (props.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                    .Any(p => string.Equals(p, "cover-image", StringComparison.OrdinalIgnoreCase)))
+                    return true;
+                if (!string.IsNullOrWhiteSpace(oldCoverId) &&
+                    string.Equals(id, oldCoverId, StringComparison.OrdinalIgnoreCase) && isImage)
+                    return true;
+                if (string.Equals(id, coverItemId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (isImage && Regex.IsMatch(Path.GetFileNameWithoutExtension(href), @"^cover$", RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout))
+                    return true;
+                return false;
+            })
+            .ToList();
+
+        foreach (var oldItem in oldCoverItems)
+        {
+            string? oldHref = oldItem.Attribute("href")?.Value;
+            if (!string.IsNullOrWhiteSpace(oldHref))
+                skipPaths.Add(opfDir + oldHref.Replace('\\', '/').TrimStart('/'));
+            oldItem.Remove();
+        }
+
+        // Also locate cover.xhtml if present so its <img> points to the new cover href
+        string? coverPageEntryPath = null;
+        string? coverPageUpdatedHtml = null;
+        var coverPageItem = manifestEl.Elements(opfNs + "item")
+            .FirstOrDefault(item =>
+            {
+                string id = item.Attribute("id")?.Value ?? "";
+                string href = item.Attribute("href")?.Value ?? "";
+                string media = item.Attribute("media-type")?.Value ?? "";
+                return media.Contains("html", StringComparison.OrdinalIgnoreCase) &&
+                       (string.Equals(id, "cover", StringComparison.OrdinalIgnoreCase) ||
+                        Regex.IsMatch(Path.GetFileName(href), @"^cover\.x?html?$", RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout));
+            });
+
+        if (coverPageItem != null)
+        {
+            string? href = coverPageItem.Attribute("href")?.Value;
+            if (!string.IsNullOrWhiteSpace(href))
+            {
+                string normHref = href.Replace('\\', '/').TrimStart('/');
+                coverPageEntryPath = opfDir + normHref;
+                skipPaths.Add(coverPageEntryPath);
+
+                // Compute relative path from cover.xhtml's folder back to opfDir/newCoverHref
+                int depth = normHref.Count(c => c == '/');
+                string relativePrefix = string.Concat(Enumerable.Repeat("../", depth));
+                string imgSrc = relativePrefix + newCoverHref;
+
+                coverPageUpdatedHtml =
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
+                    "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">" +
+                    "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Cover</title>" +
+                    "<style>body{margin:0;padding:0;text-align:center;background:#000;}" +
+                    "img{max-width:100%;max-height:100vh;}</style>" +
+                    "</head><body>" +
+                    $"<img src=\"{Escape(imgSrc)}\" alt=\"Cover\"/>" +
+                    "</body></html>";
+            }
+        }
+
+        // Add the new cover-image manifest item
+        manifestEl.AddFirst(new XElement(opfNs + "item",
+            new XAttribute("id", coverItemId),
+            new XAttribute("href", newCoverHref),
+            new XAttribute("media-type", finalCoverMime),
+            new XAttribute("properties", "cover-image")));
+
+        // Ensure <meta name="cover" content="cover-image"/> in metadata
+        if (metadataEl != null)
+        {
+            if (metaCoverEl != null)
+                metaCoverEl.SetAttributeValue("content", coverItemId);
+            else
+                metadataEl.Add(new XElement(opfNs + "meta",
+                    new XAttribute("name", "cover"),
+                    new XAttribute("content", coverItemId)));
+
+            var modifiedEl = metadataEl.Elements(opfNs + "meta")
+                .FirstOrDefault(m => string.Equals(m.Attribute("property")?.Value, "dcterms:modified", StringComparison.OrdinalIgnoreCase));
+            if (modifiedEl != null)
+                modifiedEl.Value = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        }
+
+        using var dstZip = new ZipArchive(destEpub, ZipArchiveMode.Create, leaveOpen: true);
+
+        // 1. mimetype MUST be the first entry and uncompressed
+        var mte = dstZip.CreateEntry("mimetype", CompressionLevel.NoCompression);
+        using (var w = new StreamWriter(mte.Open(), new UTF8Encoding(false)))
+            w.Write("application/epub+zip");
+
+        // 2. Copy all untouched entries
+        foreach (var entry in srcZip.Entries)
+        {
+            string normalized = entry.FullName.Replace('\\', '/');
+            if (skipPaths.Contains(normalized))
+                continue;
+
+            var dstEntry = dstZip.CreateEntry(entry.FullName, CompressionLevel.Optimal);
+            using var s = entry.Open();
+            using var d = dstEntry.Open();
+            s.CopyTo(d);
+        }
+
+        // 3. Write new cover image (no compression for raster images)
+        var coverLevel = isDefaultCover ? CompressionLevel.Optimal : CompressionLevel.NoCompression;
+        var newCoverEntry = dstZip.CreateEntry(newCoverEntryPath, coverLevel);
+        using (var cs = newCoverEntry.Open())
+            cs.Write(finalCoverBytes, 0, finalCoverBytes.Length);
+
+        // 4. Write updated cover.xhtml if present
+        if (coverPageEntryPath != null && coverPageUpdatedHtml != null)
+            WriteEntry(dstZip, coverPageEntryPath, coverPageUpdatedHtml);
+
+        // 5. Write updated content.opf
+        var opfOut = dstZip.CreateEntry(opfEntry.FullName, CompressionLevel.Optimal);
+        using (var os = opfOut.Open())
+        using (var writer = new StreamWriter(os, new UTF8Encoding(false)))
+            opfDoc.Save(writer, SaveOptions.DisableFormatting);
+    }
 }

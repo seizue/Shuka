@@ -27,6 +27,12 @@ public partial class HistoryPage : ContentPage
     private bool _isProgressSheetOpen;
     private HistoryEntry? _activeProgressEntry;
     private bool _updatingProgressControls;
+    private bool _isRebuildCoverSheetOpen;
+    private bool _isRebuildingCover;
+    private HistoryEntry? _activeCoverEntry;
+    private byte[]? _pendingCoverBytes;
+    private string? _pendingCoverMime;
+    private bool _pendingCoverUseDefault;
     private bool _isRemoveSheetOpen;
     private TaskCompletionSource<RemoveSheetChoice>? _removeSheetTcs;
     private bool _isPageActionsSheetOpen;
@@ -129,6 +135,16 @@ public partial class HistoryPage : ContentPage
             _isProgressSheetOpen = false;
             ProgressSheetOverlay.IsVisible = false;
             _activeProgressEntry = null;
+        }
+
+        if (_isRebuildCoverSheetOpen)
+        {
+            _isRebuildCoverSheetOpen = false;
+            RebuildCoverSheetOverlay.IsVisible = false;
+            _activeCoverEntry = null;
+            _pendingCoverBytes = null;
+            _pendingCoverMime = null;
+            _pendingCoverUseDefault = false;
         }
     }
 
@@ -470,6 +486,11 @@ public partial class HistoryPage : ContentPage
         if (_isProgressSheetOpen)
         {
             _ = HideProgressSheetAsync();
+            return true;
+        }
+        if (_isRebuildCoverSheetOpen)
+        {
+            _ = HideRebuildCoverSheetAsync();
             return true;
         }
         if (_selectMode)
@@ -1392,6 +1413,373 @@ public partial class HistoryPage : ContentPage
         await ShowProgressSheetAsync(entry);
     }
 
+    private async void OnOptionsSheetRebuildCoverTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsEntry == null) return;
+        var entry = _activeOptionsEntry;
+        await HideOptionsSheetAsync();
+        await ShowRebuildCoverSheetAsync(entry);
+    }
+
+    // ── Rebuild Cover sheet ───────────────────────────────────────────────────
+
+    private async Task ShowRebuildCoverSheetAsync(HistoryEntry entry)
+    {
+        if (_isRebuildCoverSheetOpen) return;
+
+        _isRebuildCoverSheetOpen = true;
+        _activeCoverEntry = entry;
+        _pendingCoverBytes = null;
+        _pendingCoverMime = null;
+        _pendingCoverUseDefault = false;
+
+        RebuildCoverSheetSubtitle.Text = entry.Title;
+        RebuildCoverUrlEntry.Text = entry.CoverUrl ?? "";
+        RebuildCoverClearUrlBtn.IsVisible = !string.IsNullOrEmpty(RebuildCoverUrlEntry.Text);
+        RebuildCoverApplyLabel.Text = "Rebuild Cover";
+
+        var currentSource = entry.IsCoverAvailable
+            ? HistoryService.TryGetCoverImageSource(entry.CoverLocalPath)
+            : null;
+        RebuildCoverPreviewImg.Source = currentSource;
+        RebuildCoverPreviewImg.Opacity = currentSource != null ? 1 : 0;
+
+        UpdateRebuildCoverStatus();
+
+        RebuildCoverSheetOverlay.IsVisible = true;
+        RebuildCoverSheetOverlay.Opacity = 0;
+        RebuildCoverSheet.Opacity = 0;
+        RebuildCoverSheet.TranslationY = 28;
+
+        UpdateSheetBottomMargins();
+
+        await Task.WhenAll(
+            RebuildCoverSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            RebuildCoverSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            RebuildCoverSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideRebuildCoverSheetAsync()
+    {
+        if (!_isRebuildCoverSheetOpen || _isRebuildingCover) return;
+
+        _isRebuildCoverSheetOpen = false;
+        RebuildCoverSheet.CancelAnimations();
+        RebuildCoverSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            RebuildCoverSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            RebuildCoverSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            RebuildCoverSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        RebuildCoverSheetOverlay.IsVisible = false;
+
+        _activeCoverEntry = null;
+        _pendingCoverBytes = null;
+        _pendingCoverMime = null;
+        _pendingCoverUseDefault = false;
+    }
+
+    private void UpdateRebuildCoverStatus()
+    {
+        if (_pendingCoverBytes is { Length: > 0 })
+        {
+            RebuildCoverStatusTitle.Text = "Photo Selected";
+            RebuildCoverStatusSub.Text = "Tap Rebuild Cover to replace the EPUB and History cover with this photo.";
+        }
+        else if (_pendingCoverUseDefault)
+        {
+            RebuildCoverStatusTitle.Text = "Default Cover";
+            RebuildCoverStatusSub.Text = "Tap Rebuild Cover to generate Shuka's default cover inside the EPUB.";
+        }
+        else if (!string.IsNullOrWhiteSpace(RebuildCoverUrlEntry.Text))
+        {
+            RebuildCoverStatusTitle.Text = "Cover URL Ready";
+            RebuildCoverStatusSub.Text = "Tap Rebuild Cover to download this image and update the EPUB cover.";
+        }
+        else
+        {
+            RebuildCoverStatusTitle.Text = "Default Cover";
+            RebuildCoverStatusSub.Text = "No URL or photo selected. Tap Rebuild Cover to use the default cover.";
+        }
+    }
+
+    private void OnRebuildCoverUrlTextChanged(object sender, TextChangedEventArgs e)
+    {
+        string text = e.NewTextValue ?? "";
+        RebuildCoverClearUrlBtn.IsVisible = !string.IsNullOrEmpty(text);
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            _pendingCoverBytes = null;
+            _pendingCoverMime = null;
+            _pendingCoverUseDefault = false;
+        }
+        UpdateRebuildCoverStatus();
+    }
+
+    private void OnRebuildCoverClearUrlTapped(object sender, TappedEventArgs e)
+    {
+        RebuildCoverUrlEntry.Text = "";
+        _pendingCoverBytes = null;
+        _pendingCoverMime = null;
+        _pendingCoverUseDefault = false;
+        RebuildCoverPreviewImg.Source = null;
+        RebuildCoverPreviewImg.Opacity = 0;
+        UpdateRebuildCoverStatus();
+    }
+
+    private async void OnRebuildCoverPickPhotoTapped(object sender, TappedEventArgs e)
+    {
+        if (_isRebuildingCover) return;
+
+        try
+        {
+#if ANDROID
+            var activity = MainActivity.Instance;
+            if (activity == null)
+            {
+                await DisplayAlertAsync("Error", "Cannot open photo picker right now.", "OK");
+                return;
+            }
+
+            var uri = await activity.PickOpenFileAsync("image/*");
+            if (uri == null) return;
+
+            byte[] rawBytes = await Task.Run(() => activity.ReadUriToBytes(uri));
+            if (rawBytes.Length == 0)
+            {
+                await DisplayAlertAsync("Invalid Image", "The selected image appears to be empty.", "OK");
+                return;
+            }
+
+            string? mime = null;
+            try { mime = activity.ContentResolver?.GetType(uri); } catch { }
+            var (detectedMime, _) = Shuka.Core.EpubBuilder.DetectImageFormat(rawBytes, mime);
+
+            _pendingCoverBytes = rawBytes;
+            _pendingCoverMime = detectedMime;
+            _pendingCoverUseDefault = false;
+
+            RebuildCoverPreviewImg.Source = ImageSource.FromStream(() => new MemoryStream(rawBytes));
+            RebuildCoverPreviewImg.Opacity = 1;
+            UpdateRebuildCoverStatus();
+#else
+            await DisplayAlertAsync("Not Supported", "Photo picking is only available on Android.", "OK");
+#endif
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryPage] Pick cover photo failed: {ex.Message}");
+            await DisplayAlertAsync("Error", $"Could not read the selected image:\n{ex.Message}", "OK");
+        }
+    }
+
+    private void OnRebuildCoverUseDefaultTapped(object sender, TappedEventArgs e)
+    {
+        if (_isRebuildingCover) return;
+
+        _pendingCoverBytes = null;
+        _pendingCoverMime = null;
+        _pendingCoverUseDefault = true;
+        RebuildCoverUrlEntry.Text = "";
+        RebuildCoverPreviewImg.Source = null;
+        RebuildCoverPreviewImg.Opacity = 0;
+        UpdateRebuildCoverStatus();
+    }
+
+    private async void OnRebuildCoverSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HideRebuildCoverSheetAsync();
+
+    private void OnRebuildCoverSheetTapped(object sender, TappedEventArgs e)
+    {
+        // Swallow tap so overlay handler does not close it.
+    }
+
+    private async void OnRebuildCoverSheetCloseTapped(object sender, TappedEventArgs e)
+        => await HideRebuildCoverSheetAsync();
+
+    private async void OnRebuildCoverApplyTapped(object sender, TappedEventArgs e)
+    {
+        if (_isRebuildingCover || _activeCoverEntry is not { } entry) return;
+
+        _isRebuildingCover = true;
+        RebuildCoverApplyLabel.Text = "Rebuilding…";
+
+        try
+        {
+            byte[]? coverBytes = null;
+            string? coverMime = null;
+            string? newCoverUrl = null;
+            string urlInput = RebuildCoverUrlEntry.Text?.Trim() ?? "";
+
+            if (_pendingCoverBytes is { Length: > 0 })
+            {
+                coverBytes = _pendingCoverBytes;
+                coverMime = _pendingCoverMime;
+                newCoverUrl = null; // local photo replaces remote URL
+            }
+            else if (!_pendingCoverUseDefault && !string.IsNullOrWhiteSpace(urlInput))
+            {
+                if (!Uri.TryCreate(urlInput, UriKind.Absolute, out var coverUri) ||
+                    (coverUri.Scheme != Uri.UriSchemeHttp && coverUri.Scheme != Uri.UriSchemeHttps))
+                {
+                    await DisplayAlertAsync("Invalid URL", "Please enter a valid http:// or https:// image URL.", "OK");
+                    return;
+                }
+
+                string fetchUrl = Shuka.Core.Adapters.NoveldexAdapter.NormalizeCoverUrl(urlInput) ?? urlInput;
+                Uri.TryCreate(fetchUrl, UriKind.Absolute, out var fetchUri);
+                fetchUri ??= coverUri;
+                string? referer = Shuka.Core.Adapters.NoveldexAdapter.GetCoverReferer(fetchUrl)
+                    ?? $"{fetchUri.Scheme}://{fetchUri.Host}/";
+
+                byte[]? fetched = await CoverImageCacheService.FetchBytesAsync(fetchUri, referer);
+                if (fetched == null || fetched.Length == 0 || Shuka.Core.ImageResponseValidation.LooksLikeHtml(fetched))
+                {
+                    await DisplayAlertAsync("Download Failed",
+                        "Could not download a valid image from that URL. Check the link or pick a photo instead.",
+                        "OK");
+                    return;
+                }
+
+                (coverMime, _) = Shuka.Core.EpubBuilder.DetectImageFormat(fetched);
+                coverBytes = fetched;
+                newCoverUrl = urlInput;
+            }
+            // else: coverBytes stays null → default generated cover
+
+            // 1. Update cached History cover & metadata
+            await HistoryService.Instance.ReplaceCoverAsync(entry, coverBytes, coverMime, newCoverUrl);
+            NotifyDisplayEntry(entry.Id, d => d.NotifyCoverChanged());
+
+            // 2. Rewrite the EPUB file's embedded cover if accessible
+            bool epubUpdated = false;
+            string? epubError = null;
+            string? resolvedPath = await Task.Run(() =>
+                EpubOpener.ResolveAccessiblePath(entry.EpubPath, entry.Title, entry.Url));
+
+            if (!string.IsNullOrWhiteSpace(resolvedPath))
+            {
+                try
+                {
+                    string targetPath = EpubOpener.PreferFilesystemPath(resolvedPath);
+                    await Task.Run(() => RewriteEpubCover(
+                        targetPath, coverBytes, coverMime, entry.Title, entry.Author, entry.Translate));
+
+                    if (!string.Equals(targetPath, entry.EpubPath, StringComparison.Ordinal))
+                    {
+                        entry.EpubPath = targetPath;
+                        entry.IsFileAvailable = true;
+                        _ = HistoryService.Instance.SaveAsync();
+                        NotifyDisplayEntry(entry.Id, d => d.NotifyFileStatusChanged());
+                    }
+                    epubUpdated = true;
+                }
+                catch (Exception ex)
+                {
+                    epubError = ex.Message;
+                    System.Diagnostics.Debug.WriteLine($"[HistoryPage] RewriteEpubCover failed: {ex.Message}");
+                }
+            }
+
+            _isRebuildingCover = false;
+            await HideRebuildCoverSheetAsync();
+
+            if (epubUpdated)
+            {
+                await DisplayAlertAsync("Cover Rebuilt",
+                    coverBytes == null
+                        ? $"\"{entry.Title}\" now uses the default cover."
+                        : $"Cover updated for \"{entry.Title}\".",
+                    "OK");
+            }
+            else if (epubError != null)
+            {
+                await DisplayAlertAsync("Partially Updated",
+                    $"History cover was updated, but the EPUB file could not be rewritten:\n{epubError}",
+                    "OK");
+            }
+            else
+            {
+                await DisplayAlertAsync("History Updated",
+                    $"History cover was updated for \"{entry.Title}\", but the EPUB file was not found on disk.",
+                    "OK");
+            }
+        }
+        finally
+        {
+            _isRebuildingCover = false;
+            RebuildCoverApplyLabel.Text = "Rebuild Cover";
+        }
+    }
+
+    private static void RewriteEpubCover(
+        string epubPath, byte[]? coverBytes, string? coverMime, string title, string author, bool translate)
+    {
+        string tempPath = Path.Combine(
+            FileSystem.CacheDirectory,
+            $"cover_rebuild_{Guid.NewGuid():N}.epub");
+        try
+        {
+#if ANDROID
+            if (epubPath.StartsWith("content://", StringComparison.OrdinalIgnoreCase))
+            {
+                var ctx = global::Android.App.Application.Context;
+                var cr = ctx.ContentResolver
+                    ?? throw new IOException("ContentResolver unavailable.");
+                var uri = global::Android.Net.Uri.Parse(epubPath)
+                    ?? throw new IOException("Invalid EPUB URI.");
+
+                using (var src = cr.OpenInputStream(uri)
+                    ?? throw new IOException("Could not open EPUB for reading."))
+                using (var dst = File.Create(tempPath))
+                {
+                    Shuka.Core.EpubBuilder.ReplaceCover(
+                        src, dst, coverBytes, coverMime, title, author, translate);
+                }
+
+                using (var outStream = cr.OpenOutputStream(uri, "wt")
+                    ?? throw new IOException("Could not open EPUB for writing."))
+                using (var rebuilt = File.OpenRead(tempPath))
+                {
+                    rebuilt.CopyTo(outStream);
+                    outStream.Flush();
+                }
+                return;
+            }
+#endif
+            using (var src = File.OpenRead(epubPath))
+            using (var dst = File.Create(tempPath))
+            {
+                Shuka.Core.EpubBuilder.ReplaceCover(
+                    src, dst, coverBytes, coverMime, title, author, translate);
+            }
+
+            // Prefer same-directory atomic replace when allowed; fall back to stream copy across filesystems.
+            string? dir = Path.GetDirectoryName(epubPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                string siblingTmp = Path.Combine(dir, $".{Path.GetFileName(epubPath)}.tmp");
+                try
+                {
+                    File.Copy(tempPath, siblingTmp, overwrite: true);
+                    File.Move(siblingTmp, epubPath, overwrite: true);
+                    return;
+                }
+                catch
+                {
+                    try { if (File.Exists(siblingTmp)) File.Delete(siblingTmp); } catch { }
+                }
+            }
+
+            File.Copy(tempPath, epubPath, overwrite: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+        }
+    }
+
     // ── Reading Progress sheet ────────────────────────────────────────────────
 
     private async Task ShowProgressSheetAsync(HistoryEntry entry)
@@ -1782,6 +2170,7 @@ public partial class HistoryPage : ContentPage
 
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         ProgressSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        RebuildCoverSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
