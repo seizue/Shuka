@@ -279,7 +279,7 @@
                                        Text="Open Book"
                                        FontSize="13"
                                        FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentLight}"
+                                       TextColor="{DynamicResource TextPrimary}"
                                        VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -502,7 +502,7 @@
                                        Grid.Column="1"
                                        FontSize="13"
                                        FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentLight}"
+                                       TextColor="{DynamicResource TextPrimary}"
                                        VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
