@@ -61,6 +61,11 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
 
     public void NotifyCoverChanged() => OnPropertyChanged(nameof(Entry));
 
+    public void NotifyTagsChanged() => OnPropertyChanged(nameof(TagsSummary));
+
+    public string TagsSummary =>
+        Entry.Tags is { Count: > 0 } ? string.Join(" · ", Entry.Tags) : "";
+
     public HistoryDisplayEntry(HistoryEntry entry, bool isSelectMode, bool isSelected, double gridCardHeight)
     {
         Entry = entry;
@@ -99,6 +104,7 @@ public class HistoryCard : ContentView
     private Border? _coverBorder;
     private Label? _authorLabel;
     private Label? _metaLabel;
+    private Label? _tagsLabel;
 
     // Shared file-availability indicator dot (top-left on both Grid and List cards).
     private static readonly Color MissingFileOrange = Color.FromArgb("#FB923C");
@@ -349,6 +355,16 @@ public class HistoryCard : ContentView
         _metaLabel = new Label { FontSize = 11 };
         _metaLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
+        _tagsLabel = new Label
+        {
+            FontSize       = 10.5,
+            FontAttributes = FontAttributes.Bold,
+            LineBreakMode  = LineBreakMode.TailTruncation,
+            MaxLines       = 1,
+            IsVisible      = false,
+        };
+        _tagsLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
         CreateProgressBarTrack(height: 4, translucentTrack: false);
 
         var trackContainer = new Border
@@ -387,9 +403,9 @@ public class HistoryCard : ContentView
 
         var textStack = new VerticalStackLayout
         {
-            Spacing         = 4,
+            Spacing         = 3,
             VerticalOptions = LayoutOptions.Center,
-            Children        = { _titleLabel, _authorLabel, _metaLabel, _listProgressRow }
+            Children        = { _titleLabel, _authorLabel, _metaLabel, _tagsLabel, _listProgressRow }
         };
 
         var moreIcon = new Label
@@ -503,6 +519,9 @@ public class HistoryCard : ContentView
                 case nameof(HistoryDisplayEntry.IsFileAvailable):
                     ApplyFileStatus();
                     break;
+                case nameof(HistoryDisplayEntry.TagsSummary):
+                    ApplyTags();
+                    break;
                 default:
                     Apply();
                     break;
@@ -566,8 +585,20 @@ public class HistoryCard : ContentView
         }
 
         ApplyFileStatus();
+        ApplyTags();
         ApplyProgress();
         ApplySelection();
+    }
+
+    private void ApplyTags()
+    {
+        if (_tagsLabel == null) return;
+        string summary = _display?.TagsSummary ?? "";
+        if (_tagsLabel.Text != summary)
+            _tagsLabel.Text = summary;
+        bool show = summary.Length > 0;
+        if (_tagsLabel.IsVisible != show)
+            _tagsLabel.IsVisible = show;
     }
 
     private static Border CreateFileStatusDot(double size)

@@ -283,8 +283,15 @@ public class HistoryService
     /// <summary>Awaitable task that completes once history has been loaded from disk.</summary>
     public Task LoadedTask => _loadedTcs.Task;
 
+    private const string PrefKeyDefaultTags = "history_default_tags_json";
+    private static readonly string[] InitialDefaultTags =
+        { "Reading", "Completed", "Favorite", "To Read", "Archived" };
+    private readonly object _defaultTagsLock = new();
+    private List<string> _defaultTags = new();
+
     private HistoryService()
     {
+        LoadDefaultTags();
         _ = LoadAsync();
     }
 
@@ -786,6 +793,7 @@ public class HistoryService
                     {
                         entry.IsFileAvailable = false;
                     }
+                    entry.Tags ??= new List<string>();
                     entry.IsCoverAvailable = !string.IsNullOrWhiteSpace(entry.CoverLocalPath)
                         && File.Exists(entry.CoverLocalPath);
                 }
@@ -1197,5 +1205,230 @@ public class HistoryService
         {
             _coverImageCache.Remove(localPath);
         }
+    }
+
+    // ── Tags ──────────────────────────────────────────────────────────────────
+
+    private void LoadDefaultTags()
+    {
+        lock (_defaultTagsLock)
+        {
+            try
+            {
+                if (Preferences.Default.ContainsKey(PrefKeyDefaultTags))
+                {
+                    string json = Preferences.Default.Get(PrefKeyDefaultTags, "[]");
+                    var loaded = JsonSerializer.Deserialize<List<string>>(json);
+                    _defaultTags = loaded != null
+                        ? loaded.Where(t => !string.IsNullOrWhiteSpace(t))
+                            .Select(t => t.Trim())
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList()
+                        : new List<string>();
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[HistoryService] Error loading default tags: {ex.Message}");
+            }
+
+            _defaultTags = new List<string>(InitialDefaultTags);
+        }
+    }
+
+    private void SaveDefaultTagsLocked()
+    {
+        try
+        {
+            Preferences.Default.Set(PrefKeyDefaultTags, JsonSerializer.Serialize(_defaultTags));
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryService] Error saving default tags: {ex.Message}");
+        }
+    }
+
+    public List<string> GetDefaultTags()
+    {
+        lock (_defaultTagsLock)
+            return new List<string>(_defaultTags);
+    }
+
+    public List<string> GetAllTags()
+    {
+        var tags = GetDefaultTags();
+        var seen = new HashSet<string>(tags, StringComparer.OrdinalIgnoreCase);
+
+        var entryTags = MainThread.IsMainThread
+            ? CollectEntryTags()
+            : MainThread.InvokeOnMainThreadAsync(CollectEntryTags).GetAwaiter().GetResult();
+
+        foreach (var tag in entryTags)
+        {
+            if (seen.Add(tag))
+                tags.Add(tag);
+        }
+        return tags;
+
+        List<string> CollectEntryTags() => Entries
+            .Where(e => e.Tags != null)
+            .SelectMany(e => e.Tags)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim())
+            .ToList();
+    }
+
+    public void AddTagDefinition(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        string trimmed = tag.Trim();
+
+        lock (_defaultTagsLock)
+        {
+            if (_defaultTags.Any(t => string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)))
+                return;
+            _defaultTags.Add(trimmed);
+            SaveDefaultTagsLocked();
+        }
+    }
+
+    public void RenameTag(string oldTag, string newTag)
+    {
+        if (string.IsNullOrWhiteSpace(oldTag) || string.IsNullOrWhiteSpace(newTag)) return;
+        string oldTrimmed = oldTag.Trim();
+        string newTrimmed = newTag.Trim();
+        if (string.Equals(oldTrimmed, newTrimmed, StringComparison.Ordinal)) return;
+
+        lock (_defaultTagsLock)
+        {
+            int idx = _defaultTags.FindIndex(t =>
+                string.Equals(t, oldTrimmed, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                bool targetExists = _defaultTags.Where((_, i) => i != idx)
+                    .Any(t => string.Equals(t, newTrimmed, StringComparison.OrdinalIgnoreCase));
+                if (targetExists)
+                    _defaultTags.RemoveAt(idx);
+                else
+                    _defaultTags[idx] = newTrimmed;
+                SaveDefaultTagsLocked();
+            }
+            else if (!_defaultTags.Any(t => string.Equals(t, newTrimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                _defaultTags.Add(newTrimmed);
+                SaveDefaultTagsLocked();
+            }
+        }
+
+        UpdateMatchingEntryTags(_ => true, entry =>
+        {
+            if (entry.Tags == null || entry.Tags.Count == 0) return false;
+            bool changed = false;
+            var updated = new List<string>(entry.Tags.Count);
+            foreach (var existing in entry.Tags)
+            {
+                string candidate = string.Equals(existing, oldTrimmed, StringComparison.OrdinalIgnoreCase)
+                    ? newTrimmed
+                    : existing;
+                if (!string.Equals(candidate, existing, StringComparison.Ordinal))
+                    changed = true;
+                if (!updated.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    updated.Add(candidate);
+                else if (string.Equals(existing, oldTrimmed, StringComparison.OrdinalIgnoreCase))
+                    changed = true;
+            }
+            if (changed)
+                entry.Tags = updated;
+            return changed;
+        });
+    }
+
+    public void DeleteTag(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        string trimmed = tag.Trim();
+
+        lock (_defaultTagsLock)
+        {
+            if (_defaultTags.RemoveAll(t =>
+                    string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)) > 0)
+            {
+                SaveDefaultTagsLocked();
+            }
+        }
+
+        UpdateMatchingEntryTags(_ => true, entry =>
+        {
+            if (entry.Tags == null || entry.Tags.Count == 0) return false;
+            return entry.Tags.RemoveAll(t =>
+                string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+    }
+
+    public void AddTagToEntries(IEnumerable<Guid> ids, string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        var targetIds = ids.ToHashSet();
+        if (targetIds.Count == 0) return;
+        string trimmed = tag.Trim();
+
+        UpdateMatchingEntryTags(e => targetIds.Contains(e.Id), entry =>
+        {
+            entry.Tags ??= new List<string>();
+            if (entry.Tags.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                return false;
+            entry.Tags.Add(trimmed);
+            return true;
+        });
+    }
+
+    public void RemoveTagFromEntries(IEnumerable<Guid> ids, string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        var targetIds = ids.ToHashSet();
+        if (targetIds.Count == 0) return;
+        string trimmed = tag.Trim();
+
+        UpdateMatchingEntryTags(e => targetIds.Contains(e.Id), entry =>
+        {
+            if (entry.Tags == null || entry.Tags.Count == 0) return false;
+            return entry.Tags.RemoveAll(t =>
+                string.Equals(t, trimmed, StringComparison.OrdinalIgnoreCase)) > 0;
+        });
+    }
+
+    public void ClearTagsForEntries(IEnumerable<Guid> ids)
+    {
+        var targetIds = ids.ToHashSet();
+        if (targetIds.Count == 0) return;
+
+        UpdateMatchingEntryTags(e => targetIds.Contains(e.Id), entry =>
+        {
+            if (entry.Tags == null || entry.Tags.Count == 0) return false;
+            entry.Tags.Clear();
+            return true;
+        });
+    }
+
+    private void UpdateMatchingEntryTags(Func<HistoryEntry, bool> predicate, Func<HistoryEntry, bool> mutator)
+    {
+        bool anyChanged = false;
+        void Apply()
+        {
+            foreach (var entry in Entries)
+            {
+                if (predicate(entry) && mutator(entry))
+                    anyChanged = true;
+            }
+        }
+
+        if (MainThread.IsMainThread)
+            Apply();
+        else
+            MainThread.InvokeOnMainThreadAsync(Apply).GetAwaiter().GetResult();
+
+        if (anyChanged)
+            _ = SaveAsync();
     }
 }

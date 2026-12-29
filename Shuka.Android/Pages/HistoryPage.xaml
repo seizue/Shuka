@@ -99,91 +99,76 @@
             </Border>
         </Border>
 
-        <!-- ── Sort pills ─────────────────────────────────────── -->
+        <!-- ── Filter / Tags / View pills ──────────────────────── -->
         <Border Grid.Row="2"
                 BackgroundColor="{DynamicResource BgCard}"
                 StrokeThickness="0"
                 Padding="16,10,16,14">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <HorizontalStackLayout Grid.Column="0" Spacing="8">
-                    <!-- Date pill -->
-                    <Border x:Name="SortDatePill"
+                    <!-- Filter / Sort dropdown pill (Date / Title / Author) -->
+                    <Border x:Name="SortFilterPill"
+                            BackgroundColor="{DynamicResource AccentContainer}"
+                            Stroke="{DynamicResource AccentLight}"
                             StrokeThickness="1"
                             StrokeShape="RoundRectangle 20"
                             Padding="12,6">
                         <HorizontalStackLayout Spacing="5">
-                            <Label x:Name="SortDateIcon"
-                                   Text="&#xE8B6;"
+                            <Label x:Name="SortFilterIcon"
+                                   Text="&#xE164;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="13"
+                                   TextColor="{DynamicResource AccentLight}"
                                    VerticalOptions="Center" />
-                            <Label x:Name="SortDateLabel"
+                            <Label x:Name="SortFilterLabel"
                                    Text="Date"
                                    FontSize="12"
                                    FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
                                    VerticalOptions="Center" />
-                            <Label x:Name="SortDateArrow"
+                            <Label x:Name="SortFilterArrow"
+                                   Text="&#xE5C5;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="13"
-                                   VerticalOptions="Center"
-                                   IsVisible="False" />
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
                         </HorizontalStackLayout>
                         <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnSortDateTapped" />
+                            <TapGestureRecognizer Tapped="OnSortFilterPillTapped" />
                         </Border.GestureRecognizers>
                     </Border>
 
-                    <!-- Title pill -->
-                    <Border x:Name="SortTitlePill"
+                    <!-- Tags dropdown pill -->
+                    <Border x:Name="TagsFilterPill"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
                             StrokeThickness="1"
                             StrokeShape="RoundRectangle 20"
                             Padding="12,6">
                         <HorizontalStackLayout Spacing="5">
-                            <Label x:Name="SortTitleIcon"
-                                   Text="&#xE264;"
+                            <Label x:Name="TagsFilterIcon"
+                                   Text="&#xE893;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="13"
+                                   TextColor="{DynamicResource TextMuted}"
                                    VerticalOptions="Center" />
-                            <Label x:Name="SortTitleLabel"
-                                   Text="Title"
+                            <Label x:Name="TagsFilterLabel"
+                                   Text="Tags"
                                    FontSize="12"
                                    FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
                                    VerticalOptions="Center" />
-                            <Label x:Name="SortTitleArrow"
+                            <Label x:Name="TagsFilterChevron"
+                                   Text="&#xE5C5;"
                                    FontFamily="{DynamicResource IconFont}"
                                    FontSize="13"
-                                   VerticalOptions="Center"
-                                   IsVisible="False" />
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
                         </HorizontalStackLayout>
                         <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnSortTitleTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                    <!-- Author pill -->
-                    <Border x:Name="SortAuthorPill"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 20"
-                            Padding="12,6">
-                        <HorizontalStackLayout Spacing="5">
-                            <Label x:Name="SortAuthorIcon"
-                                   Text="&#xE7FD;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="13"
-                                   VerticalOptions="Center" />
-                            <Label x:Name="SortAuthorLabel"
-                                   Text="Author"
-                                   FontSize="12"
-                                   FontAttributes="Bold"
-                                   VerticalOptions="Center" />
-                            <Label x:Name="SortAuthorArrow"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="13"
-                                   VerticalOptions="Center"
-                                   IsVisible="False" />
-                        </HorizontalStackLayout>
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnSortAuthorTapped" />
+                            <TapGestureRecognizer Tapped="OnTagsFilterPillTapped" />
                         </Border.GestureRecognizers>
                     </Border>
                 </HorizontalStackLayout>
@@ -320,7 +305,7 @@
                 StrokeThickness="1"
                 StrokeShape="RoundRectangle 18"
                 BackgroundColor="{DynamicResource BgCard}">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
                 <Label Grid.Column="0"
                        x:Name="SelectionCountLabel"
                        Text="0 selected"
@@ -344,6 +329,22 @@
                     </Border.GestureRecognizers>
                 </Border>
                 <Border Grid.Column="2"
+                        BackgroundColor="{DynamicResource BgInput}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 12"
+                        Padding="10,8">
+                    <Label Text="&#xE893;"
+                           FontFamily="{DynamicResource IconFont}"
+                           FontSize="16"
+                           TextColor="{DynamicResource AccentLight}"
+                           VerticalOptions="Center"
+                           HorizontalOptions="Center" />
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnTagSelectedTapped" />
+                    </Border.GestureRecognizers>
+                </Border>
+                <Border Grid.Column="3"
                         BackgroundColor="{DynamicResource AccentContainer}"
                         Stroke="{DynamicResource AccentLight}"
                         StrokeThickness="1"
@@ -364,7 +365,7 @@
                         <TapGestureRecognizer Tapped="OnShareSelectedTapped" />
                     </Border.GestureRecognizers>
                 </Border>
-                <Border Grid.Column="3"
+                <Border Grid.Column="4"
                         BackgroundColor="{DynamicResource Warning}"
                         StrokeThickness="0"
                         StrokeShape="RoundRectangle 12"
@@ -667,6 +668,30 @@
                             </Grid>
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnOptionsSheetRebuildCoverTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Manage Tags Option -->
+                        <Border x:Name="OptionsSheetTagsBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE893;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Manage Tags"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetTagsTapped" />
                             </Border.GestureRecognizers>
                         </Border>
 
@@ -1332,6 +1357,349 @@
                     </Border>
 
                 </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- ── Sort / Filter dropdown sheet ───────────────────────────────── -->
+        <Grid x:Name="SortFilterSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnSortFilterSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="SortFilterSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,10"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnSortFilterSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Sort &amp; Filter"
+                               FontSize="16"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}" />
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSortFilterSheetCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <VerticalStackLayout Spacing="8">
+                        <!-- Date -->
+                        <Border x:Name="SortOptionDateRow"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                <Label x:Name="SortOptionDateIcon"
+                                       Text="&#xE8B6;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionDateLabel"
+                                       Grid.Column="1"
+                                       Text="Date"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionDateDir"
+                                       Grid.Column="2"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionDateArrow"
+                                       Grid.Column="3"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center"
+                                       IsVisible="False" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSortDateTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Title -->
+                        <Border x:Name="SortOptionTitleRow"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                <Label x:Name="SortOptionTitleIcon"
+                                       Text="&#xE264;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionTitleLabel"
+                                       Grid.Column="1"
+                                       Text="Title"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionTitleDir"
+                                       Grid.Column="2"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionTitleArrow"
+                                       Grid.Column="3"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center"
+                                       IsVisible="False" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSortTitleTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Author -->
+                        <Border x:Name="SortOptionAuthorRow"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                <Label x:Name="SortOptionAuthorIcon"
+                                       Text="&#xE7FD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionAuthorLabel"
+                                       Grid.Column="1"
+                                       Text="Author"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionAuthorDir"
+                                       Grid.Column="2"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="SortOptionAuthorArrow"
+                                       Grid.Column="3"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center"
+                                       IsVisible="False" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSortAuthorTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </VerticalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- ── Tag Filter dropdown sheet (tags + Manage Tags) ─────────────── -->
+        <Grid x:Name="TagFilterPickerOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnTagFilterPickerOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="TagFilterPickerSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,10"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnTagFilterPickerSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <VerticalStackLayout Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <Label Text="Tags"
+                               FontSize="16"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}" />
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagFilterPickerCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <ScrollView MaximumHeightRequest="340">
+                        <VerticalStackLayout x:Name="TagFilterOptionsList"
+                                             Spacing="8" />
+                    </ScrollView>
+
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="2,0" />
+
+                    <Border BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="14,12">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Label Text="&#xE893;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="1"
+                                   Text="Manage Tags"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   VerticalOptions="Center" />
+                            <Label Grid.Column="2"
+                                   Text="{DynamicResource IconChevronRight}"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnManageTagsFromDropdownTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
+
+        <!-- ── Tag Assign / Manager Sheet ─────────────────────────────────── -->
+        <Grid x:Name="TagSheetOverlay"
+              IsVisible="False"
+              BackgroundColor="#88000000"
+              Grid.RowSpan="4">
+            <Grid.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnTagSheetOverlayTapped" />
+            </Grid.GestureRecognizers>
+
+            <Border x:Name="TagSheet"
+                    Margin="12,0,12,16"
+                    Padding="14,14,14,10"
+                    VerticalOptions="End"
+                    Stroke="{DynamicResource Stroke}"
+                    StrokeThickness="1"
+                    StrokeShape="RoundRectangle 18"
+                    BackgroundColor="{DynamicResource BgCard}"
+                    TranslationY="28"
+                    Opacity="0">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnTagSheetTapped" />
+                </Border.GestureRecognizers>
+
+                <Grid RowDefinitions="Auto,*,Auto"
+                      RowSpacing="10">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="Manage Tags"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="TagSheetSubtitle"
+                                   FontSize="11"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="1"
+                               Text="&#xE5CD;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource TextMuted}">
+                            <Label.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
+                            </Label.GestureRecognizers>
+                        </Label>
+                    </Grid>
+
+                    <ScrollView Grid.Row="1"
+                                HeightRequest="300">
+                        <VerticalStackLayout x:Name="TagSheetOptionsList"
+                                             Spacing="8" />
+                    </ScrollView>
+
+                    <HorizontalStackLayout Grid.Row="2"
+                                           HorizontalOptions="End"
+                                           Spacing="8">
+                        <Border x:Name="TagSheetClearAllBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="12,8"
+                                IsVisible="False">
+                            <Label Text="Clear All"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource Warning}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetClearAllTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="12,8">
+                            <Label Text="+ Custom Tag"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetAddCustomTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <Border BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,8">
+                            <Label Text="Done"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextSecondary}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </HorizontalStackLayout>
+                </Grid>
             </Border>
         </Grid>
 

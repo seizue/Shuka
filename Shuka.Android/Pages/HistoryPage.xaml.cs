@@ -15,6 +15,8 @@ public partial class HistoryPage : ContentPage
     private readonly ObservableCollectionEx<HistoryDisplayEntry> _displayEntries = new();
 
     private string _searchQuery = "";
+    private string? _filterTag; // null = All, "__untagged__" = Untagged, else tag name
+    private const string UntaggedFilterKey = "__untagged__";
 
     private enum SortField { Date, Title, Author }
     private SortField _sortField     = SortField.Date;
@@ -24,6 +26,11 @@ public partial class HistoryPage : ContentPage
 
     private bool _isOptionsSheetOpen;
     private HistoryEntry? _activeOptionsEntry;
+    private bool _isSortFilterSheetOpen;
+    private bool _isTagFilterPickerOpen;
+    private bool _isTagSheetOpen;
+    private bool _isGlobalTagManagerMode;
+    private List<HistoryEntry> _tagSheetEntries = new();
     private bool _isProgressSheetOpen;
     private HistoryEntry? _activeProgressEntry;
     private bool _updatingProgressControls;
@@ -73,6 +80,7 @@ public partial class HistoryPage : ContentPage
         RefreshToggleViewPill();
 
         RefreshSortPills();
+        UpdateTagsFilterPillUI();
 
         // Show loading skeleton initially
         ShowLoadingSkeleton();
@@ -103,7 +111,7 @@ public partial class HistoryPage : ContentPage
             // Smoothly auto-reconcile any EPUB files moved to another folder
             _ = ReconcileMissingFilesAsync();
 
-            if (_needsReload || _displayEntries.Count != HistoryService.Instance.Entries.Count && string.IsNullOrEmpty(_searchQuery))
+            if (_needsReload || (_displayEntries.Count != HistoryService.Instance.Entries.Count && string.IsNullOrEmpty(_searchQuery) && string.IsNullOrEmpty(_filterTag)))
                 await LoadInitialBatch();
         }
         catch (Exception ex)
@@ -138,6 +146,26 @@ public partial class HistoryPage : ContentPage
             _isProgressSheetOpen = false;
             ProgressSheetOverlay.IsVisible = false;
             _activeProgressEntry = null;
+        }
+
+        if (_isSortFilterSheetOpen)
+        {
+            _isSortFilterSheetOpen = false;
+            SortFilterSheetOverlay.IsVisible = false;
+        }
+
+        if (_isTagFilterPickerOpen)
+        {
+            _isTagFilterPickerOpen = false;
+            TagFilterPickerOverlay.IsVisible = false;
+        }
+
+        if (_isTagSheetOpen)
+        {
+            _isTagSheetOpen = false;
+            _isGlobalTagManagerMode = false;
+            TagSheetOverlay.IsVisible = false;
+            _tagSheetEntries.Clear();
         }
 
         if (_isRebuildCoverSheetOpen)
@@ -299,11 +327,27 @@ public partial class HistoryPage : ContentPage
                 _reloadPending = false;
 
                 var sorted = GetSortedEntries();
-                var filtered = string.IsNullOrEmpty(_searchQuery)
-                    ? sorted
-                    : sorted.Where(e =>
+                var filtered = sorted;
+
+                if (!string.IsNullOrEmpty(_filterTag))
+                {
+                    if (_filterTag == UntaggedFilterKey)
+                    {
+                        filtered = filtered.Where(e => e.Tags == null || e.Tags.Count == 0);
+                    }
+                    else
+                    {
+                        filtered = filtered.Where(e =>
+                            e.Tags != null && e.Tags.Contains(_filterTag, StringComparer.OrdinalIgnoreCase));
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(_searchQuery))
+                {
+                    filtered = filtered.Where(e =>
                         (!string.IsNullOrEmpty(e.Title) && e.Title.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)) ||
                         (!string.IsNullOrEmpty(e.Author) && e.Author.Contains(_searchQuery, StringComparison.OrdinalIgnoreCase)));
+                }
 
                 var list = filtered.ToList();
 
@@ -323,6 +367,7 @@ public partial class HistoryPage : ContentPage
                 _needsReload = false;
 
                 await HideLoadingSkeleton();
+                UpdateTagsFilterPillUI();
                 UpdateCountLabel();
                 UpdateLayoutVisibility();
 
@@ -435,6 +480,21 @@ public partial class HistoryPage : ContentPage
         ExitSelectMode();
     }
 
+    private async void OnTagSelectedTapped(object sender, TappedEventArgs e)
+    {
+        if (_selectedIds.Count == 0) return;
+
+        var selectedIds = _selectedIds.ToHashSet();
+        var entries = HistoryService.Instance.Entries
+            .Where(entry => selectedIds.Contains(entry.Id))
+            .ToList();
+        if (entries.Count == 0) return;
+
+        _isGlobalTagManagerMode = false;
+        _tagSheetEntries = entries;
+        await ShowTagSheetAsync();
+    }
+
     private async void OnShareSelectedTapped(object sender, TappedEventArgs e)
     {
         if (_selectedIds.Count == 0) return;
@@ -494,6 +554,21 @@ public partial class HistoryPage : ContentPage
             _ = HideProgressSheetAsync();
             return true;
         }
+        if (_isTagSheetOpen)
+        {
+            _ = HideTagSheetAsync();
+            return true;
+        }
+        if (_isTagFilterPickerOpen)
+        {
+            _ = HideTagFilterPickerAsync();
+            return true;
+        }
+        if (_isSortFilterSheetOpen)
+        {
+            _ = HideSortFilterSheetAsync();
+            return true;
+        }
         if (_isRebuildCoverSheetOpen)
         {
             _ = HideRebuildCoverSheetAsync();
@@ -507,7 +582,52 @@ public partial class HistoryPage : ContentPage
         return base.OnBackButtonPressed();
     }
 
-    // ── Sort ──────────────────────────────────────────────────────────────────
+    // ── Sort / Filter dropdown ────────────────────────────────────────────────
+
+    private void OnSortFilterPillTapped(object sender, TappedEventArgs e)
+        => _ = ShowSortFilterSheetAsync();
+
+    private async Task ShowSortFilterSheetAsync()
+    {
+        if (_isSortFilterSheetOpen) return;
+        _isSortFilterSheetOpen = true;
+
+        RefreshSortPills();
+        UpdateSheetBottomMargins();
+
+        SortFilterSheetOverlay.IsVisible = true;
+        SortFilterSheetOverlay.Opacity = 0;
+        SortFilterSheet.Opacity = 0;
+        SortFilterSheet.TranslationY = 28;
+
+        await Task.WhenAll(
+            SortFilterSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            SortFilterSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            SortFilterSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideSortFilterSheetAsync()
+    {
+        if (!_isSortFilterSheetOpen) return;
+        _isSortFilterSheetOpen = false;
+
+        SortFilterSheet.CancelAnimations();
+        SortFilterSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            SortFilterSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            SortFilterSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            SortFilterSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        SortFilterSheetOverlay.IsVisible = false;
+    }
+
+    private async void OnSortFilterSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HideSortFilterSheetAsync();
+
+    private void OnSortFilterSheetTapped(object sender, TappedEventArgs e) { }
+
+    private async void OnSortFilterSheetCloseTapped(object sender, TappedEventArgs e)
+        => await HideSortFilterSheetAsync();
 
     private async void OnSortDateTapped(object sender, TappedEventArgs e)
     {
@@ -519,6 +639,7 @@ public partial class HistoryPage : ContentPage
             _sortAscending = false; // newest first by default
         }
         RefreshSortPills();
+        await HideSortFilterSheetAsync();
         ShowLoadingSkeleton();
         await LoadInitialBatch();
     }
@@ -533,6 +654,7 @@ public partial class HistoryPage : ContentPage
             _sortAscending = true; // A→Z by default
         }
         RefreshSortPills();
+        await HideSortFilterSheetAsync();
         ShowLoadingSkeleton();
         await LoadInitialBatch();
     }
@@ -547,39 +669,543 @@ public partial class HistoryPage : ContentPage
             _sortAscending = true; // A→Z by default
         }
         RefreshSortPills();
+        await HideSortFilterSheetAsync();
         ShowLoadingSkeleton();
         await LoadInitialBatch();
     }
 
     private void RefreshSortPills()
     {
-        SetPill(SortDatePill,   SortDateIcon,   SortDateLabel,   SortDateArrow,   SortField.Date);
-        SetPill(SortTitlePill,  SortTitleIcon,  SortTitleLabel,  SortTitleArrow,  SortField.Title);
-        SetPill(SortAuthorPill, SortAuthorIcon, SortAuthorLabel, SortAuthorArrow, SortField.Author);
+        (string Label, string Icon, string DirArrow) current = _sortField switch
+        {
+            SortField.Title  => ("Title",  "\uE264", _sortAscending ? "↑" : "↓"),
+            SortField.Author => ("Author", "\uE7FD", _sortAscending ? "↑" : "↓"),
+            _                => ("Date",   "\uE164", _sortAscending ? "↑" : "↓"),
+        };
+
+        SortFilterIcon.Text  = current.Icon;
+        SortFilterLabel.Text = $"{current.Label} {current.DirArrow}";
+
+        StyleSortRow(SortOptionDateRow,   SortOptionDateLabel,   SortOptionDateDir,   SortOptionDateArrow,   SortField.Date,
+            _sortField == SortField.Date ? (_sortAscending ? "Oldest first" : "Newest first") : "Newest first");
+        StyleSortRow(SortOptionTitleRow,  SortOptionTitleLabel,  SortOptionTitleDir,  SortOptionTitleArrow,  SortField.Title,
+            _sortField == SortField.Title ? (_sortAscending ? "A → Z" : "Z → A") : "A → Z");
+        StyleSortRow(SortOptionAuthorRow, SortOptionAuthorLabel, SortOptionAuthorDir, SortOptionAuthorArrow, SortField.Author,
+            _sortField == SortField.Author ? (_sortAscending ? "A → Z" : "Z → A") : "A → Z");
     }
 
-    private void SetPill(Border pill, Label icon, Label label, Label arrow, SortField field)
+    private void StyleSortRow(Border row, Label label, Label dirLabel, Label arrow, SortField field, string dirText)
     {
         bool active = _sortField == field;
+        row.SetDynamicResource(Border.BackgroundColorProperty, active ? "AccentContainer" : "BgInput");
+        row.SetDynamicResource(Border.StrokeProperty, active ? "AccentLight" : "Stroke");
+        label.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextPrimary");
+        dirLabel.Text = dirText;
+        dirLabel.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextMuted");
+        arrow.IsVisible = active;
+        arrow.Text = _sortAscending ? "\uE5C7" : "\uE5C5";
+    }
 
-        if (active)
+    // ── Tags dropdown & manager ───────────────────────────────────────────────
+
+    private void UpdateTagsFilterPillUI()
+    {
+        bool active = !string.IsNullOrEmpty(_filterTag);
+        string text = _filterTag switch
         {
-            pill.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
-            pill.SetDynamicResource(Border.StrokeProperty, "AccentLight");
-            icon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-            label.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-            arrow.IsVisible = true;
-            arrow.Text = _sortAscending ? "\uE5C7" : "\uE5C5"; // arrow_drop_up / arrow_drop_down
-            arrow.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            null or ""         => "Tags",
+            UntaggedFilterKey  => "Untagged",
+            var tag            => tag
+        };
+
+        TagsFilterLabel.Text = text;
+        TagsFilterPill.SetDynamicResource(Border.BackgroundColorProperty, active ? "AccentContainer" : "BgInput");
+        TagsFilterPill.SetDynamicResource(Border.StrokeProperty, active ? "AccentLight" : "Stroke");
+        TagsFilterIcon.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextMuted");
+        TagsFilterLabel.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextMuted");
+        TagsFilterChevron.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextMuted");
+    }
+
+    private void OnTagsFilterPillTapped(object sender, TappedEventArgs e)
+        => _ = ShowTagFilterPickerAsync();
+
+    private void BuildTagFilterOptions()
+    {
+        TagFilterOptionsList.Clear();
+        var entries = HistoryService.Instance.Entries.ToList();
+
+        TagFilterOptionsList.Add(CreateTagFilterRow("All Novels", null, entries.Count, "\uE889"));
+
+        foreach (string tag in HistoryService.Instance.GetAllTags())
+        {
+            int count = entries.Count(e =>
+                e.Tags != null && e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+            TagFilterOptionsList.Add(CreateTagFilterRow(tag, tag, count, "\uE893"));
         }
+
+        int untaggedCount = entries.Count(e => e.Tags == null || e.Tags.Count == 0);
+        TagFilterOptionsList.Add(CreateTagFilterRow("Untagged", UntaggedFilterKey, untaggedCount, "\uE892"));
+    }
+
+    private Border CreateTagFilterRow(string labelText, string? tagValue, int count, string glyph)
+    {
+        bool isActive = string.Equals(_filterTag, tagValue, StringComparison.OrdinalIgnoreCase);
+
+        var icon = new Label
+        {
+            Text = glyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        icon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        var title = new Label
+        {
+            Text = labelText,
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+            LineBreakMode = LineBreakMode.TailTruncation,
+        };
+        title.SetDynamicResource(Label.TextColorProperty, isActive ? "AccentLight" : "TextPrimary");
+
+        var badge = new Label
+        {
+            Text = count.ToString(),
+            FontSize = 11,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        badge.SetDynamicResource(Label.TextColorProperty, isActive ? "AccentLight" : "TextMuted");
+
+        var check = new Label
+        {
+            Text = "\uE876",
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+            IsVisible = isActive,
+        };
+        check.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto),
+                new ColumnDefinition(GridLength.Auto),
+            },
+            ColumnSpacing = 10,
+        };
+        grid.Add(icon, 0, 0);
+        grid.Add(title, 1, 0);
+        grid.Add(badge, 2, 0);
+        grid.Add(check, 3, 0);
+
+        var row = new Border
+        {
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            Padding = new Thickness(14, 12),
+            Content = grid,
+        };
+        row.SetDynamicResource(Border.BackgroundColorProperty, isActive ? "AccentContainer" : "BgInput");
+        row.SetDynamicResource(Border.StrokeProperty, isActive ? "AccentLight" : "Stroke");
+
+        row.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                await HideTagFilterPickerAsync();
+                if (!string.Equals(_filterTag, tagValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    _filterTag = tagValue;
+                    UpdateTagsFilterPillUI();
+                    await LoadInitialBatch();
+                }
+            })
+        });
+
+        return row;
+    }
+
+    private async Task ShowTagFilterPickerAsync()
+    {
+        if (_isTagFilterPickerOpen) return;
+        _isTagFilterPickerOpen = true;
+
+        BuildTagFilterOptions();
+        UpdateSheetBottomMargins();
+
+        TagFilterPickerOverlay.IsVisible = true;
+        TagFilterPickerOverlay.Opacity = 0;
+        TagFilterPickerSheet.Opacity = 0;
+        TagFilterPickerSheet.TranslationY = 28;
+
+        await Task.WhenAll(
+            TagFilterPickerOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            TagFilterPickerSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            TagFilterPickerSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideTagFilterPickerAsync()
+    {
+        if (!_isTagFilterPickerOpen) return;
+        _isTagFilterPickerOpen = false;
+
+        TagFilterPickerSheet.CancelAnimations();
+        TagFilterPickerOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            TagFilterPickerSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            TagFilterPickerSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            TagFilterPickerOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        TagFilterPickerOverlay.IsVisible = false;
+    }
+
+    private async void OnTagFilterPickerOverlayTapped(object sender, TappedEventArgs e)
+        => await HideTagFilterPickerAsync();
+
+    private void OnTagFilterPickerSheetTapped(object sender, TappedEventArgs e) { }
+
+    private async void OnTagFilterPickerCloseTapped(object sender, TappedEventArgs e)
+        => await HideTagFilterPickerAsync();
+
+    private async void OnManageTagsFromDropdownTapped(object sender, TappedEventArgs e)
+    {
+        await HideTagFilterPickerAsync();
+        _isGlobalTagManagerMode = true;
+        _tagSheetEntries.Clear();
+        await ShowTagSheetAsync();
+    }
+
+    private async void OnOptionsSheetTagsTapped(object sender, TappedEventArgs e)
+    {
+        if (_activeOptionsEntry == null) return;
+        var entry = _activeOptionsEntry;
+        await HideOptionsSheetAsync();
+
+        _isGlobalTagManagerMode = false;
+        _tagSheetEntries = [entry];
+        await ShowTagSheetAsync();
+    }
+
+    private void BuildTagSheetOptions()
+    {
+        if (!_isGlobalTagManagerMode && _tagSheetEntries.Count == 0)
+            return;
+
+        TagSheetOptionsList.Clear();
+        int totalCount = _tagSheetEntries.Count;
+        TagSheetSubtitle.Text = _isGlobalTagManagerMode
+            ? "Create, rename, or delete tags"
+            : (totalCount == 1 ? _tagSheetEntries[0].Title : $"{totalCount} selected novels");
+        TagSheetClearAllBtn.IsVisible = !_isGlobalTagManagerMode &&
+            _tagSheetEntries.Any(e => e.Tags != null && e.Tags.Count > 0);
+
+        var availableTags = HistoryService.Instance.GetAllTags();
+        if (availableTags.Count == 0)
+        {
+            var emptyLabel = new Label
+            {
+                Text = "No tags yet. Tap \"+ Custom Tag\" to create one.",
+                FontSize = 12,
+                HorizontalTextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 16),
+            };
+            emptyLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+            TagSheetOptionsList.Add(emptyLabel);
+            return;
+        }
+
+        foreach (string tag in availableTags)
+        {
+            int matchCount = _isGlobalTagManagerMode
+                ? 0
+                : _tagSheetEntries.Count(e =>
+                    e.Tags != null && e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+            bool allSelected = !_isGlobalTagManagerMode && matchCount == totalCount;
+            bool someSelected = !_isGlobalTagManagerMode && matchCount > 0 && !allSelected;
+
+            var row = new Border
+            {
+                StrokeThickness = 1,
+                Padding = new Thickness(12, 8),
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            };
+            row.SetDynamicResource(Border.BackgroundColorProperty, allSelected ? "AccentContainer" : "BgInput");
+            row.SetDynamicResource(Border.StrokeProperty, (allSelected || someSelected) ? "AccentLight" : "Stroke");
+
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitionCollection
+                {
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Auto),
+                    new ColumnDefinition(GridLength.Auto)
+                },
+                ColumnSpacing = 4
+            };
+
+            var toggleGrid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitionCollection
+                {
+                    new ColumnDefinition(GridLength.Auto),
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Auto)
+                },
+                ColumnSpacing = 10,
+                BackgroundColor = Colors.Transparent,
+            };
+
+            var icon = new Label
+            {
+                Text = _isGlobalTagManagerMode
+                    ? "\uE893"
+                    : (allSelected ? "\uE876" : (someSelected ? "\uE15B" : "\uE835")),
+                FontFamily = "MaterialSymbols",
+                FontSize = 18,
+                VerticalOptions = LayoutOptions.Center
+            };
+            icon.SetDynamicResource(Label.TextColorProperty,
+                (_isGlobalTagManagerMode || allSelected || someSelected) ? "AccentLight" : "TextMuted");
+
+            var title = new Label
+            {
+                Text = tag,
+                FontSize = 13,
+                FontAttributes = FontAttributes.Bold,
+                VerticalOptions = LayoutOptions.Center,
+                LineBreakMode = LineBreakMode.TailTruncation
+            };
+            title.SetDynamicResource(Label.TextColorProperty, allSelected ? "AccentLight" : "TextPrimary");
+
+            toggleGrid.Add(icon, 0, 0);
+            toggleGrid.Add(title, 1, 0);
+
+            if (_isGlobalTagManagerMode)
+            {
+                int usageCount = HistoryService.Instance.Entries.Count(e =>
+                    e.Tags != null && e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+                var countBadge = new Label
+                {
+                    Text = usageCount == 1 ? "1 novel" : $"{usageCount} novels",
+                    FontSize = 11,
+                    VerticalOptions = LayoutOptions.Center,
+                    Margin = new Thickness(0, 0, 4, 0),
+                };
+                countBadge.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                toggleGrid.Add(countBadge, 2, 0);
+            }
+            else if (totalCount > 1 && matchCount > 0)
+            {
+                var countBadge = new Label
+                {
+                    Text = $"{matchCount}/{totalCount}",
+                    FontSize = 11,
+                    FontAttributes = FontAttributes.Bold,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                countBadge.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+                toggleGrid.Add(countBadge, 2, 0);
+            }
+
+            if (!_isGlobalTagManagerMode)
+            {
+                toggleGrid.GestureRecognizers.Add(new TapGestureRecognizer
+                {
+                    Command = new Command(() => ToggleHistoryTag(tag))
+                });
+            }
+
+            var editBtn = CreateTagActionButton("\uE3C9", "TextMuted", () => _ = EditHistoryTagAsync(tag));
+            var deleteBtn = CreateTagActionButton("\uE872", "Warning", () => _ = DeleteHistoryTagAsync(tag));
+
+            grid.Add(toggleGrid, 0, 0);
+            grid.Add(editBtn, 1, 0);
+            grid.Add(deleteBtn, 2, 0);
+            row.Content = grid;
+
+            TagSheetOptionsList.Add(row);
+        }
+    }
+
+    private static Border CreateTagActionButton(string glyph, string colorKey, Action onTapped)
+    {
+        var icon = new Label
+        {
+            Text = glyph,
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
+        };
+        icon.SetDynamicResource(Label.TextColorProperty, colorKey);
+
+        var btn = new Border
+        {
+            WidthRequest = 36,
+            HeightRequest = 36,
+            StrokeThickness = 0,
+            BackgroundColor = Colors.Transparent,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+            VerticalOptions = LayoutOptions.Center,
+            Content = icon,
+        };
+        btn.GestureRecognizers.Add(new TapGestureRecognizer
+        {
+            Command = new Command(async () =>
+            {
+                await btn.ScaleToAsync(0.85, 60, Easing.CubicOut);
+                await btn.ScaleToAsync(1.0, 60, Easing.SpringOut);
+                onTapped();
+            })
+        });
+        return btn;
+    }
+
+    private void ToggleHistoryTag(string tag)
+    {
+        if (_tagSheetEntries.Count == 0) return;
+
+        bool allSelected = _tagSheetEntries.All(e =>
+            e.Tags != null && e.Tags.Contains(tag, StringComparer.OrdinalIgnoreCase));
+        var ids = _tagSheetEntries.Select(e => e.Id).ToList();
+
+        if (allSelected)
+            HistoryService.Instance.RemoveTagFromEntries(ids, tag);
         else
+            HistoryService.Instance.AddTagToEntries(ids, tag);
+
+        BuildTagSheetOptions();
+        RefreshHistoryAfterTagChange();
+    }
+
+    private async Task EditHistoryTagAsync(string tag)
+    {
+        string? newName = await DisplayPromptAsync("Edit Tag",
+            $"Rename \"{tag}\" to:",
+            "Save", "Cancel",
+            initialValue: tag,
+            maxLength: 20);
+
+        if (string.IsNullOrWhiteSpace(newName)) return;
+        string trimmed = newName.Trim();
+        if (string.Equals(trimmed, tag, StringComparison.Ordinal)) return;
+
+        HistoryService.Instance.RenameTag(tag, trimmed);
+        if (string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase))
+            _filterTag = trimmed;
+
+        BuildTagSheetOptions();
+        RefreshHistoryAfterTagChange();
+    }
+
+    private async Task DeleteHistoryTagAsync(string tag)
+    {
+        bool confirm = await DisplayAlertAsync("Delete Tag",
+            $"Delete \"{tag}\" from tags and remove it from all history novels?",
+            "Delete", "Cancel");
+        if (!confirm) return;
+
+        HistoryService.Instance.DeleteTag(tag);
+        if (string.Equals(_filterTag, tag, StringComparison.OrdinalIgnoreCase))
+            _filterTag = null;
+
+        BuildTagSheetOptions();
+        RefreshHistoryAfterTagChange();
+    }
+
+    private void RefreshHistoryAfterTagChange()
+    {
+        UpdateTagsFilterPillUI();
+
+        if (!string.IsNullOrEmpty(_filterTag))
         {
-            pill.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
-            pill.SetDynamicResource(Border.StrokeProperty, "Stroke");
-            icon.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            label.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            arrow.IsVisible = false;
+            _ = LoadInitialBatch();
+            return;
         }
+
+        foreach (var display in _displayEntries)
+            display.NotifyTagsChanged();
+    }
+
+    private async Task ShowTagSheetAsync()
+    {
+        if (_isTagSheetOpen || (!_isGlobalTagManagerMode && _tagSheetEntries.Count == 0))
+            return;
+
+        _isTagSheetOpen = true;
+        BuildTagSheetOptions();
+        UpdateSheetBottomMargins();
+
+        TagSheetOverlay.IsVisible = true;
+        TagSheetOverlay.Opacity = 0;
+        TagSheet.Opacity = 0;
+        TagSheet.TranslationY = 28;
+
+        await Task.WhenAll(
+            TagSheetOverlay.FadeToAsync(1, 160, Easing.CubicOut),
+            TagSheet.FadeToAsync(1, 180, Easing.CubicOut),
+            TagSheet.TranslateToAsync(0, 0, 180, Easing.CubicOut));
+    }
+
+    private async Task HideTagSheetAsync()
+    {
+        if (!_isTagSheetOpen) return;
+        _isTagSheetOpen = false;
+        _isGlobalTagManagerMode = false;
+
+        TagSheet.CancelAnimations();
+        TagSheetOverlay.CancelAnimations();
+
+        await Task.WhenAll(
+            TagSheet.FadeToAsync(0, 140, Easing.CubicIn),
+            TagSheet.TranslateToAsync(0, 24, 140, Easing.CubicIn),
+            TagSheetOverlay.FadeToAsync(0, 140, Easing.CubicIn));
+        TagSheetOverlay.IsVisible = false;
+        _tagSheetEntries.Clear();
+    }
+
+    private async void OnTagSheetOverlayTapped(object sender, TappedEventArgs e)
+        => await HideTagSheetAsync();
+
+    private void OnTagSheetTapped(object sender, TappedEventArgs e) { }
+
+    private async void OnTagSheetCloseTapped(object sender, TappedEventArgs e)
+        => await HideTagSheetAsync();
+
+    private void OnTagSheetClearAllTapped(object sender, TappedEventArgs e)
+    {
+        if (_tagSheetEntries.Count == 0) return;
+
+        HistoryService.Instance.ClearTagsForEntries(_tagSheetEntries.Select(e => e.Id).ToList());
+        BuildTagSheetOptions();
+        RefreshHistoryAfterTagChange();
+    }
+
+    private async void OnTagSheetAddCustomTapped(object sender, TappedEventArgs e)
+    {
+        if (!_isGlobalTagManagerMode && _tagSheetEntries.Count == 0) return;
+
+        string? customTag = await DisplayPromptAsync("Add Tag",
+            "Enter a custom tag:",
+            "Add", "Cancel",
+            maxLength: 20);
+        if (string.IsNullOrWhiteSpace(customTag)) return;
+
+        string trimmed = customTag.Trim();
+        HistoryService.Instance.AddTagDefinition(trimmed);
+
+        if (!_isGlobalTagManagerMode && _tagSheetEntries.Count > 0)
+            HistoryService.Instance.AddTagToEntries(_tagSheetEntries.Select(e => e.Id).ToList(), trimmed);
+
+        BuildTagSheetOptions();
+        RefreshHistoryAfterTagChange();
     }
 
     // ── Search ────────────────────────────────────────────────────────────────
@@ -639,8 +1265,17 @@ public partial class HistoryPage : ContentPage
         HistoryListCollectionView.IsVisible = hasResults && !_isCompactView;
         HistoryGridCollectionView.IsVisible = hasResults && _isCompactView;
 
-        if (hasEntries && !hasResults && !string.IsNullOrEmpty(_searchQuery))
-            NoResultsLabel.Text = $"No results for \"{_searchQuery}\"";
+        if (hasEntries && !hasResults)
+        {
+            if (!string.IsNullOrEmpty(_searchQuery))
+                NoResultsLabel.Text = $"No results for \"{_searchQuery}\"";
+            else if (_filterTag == UntaggedFilterKey)
+                NoResultsLabel.Text = "No untagged novels";
+            else if (!string.IsNullOrEmpty(_filterTag))
+                NoResultsLabel.Text = $"No novels tagged \"{_filterTag}\"";
+            else
+                NoResultsLabel.Text = "No results found";
+        }
     }
 
     /// <summary>Height (DIP) of one grid cell so all cards in the 4-column grid stay uniform.</summary>
@@ -2364,6 +2999,9 @@ public partial class HistoryPage : ContentPage
         OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         ProgressSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RebuildCoverSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        SortFilterSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        TagFilterPickerSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        TagSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
