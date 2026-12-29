@@ -1217,6 +1217,58 @@
                         </Label>
                     </Grid>
 
+                    <!-- Selected EPUB file row (standalone file mode only) -->
+                    <Border x:Name="RebuildCoverFileRow"
+                            IsVisible="False"
+                            BackgroundColor="{DynamicResource BgInput}"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 12"
+                            Padding="12,10">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Label Grid.Column="0"
+                                   Text="&#xE873;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="18"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                <Label Text="Selected EPUB"
+                                       FontSize="10"
+                                       TextColor="{DynamicResource TextMuted}" />
+                                <Label x:Name="RebuildCoverSelectedFileLabel"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
+                            </VerticalStackLayout>
+                            <Border Grid.Column="2"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
+                                    Stroke="{DynamicResource AccentLight}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="10,6"
+                                    VerticalOptions="Center">
+                                <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                                    <Label Text="&#xE2C7;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="14"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                    <Label Text="Change"
+                                           FontSize="12"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                </HorizontalStackLayout>
+                            </Border>
+                        </Grid>
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRebuildCoverChangeFileTapped" />
+                        </Border.GestureRecognizers>
+                    </Border>
+
                     <!-- Preview row -->
                     <Border BackgroundColor="{DynamicResource BgInput}"
                             Stroke="{DynamicResource Stroke}"

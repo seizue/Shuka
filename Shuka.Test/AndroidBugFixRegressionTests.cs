@@ -313,4 +313,45 @@ public class AndroidBugFixRegressionTests
             Assert.Contains("TextColor=\"{DynamicResource AccentLight}\"", rowBeforeLabel);
         }
     }
+
+    [Fact]
+    public void HistoryPage_rebuild_cover_from_file_uses_strict_epub_picker_and_allows_reselecting()
+    {
+        string xaml     = Read("Shuka.Android/Pages/HistoryPage.xaml").Replace("\r\n", "\n");
+        string cs       = Read("Shuka.Android/Pages/HistoryPage.xaml.cs").Replace("\r\n", "\n");
+        string activity = Read("Shuka.Android/Platforms/Android/MainActivity.cs").Replace("\r\n", "\n");
+
+        // Strict EPUB picker without wildcard fallback
+        Assert.Contains("bool strictMimeFilter = false", activity);
+        Assert.Contains("if (!strictMimeFilter && mimeType == \"application/epub+zip\")", activity);
+        Assert.Contains("PickOpenFileAsync(\"application/epub+zip\", requestWriteAccess: true, strictMimeFilter: true)", cs);
+        Assert.Contains("EpubPathHelpers.IsAcceptedEpubFile(displayName, mime)", cs);
+
+        // No */* fallback inside PickEpubFileForCoverRebuildAsync
+        int pickStart = cs.IndexOf("private async Task<(string Uri, string DisplayName, Shuka.Core.EpubBasicMetadata Meta)?> PickEpubFileForCoverRebuildAsync()", StringComparison.Ordinal);
+        int pickEnd   = cs.IndexOf("private static string? GetSafDisplayName(", StringComparison.Ordinal);
+        Assert.True(pickStart >= 0 && pickEnd > pickStart);
+        string pickFn = cs[pickStart..pickEnd];
+        Assert.DoesNotContain("\"*/*\"", pickFn);
+
+        // File row with Change button wired to reselect handler
+        Assert.Contains("x:Name=\"RebuildCoverFileRow\"", xaml);
+        Assert.Contains("x:Name=\"RebuildCoverSelectedFileLabel\"", xaml);
+        Assert.Contains("Tapped=\"OnRebuildCoverChangeFileTapped\"", xaml);
+        Assert.Contains("private async void OnRebuildCoverChangeFileTapped(", cs);
+        Assert.Contains("RebuildCoverFileRow.IsVisible = true;", cs);
+        Assert.Contains("RebuildCoverFileRow.IsVisible = false;", cs);
+    }
+
+    [Fact]
+    public void HistoryPage_rebuild_cover_from_file_refreshes_matching_history_entries()
+    {
+        string cs = Read("Shuka.Android/Pages/HistoryPage.xaml.cs").Replace("\r\n", "\n");
+
+        Assert.Contains("if (!savedAsCopy)", cs);
+        Assert.Contains("await SyncMatchingHistoryEntriesCoverAsync(", cs);
+        Assert.Contains("EpubPathHelpers.MatchesEpubTarget(", cs);
+        Assert.Contains("await HistoryService.Instance.ReplaceCoverAsync(item, coverBytes, coverMime, newCoverUrl);", cs);
+        Assert.Contains("NotifyDisplayEntry(item.Id, d => d.NotifyCoverChanged());", cs);
+    }
 }

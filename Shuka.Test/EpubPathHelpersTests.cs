@@ -405,4 +405,65 @@ public class EpubPathHelpersTests
         Assert.Equal(new string('a', 60) + ".epub",
             EpubPathHelpers.BuildEpubFileName(longTitle, "https://example.com/book/1"));
     }
+
+    // ── IsAcceptedEpubFile ──────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("novel.epub", null, true)]
+    [InlineData("NOVEL.EPUB", "application/octet-stream", true)]
+    [InlineData("folder/my book.epub", "application/epub+zip", true)]
+    [InlineData("archive.zip", "application/zip", false)]
+    [InlineData("archive.zip", "application/epub+zip", false)]
+    [InlineData("document.pdf", "application/pdf", false)]
+    [InlineData("cover.jpg", "image/jpeg", false)]
+    [InlineData("no_extension", "application/epub+zip", true)]
+    [InlineData("no_extension", "image/png", false)]
+    [InlineData("", "application/epub+zip", true)]
+    [InlineData("", null, false)]
+    [InlineData(null, null, false)]
+    public void IsAcceptedEpubFile_AcceptsOnlyEpubFiles(string? fileName, string? mimeType, bool expected)
+    {
+        Assert.Equal(expected, EpubPathHelpers.IsAcceptedEpubFile(fileName, mimeType));
+    }
+
+    // ── MatchesEpubTarget ───────────────────────────────────────────────────
+
+    [Fact]
+    public void MatchesEpubTarget_MatchesByResolvedOrStoredPath()
+    {
+        Assert.True(EpubPathHelpers.MatchesEpubTarget(
+            entryStoredPath: "/storage/emulated/0/Download/Shuka/Book.epub",
+            entryResolvedPath: "/storage/emulated/0/Download/Shuka/Book.epub",
+            entryTitle: "Book",
+            pickedPath: "content://com.android.externalstorage.documents/document/primary%3ADownload%2FShuka%2FBook.epub",
+            pickedResolvedPath: "/storage/emulated/0/Download/Shuka/Book.epub",
+            pickedFileName: "Book.epub",
+            pickedTitle: "Different Metadata Title"));
+    }
+
+    [Fact]
+    public void MatchesEpubTarget_FallsBackToFileNameAndTitle_WhenSafPathIsOpaque()
+    {
+        Assert.True(EpubPathHelpers.MatchesEpubTarget(
+            entryStoredPath: "/storage/emulated/0/Download/Shuka/MyNovel.epub",
+            entryResolvedPath: "/storage/emulated/0/Download/Shuka/MyNovel.epub",
+            entryTitle: "My Novel",
+            pickedPath: "content://com.android.providers.downloads.documents/document/msf%3A42",
+            pickedResolvedPath: "content://com.android.providers.downloads.documents/document/msf%3A42",
+            pickedFileName: "MyNovel.epub",
+            pickedTitle: "My Novel"));
+    }
+
+    [Fact]
+    public void MatchesEpubTarget_DoesNotMatchDifferentTitleWithSameGenericFileName()
+    {
+        Assert.False(EpubPathHelpers.MatchesEpubTarget(
+            entryStoredPath: "/storage/emulated/0/Download/Shuka/novel.epub",
+            entryResolvedPath: "/storage/emulated/0/Download/Shuka/novel.epub",
+            entryTitle: "Book One",
+            pickedPath: "content://com.android.providers.downloads.documents/document/msf%3A99",
+            pickedResolvedPath: "content://com.android.providers.downloads.documents/document/msf%3A99",
+            pickedFileName: "novel.epub",
+            pickedTitle: "Book Two"));
+    }
 }

@@ -91,9 +91,15 @@ public class MainActivity : MauiAppCompatActivity
 
     /// <summary>
     /// Opens the system file-open picker (OPEN_DOCUMENT) filtered to the given MIME type.
+    /// When <paramref name="strictMimeFilter"/> is false and <paramref name="mimeType"/> is
+    /// <c>application/epub+zip</c>, broad fallback MIME types are attached for older file managers;
+    /// set <paramref name="strictMimeFilter"/> to true to restrict selection to EPUB only.
     /// Returns the chosen URI or null.
     /// </summary>
-    public Task<AndroidUri?> PickOpenFileAsync(string mimeType = "application/json", bool requestWriteAccess = false)
+    public Task<AndroidUri?> PickOpenFileAsync(
+        string mimeType = "application/json",
+        bool requestWriteAccess = false,
+        bool strictMimeFilter = false)
     {
         _fileOpenPickerTcs = new TaskCompletionSource<AndroidUri?>();
         _fileOpenRequestWrite = requestWriteAccess;
@@ -104,7 +110,7 @@ public class MainActivity : MauiAppCompatActivity
         if (requestWriteAccess)
             flags |= ActivityFlags.GrantWriteUriPermission;
         intent.AddFlags(flags);
-        if (mimeType == "application/epub+zip")
+        if (!strictMimeFilter && mimeType == "application/epub+zip")
         {
             // Support broad picker filters so users can select .epub files reliably across different file managers
             intent.PutExtra(Intent.ExtraMimeTypes, new[] { "application/epub+zip", "application/zip", "application/octet-stream", "*/*" });

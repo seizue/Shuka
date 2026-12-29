@@ -226,4 +226,54 @@ public static class EpubPathHelpers
 
         return candidate;
     }
+
+    /// <summary>
+    /// Returns true only when <paramref name="fileName"/> has a <c>.epub</c> extension
+    /// (case-insensitive), or when no extension is present and <paramref name="mimeType"/>
+    /// is <c>application/epub+zip</c>.
+    /// </summary>
+    public static bool IsAcceptedEpubFile(string? fileName, string? mimeType = null)
+    {
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            string ext = Path.GetExtension(fileName.Trim());
+            if (!string.IsNullOrEmpty(ext))
+                return string.Equals(ext, ".epub", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return string.Equals(mimeType?.Trim(), "application/epub+zip", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Returns true when a history entry (identified by its stored/resolved path and title)
+    /// corresponds to a picked EPUB file (identified by its URI/path, resolved path, file name,
+    /// and metadata title), so cover updates on the file can refresh the matching History card.
+    /// </summary>
+    public static bool MatchesEpubTarget(
+        string? entryStoredPath,
+        string? entryResolvedPath,
+        string? entryTitle,
+        string? pickedPath,
+        string? pickedResolvedPath,
+        string? pickedFileName,
+        string? pickedTitle)
+    {
+        static bool NonEmptyEquals(string? a, string? b) =>
+            !string.IsNullOrWhiteSpace(a) &&
+            !string.IsNullOrWhiteSpace(b) &&
+            string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        if (NonEmptyEquals(entryStoredPath, pickedPath) ||
+            NonEmptyEquals(entryStoredPath, pickedResolvedPath) ||
+            NonEmptyEquals(entryResolvedPath, pickedPath) ||
+            NonEmptyEquals(entryResolvedPath, pickedResolvedPath))
+        {
+            return true;
+        }
+
+        string? entryName = Path.GetFileName((entryResolvedPath ?? entryStoredPath)?.Trim());
+        string? pickedName = Path.GetFileName(pickedFileName?.Trim());
+        return NonEmptyEquals(entryName, pickedName) &&
+               NonEmptyEquals(entryTitle, pickedTitle);
+    }
 }
