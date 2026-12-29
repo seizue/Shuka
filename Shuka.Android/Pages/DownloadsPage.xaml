@@ -298,7 +298,7 @@
                                 <Label Text="&#xE6B8;"
                                        FontFamily="MaterialSymbols"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Share Book"
@@ -349,7 +349,7 @@
                                 <Label Text="&#xE863;"
                                        FontFamily="MaterialSymbols"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Regenerate EPUB"
@@ -374,7 +374,7 @@
                                 <Label Text="&#xE042;"
                                        FontFamily="MaterialSymbols"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Redownload from Beginning"
@@ -398,7 +398,7 @@
                                 <Label Text="&#xE873;"
                                        FontFamily="MaterialSymbols"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="View Download Logs"
@@ -412,31 +412,6 @@
                             </Border.GestureRecognizers>
                         </Border>
 
-                        <!-- Dismiss Option (Remove from list) -->
-                        <Border x:Name="OptionsSheetDismissBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12"
-                                IsVisible="False">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE5CD;"
-                                       FontFamily="MaterialSymbols"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource Danger}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Remove from List"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource Danger}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetDismissTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
                         <!-- Copy Original Title Option -->
                         <Border x:Name="OptionsSheetCopyTitleBtn"
                                 BackgroundColor="{DynamicResource BgInput}"
@@ -447,7 +422,7 @@
                                 <Label Text="&#xE14D;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Copy Original Source Title"
@@ -471,7 +446,7 @@
                                 <Label Text="&#xE14D;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Copy Original Source Author"
@@ -496,7 +471,7 @@
                                 <Label Text="&#xE034;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Pause Download"
@@ -588,30 +563,6 @@
                             </Border.GestureRecognizers>
                         </Border>
 
-                        <!-- Copy Log Option -->
-                        <Border x:Name="OptionsSheetCopyLogBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE14D;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Copy Log"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetCopyLogTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
                         <!-- Move to Top Option -->
                         <Border x:Name="OptionsSheetMoveToTopBtn"
                                 BackgroundColor="{DynamicResource BgInput}"
@@ -620,7 +571,7 @@
                                 Padding="14,12"
                                 IsVisible="False">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE5D8;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE5D8;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Move to Top" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -636,7 +587,7 @@
                                 Padding="14,12"
                                 IsVisible="False">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE316;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE316;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Move Up" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -652,7 +603,7 @@
                                 Padding="14,12"
                                 IsVisible="False">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE313;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE313;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Move Down" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
@@ -668,11 +619,60 @@
                                 Padding="14,12"
                                 IsVisible="False">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE5DB;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource TextSecondary}" VerticalOptions="Center" />
+                                <Label Text="&#xE5DB;" FontFamily="MaterialSymbols" FontSize="18" TextColor="{DynamicResource AccentLight}" VerticalOptions="Center" />
                                 <Label Grid.Column="1" Text="Move to Bottom" FontSize="13" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" VerticalOptions="Center" />
                             </Grid>
                             <Border.GestureRecognizers>
                                 <TapGestureRecognizer Tapped="OnOptionsSheetMoveToBottomTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Dismiss Option (Remove from list) -->
+                        <Border x:Name="OptionsSheetDismissBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12"
+                                IsVisible="False">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE5CD;"
+                                       FontFamily="MaterialSymbols"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource Danger}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Remove from List"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource Danger}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetDismissTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+
+                        <!-- Copy Log Option -->
+                        <Border x:Name="OptionsSheetCopyLogBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeShape="RoundRectangle 14"
+                                Padding="14,12">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Label Text="&#xE14D;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       Text="Copy Log"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnOptionsSheetCopyLogTapped" />
                             </Border.GestureRecognizers>
                         </Border>
                         </VerticalStackLayout>

@@ -433,7 +433,7 @@
                                 <Label Text="&#xE5D5;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Scan for Moved Files"
@@ -457,7 +457,7 @@
                                 <Label Text="&#xE6B8;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Share All Novels"
@@ -632,7 +632,7 @@
                                 <Label Text="&#xE6B8;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Share EPUB"
@@ -730,7 +730,7 @@
                                 <Label Text="&#xF090;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Re-download Novel"

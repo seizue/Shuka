@@ -629,7 +629,7 @@
                                 <Label Text="&#xF090;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Download"
@@ -651,7 +651,7 @@
                                 <Label Text="&#xE2C4;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Fetch URL"
@@ -673,7 +673,7 @@
                                 <Label Text="&#xE893;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Manage Tags"
@@ -766,7 +766,7 @@
                                 <Label Text="&#xE8B3;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Select Bookmarks"
@@ -788,7 +788,7 @@
                                 <Label Text="&#xE893;"
                                        FontFamily="{DynamicResource IconFont}"
                                        FontSize="18"
-                                       TextColor="{DynamicResource TextSecondary}"
+                                       TextColor="{DynamicResource AccentLight}"
                                        VerticalOptions="Center" />
                                 <Label Grid.Column="1"
                                        Text="Manage Tags"
