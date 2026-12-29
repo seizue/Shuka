@@ -17,6 +17,7 @@ OutputDir=..\installer_output
 OutputBaseFilename=Shuka_Setup
 SetupIconFile=ShukaIcon.ico
 UninstallDisplayIcon={app}\ShukaIcon.ico
+ChangesAssociations=yes
 Compression=lzma
 SolidCompression=yes
 PrivilegesRequired=lowest
