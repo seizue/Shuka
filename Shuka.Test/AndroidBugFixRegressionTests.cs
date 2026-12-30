@@ -405,4 +405,52 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("BookmarksBadge.Opacity = count > 0 ? 1 : 0;", mainCs);
         Assert.DoesNotContain("BookmarksBadge.IsVisible", mainCs);
     }
+
+    [Fact]
+    public void HistoryGrid_uses_tuned_recycler_pool_layout_free_progress_and_rgb565_thumbnails()
+    {
+        string service = Read("Shuka.Android/Services/HistoryService.cs");
+        string card    = Read("Shuka.Android/Pages/HistoryCard.cs");
+        string pageCs  = Read("Shuka.Android/Pages/HistoryPage.xaml.cs");
+
+        Assert.Contains("private const int CoverThumbnailMaxEdge = 240;", service);
+        Assert.Contains("Bitmap.Config.Rgb565", service);
+        Assert.Contains("WarmCoverLookupCacheAsync", service);
+
+        Assert.Contains("PlaceholderLilySource", card);
+        Assert.Contains("_progressFillBar.ScaleX", card);
+        Assert.Contains("_checkOverlay.Opacity", card);
+        Assert.Contains("_coverImg.WidthRequest = innerW;", card);
+        Assert.Contains("_coverImg.HeightRequest = innerH;", card);
+
+        Assert.Contains("ConfigureCollectionViewRecycler(HistoryGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);", pageCs);
+        Assert.Contains("PrewarmRecyclerPoolAsync", pageCs);
+        Assert.Contains("SetItemViewCacheSize(itemCacheSize);", pageCs);
+        Assert.Contains("SetMaxRecycledViews(viewType, maxPoolPerType);", pageCs);
+        Assert.Contains("await HistoryService.WarmCoverLookupCacheAsync(coverPaths);", pageCs);
+        Assert.Contains("WarmAndRefreshThumbnailsAsync(coverPaths);", pageCs);
+    }
+
+    [Fact]
+    public void BookmarksGrid_uses_tuned_recycler_pool_file_backed_thumbnails_and_opacity_swaps()
+    {
+        string xaml   = Read("Shuka.Android/Pages/BookmarksPage.xaml");
+        string pageCs = Read("Shuka.Android/Pages/BookmarksPage.xaml.cs");
+        string card   = Read("Shuka.Android/Pages/BookmarkCard.cs");
+
+        Assert.Contains("ItemSizingStrategy=\"MeasureFirstItem\"", xaml);
+        Assert.DoesNotContain("RemainingItemsThresholdReached", xaml);
+
+        Assert.Contains("ConfigureCollectionViewRecycler(BookmarksGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);", pageCs);
+        Assert.Contains("PrewarmRecyclerPoolAsync", pageCs);
+        Assert.Contains("_displayedEntries.Reset(_allDisplayEntries);", pageCs);
+        Assert.Contains("GetCachedThumbnailImage", pageCs);
+        Assert.Contains("GetOrFetchThumbnailImageAsync", pageCs);
+
+        Assert.Contains("PlaceholderLilySource", card);
+        Assert.Contains("GetCachedThumbnailImage", card);
+        Assert.Contains("_coverImg.WidthRequest = innerW;", card);
+        Assert.Contains("_coverImg.HeightRequest = innerH;", card);
+        Assert.Contains("_checkOverlay.Opacity = isSelected ? 1 : 0;", card);
+    }
 }

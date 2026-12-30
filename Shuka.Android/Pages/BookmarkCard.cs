@@ -28,6 +28,7 @@ public sealed class BookmarkRowEntry : BookmarkDisplayEntry, INotifyPropertyChan
 {
     private bool _isSelectMode;
     private bool _isSelected;
+    private double _gridCardWidth;
     private double _gridCardHeight;
 
     public BookmarkItem Bookmark { get; }
@@ -56,6 +57,17 @@ public sealed class BookmarkRowEntry : BookmarkDisplayEntry, INotifyPropertyChan
         }
     }
 
+    public double GridCardWidth
+    {
+        get => _gridCardWidth;
+        set
+        {
+            if (Math.Abs(_gridCardWidth - value) < 0.1) return;
+            _gridCardWidth = value;
+            OnPropertyChanged();
+        }
+    }
+
     public double GridCardHeight
     {
         get => _gridCardHeight;
@@ -73,13 +85,15 @@ public sealed class BookmarkRowEntry : BookmarkDisplayEntry, INotifyPropertyChan
         string formattedDate,
         bool isSelectMode,
         bool isSelected,
-        double gridCardHeight)
+        double gridCardHeight,
+        double gridCardWidth = 0)
     {
         Bookmark = bookmark;
         NormalizedCoverUrl = normalizedCoverUrl;
         FormattedDate = formattedDate;
         _isSelectMode = isSelectMode;
         _isSelected = isSelected;
+        _gridCardWidth = gridCardWidth;
         _gridCardHeight = gridCardHeight;
     }
 
@@ -149,6 +163,8 @@ internal sealed class BookmarkGroupHeaderView : ContentView
 
 internal sealed class BookmarkListCard : ContentView
 {
+    private static readonly ImageSource PlaceholderLilySource = ImageSource.FromFile("lily.png");
+
     private readonly Action<BookmarkItem> _onOpenRequested;
     private readonly Action<BookmarkItem> _onToggleSelectionRequested;
     private readonly Action<BookmarkItem> _onLongPressRequested;
@@ -185,7 +201,6 @@ internal sealed class BookmarkListCard : ContentView
         // Keep exact 44x62 cover size from BookmarksPage
         _placeholderLily = new Image
         {
-            Source = ImageSource.FromFile("lily.png"),
             Aspect = Aspect.AspectFit,
             WidthRequest = 20,
             HeightRequest = 20,
@@ -201,7 +216,7 @@ internal sealed class BookmarkListCard : ContentView
             HeightRequest = 62,
             HorizontalOptions = LayoutOptions.Center,
             VerticalOptions = LayoutOptions.Center,
-            IsVisible = false,
+            Opacity = 0,
         };
 
         var coverGrid = new Grid
@@ -382,6 +397,11 @@ internal sealed class BookmarkListCard : ContentView
         else
         {
             CancelCoverLoad();
+            _activeCoverUrl = null;
+            _coverImg.Source = null;
+            _coverImg.Opacity = 0;
+            _placeholderLily.Source = null;
+            _placeholderLily.Opacity = 0;
         }
     }
 
@@ -464,11 +484,11 @@ internal sealed class BookmarkListCard : ContentView
             CancelCoverLoad();
             _activeCoverUrl = null;
             _coverImg.Source = null;
-            _coverImg.IsVisible = false;
+            _coverImg.Opacity = 0;
+            _placeholderLily.Source = PlaceholderLilySource;
             _placeholderLily.WidthRequest = 22;
             _placeholderLily.HeightRequest = 22;
             _placeholderLily.Opacity = 0.45;
-            _placeholderLily.IsVisible = true;
             _coverBorder.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
             return;
         }
@@ -478,12 +498,25 @@ internal sealed class BookmarkListCard : ContentView
 
         CancelCoverLoad();
         _activeCoverUrl = coverUrl;
+
+        var cachedThumb = CoverImageCacheService.GetCachedThumbnailImage(coverUrl);
+        if (cachedThumb != null)
+        {
+            if (!ReferenceEquals(_coverImg.Source, cachedThumb))
+                _coverImg.Source = cachedThumb;
+            _coverImg.Opacity = 1;
+            _placeholderLily.Source = null;
+            _placeholderLily.Opacity = 0;
+            _coverBorder.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
+            return;
+        }
+
         _coverImg.Source = null;
-        _coverImg.IsVisible = false;
+        _coverImg.Opacity = 0;
+        _placeholderLily.Source = PlaceholderLilySource;
         _placeholderLily.WidthRequest = 20;
         _placeholderLily.HeightRequest = 20;
         _placeholderLily.Opacity = 0.35;
-        _placeholderLily.IsVisible = true;
         _coverBorder.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
 
         var cts = new CancellationTokenSource();
@@ -542,6 +575,8 @@ internal sealed class BookmarkListCard : ContentView
 
 internal sealed class BookmarkGridCard : ContentView
 {
+    private static readonly ImageSource PlaceholderLilySource = ImageSource.FromFile("lily.png");
+
     private readonly Action<BookmarkItem> _onOpenRequested;
     private readonly Action<BookmarkItem> _onToggleSelectionRequested;
     private readonly Action<BookmarkItem> _onLongPressRequested;
@@ -573,7 +608,6 @@ internal sealed class BookmarkGridCard : ContentView
 
         _placeholderLily = new Image
         {
-            Source = ImageSource.FromFile("lily.png"),
             Aspect = Aspect.AspectFit,
             WidthRequest = 28,
             HeightRequest = 28,
@@ -591,7 +625,7 @@ internal sealed class BookmarkGridCard : ContentView
             Aspect = Aspect.AspectFill,
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.Fill,
-            IsVisible = false,
+            Opacity = 0,
         };
 
         _titleLabel = new Label
@@ -605,16 +639,12 @@ internal sealed class BookmarkGridCard : ContentView
             VerticalOptions = LayoutOptions.Center,
         };
 
-        var titleOverlay = new Border
+        // Plain Grid clipped by _card's outer RoundRectangle(12) avoids nested Path clipping on every grid card.
+        var titleOverlay = new Grid
         {
-            StrokeThickness = 0,
             BackgroundColor = Color.FromRgba(0, 0, 0, 160),
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle
-            {
-                CornerRadius = new CornerRadius(0, 0, 12, 12)
-            },
             VerticalOptions = LayoutOptions.End,
-            Content = _titleLabel,
+            Children = { _titleLabel },
         };
 
         var moreIcon = new Label
@@ -676,7 +706,8 @@ internal sealed class BookmarkGridCard : ContentView
             VerticalOptions = LayoutOptions.Start,
             Margin = new Thickness(4),
             Content = checkLabel,
-            IsVisible = false,
+            Opacity = 0,
+            InputTransparent = true,
         };
         _checkOverlay.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
 
@@ -751,6 +782,11 @@ internal sealed class BookmarkGridCard : ContentView
         else
         {
             CancelCoverLoad();
+            _activeCoverUrl = null;
+            _coverImg.Source = null;
+            _coverImg.Opacity = 0;
+            _placeholderLily.Source = null;
+            _coverFallbackBg.Opacity = 1;
         }
     }
 
@@ -763,10 +799,10 @@ internal sealed class BookmarkGridCard : ContentView
             {
                 RefreshSelectionState();
             }
-            else if (e.PropertyName == nameof(BookmarkRowEntry.GridCardHeight))
+            else if (e.PropertyName == nameof(BookmarkRowEntry.GridCardWidth) ||
+                     e.PropertyName == nameof(BookmarkRowEntry.GridCardHeight))
             {
-                if (_entry != null && _entry.GridCardHeight > 0)
-                    _card.HeightRequest = _entry.GridCardHeight;
+                ApplyGridSize();
             }
             else
             {
@@ -775,15 +811,32 @@ internal sealed class BookmarkGridCard : ContentView
         });
     }
 
+    private void ApplyGridSize()
+    {
+        if (_entry == null) return;
+        if (_entry.GridCardHeight > 0 && Math.Abs(_card.HeightRequest - _entry.GridCardHeight) > 0.1)
+            _card.HeightRequest = _entry.GridCardHeight;
+
+        if (_entry.GridCardWidth > 2 && _entry.GridCardHeight > 2)
+        {
+            double innerW = _entry.GridCardWidth - 2;
+            double innerH = _entry.GridCardHeight - 2;
+            if (Math.Abs(_coverImg.WidthRequest - innerW) > 0.1)
+                _coverImg.WidthRequest = innerW;
+            if (Math.Abs(_coverImg.HeightRequest - innerH) > 0.1)
+                _coverImg.HeightRequest = innerH;
+        }
+    }
+
     private void Refresh()
     {
         if (_entry == null) return;
         var bm = _entry.Bookmark;
 
-        if (_entry.GridCardHeight > 0 && Math.Abs(_card.HeightRequest - _entry.GridCardHeight) > 0.1)
-            _card.HeightRequest = _entry.GridCardHeight;
+        ApplyGridSize();
 
-        _titleLabel.Text = bm.Title;
+        if (_titleLabel.Text != bm.Title)
+            _titleLabel.Text = bm.Title;
         RefreshCover(bm);
         RefreshSelectionState();
     }
@@ -799,9 +852,9 @@ internal sealed class BookmarkGridCard : ContentView
             CancelCoverLoad();
             _activeCoverUrl = null;
             _coverImg.Source = null;
-            _coverImg.IsVisible = false;
-            _placeholderLily.IsVisible = true;
-            _coverFallbackBg.IsVisible = true;
+            _coverImg.Opacity = 0;
+            _placeholderLily.Source = PlaceholderLilySource;
+            _coverFallbackBg.Opacity = 1;
             _coverFallbackBg.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
             return;
         }
@@ -811,10 +864,22 @@ internal sealed class BookmarkGridCard : ContentView
 
         CancelCoverLoad();
         _activeCoverUrl = coverUrl;
+
+        var cachedThumb = CoverImageCacheService.GetCachedThumbnailImage(coverUrl);
+        if (cachedThumb != null)
+        {
+            if (!ReferenceEquals(_coverImg.Source, cachedThumb))
+                _coverImg.Source = cachedThumb;
+            _coverImg.Opacity = 1;
+            _placeholderLily.Source = null;
+            _coverFallbackBg.Opacity = 0;
+            return;
+        }
+
         _coverImg.Source = null;
-        _coverImg.IsVisible = false;
-        _placeholderLily.IsVisible = true;
-        _coverFallbackBg.IsVisible = true;
+        _coverImg.Opacity = 0;
+        _placeholderLily.Source = PlaceholderLilySource;
+        _coverFallbackBg.Opacity = 1;
         _coverFallbackBg.SetDynamicResource(Grid.BackgroundColorProperty, "BgInput");
 
         var cts = new CancellationTokenSource();
@@ -838,7 +903,7 @@ internal sealed class BookmarkGridCard : ContentView
         if (_entry == null) return;
         bool isSelected = _entry.IsSelectMode && _entry.IsSelected;
 
-        _checkOverlay.IsVisible = isSelected;
+        _checkOverlay.Opacity = isSelected ? 1 : 0;
         _card.StrokeThickness = isSelected ? 3 : 1;
 
         string strokeKey = isSelected ? "AccentLight" : "Stroke";

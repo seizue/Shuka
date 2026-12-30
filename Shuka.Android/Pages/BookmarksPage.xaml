@@ -193,8 +193,6 @@
                         Grid.Row="4"
                         SelectionMode="None"
                         IsVisible="False"
-                        RemainingItemsThreshold="8"
-                        RemainingItemsThresholdReached="OnRemainingItemsThresholdReached"
                         Margin="16,8,16,0">
             <CollectionView.ItemsLayout>
                 <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
@@ -209,8 +207,7 @@
                         Grid.Row="4"
                         SelectionMode="None"
                         IsVisible="False"
-                        RemainingItemsThreshold="12"
-                        RemainingItemsThresholdReached="OnRemainingItemsThresholdReached"
+                        ItemSizingStrategy="MeasureFirstItem"
                         Margin="12,10,12,0">
             <CollectionView.ItemsLayout>
                 <GridItemsLayout Orientation="Vertical"

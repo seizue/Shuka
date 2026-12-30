@@ -14,6 +14,7 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
 {
     private bool _isSelectMode;
     private bool _isSelected;
+    private double _gridCardWidth;
     private double _gridCardHeight;
 
     public HistoryEntry Entry { get; }
@@ -36,6 +37,17 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
         {
             if (_isSelected == value) return;
             _isSelected = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public double GridCardWidth
+    {
+        get => _gridCardWidth;
+        set
+        {
+            if (Math.Abs(_gridCardWidth - value) < 0.1) return;
+            _gridCardWidth = value;
             OnPropertyChanged();
         }
     }
@@ -66,11 +78,17 @@ public sealed class HistoryDisplayEntry : INotifyPropertyChanged
     public string TagsSummary =>
         Entry.Tags is { Count: > 0 } ? string.Join(" · ", Entry.Tags) : "";
 
-    public HistoryDisplayEntry(HistoryEntry entry, bool isSelectMode, bool isSelected, double gridCardHeight)
+    public HistoryDisplayEntry(
+        HistoryEntry entry,
+        bool isSelectMode,
+        bool isSelected,
+        double gridCardHeight,
+        double gridCardWidth = 0)
     {
         Entry = entry;
         _isSelectMode = isSelectMode;
         _isSelected = isSelected;
+        _gridCardWidth = gridCardWidth;
         _gridCardHeight = gridCardHeight;
     }
 
@@ -97,6 +115,7 @@ public class HistoryCard : ContentView
 
     // Parts whose content changes per bound entry.
     private Image? _coverImg;
+    private Image? _lilyImg;
     private Label? _titleLabel;
     private Grid? _coverFallbackBg;
 
@@ -106,6 +125,9 @@ public class HistoryCard : ContentView
     private Label? _metaLabel;
     private Label? _tagsLabel;
 
+    // Shared across all recycled cards so each cell doesn't allocate a new FileImageSource.
+    private static readonly ImageSource PlaceholderLilySource = ImageSource.FromFile("lily.png");
+
     // Shared file-availability indicator dot (top-left on both Grid and List cards).
     private static readonly Color MissingFileOrange = Color.FromArgb("#FB923C");
     private Border? _fileStatusDot;
@@ -113,8 +135,6 @@ public class HistoryCard : ContentView
 
     // Reading progress parts (shared bar + grid badge / list row).
     private Grid? _progressTrackGrid;
-    private ColumnDefinition? _progressFillCol;
-    private ColumnDefinition? _progressRemCol;
     private BoxView? _progressFillBar;
     private Border? _gridProgressBadge;
     private Label? _gridProgressLabel;
@@ -126,6 +146,7 @@ public class HistoryCard : ContentView
     private string? _appliedCoverBgKey;
     private string? _appliedProgressColorKey;
     private bool? _appliedHasProgress;
+    private int _appliedProgressPct = -1;
 
     public HistoryCard(bool isCompact)
     {
@@ -156,9 +177,8 @@ public class HistoryCard : ContentView
             VerticalOptions   = LayoutOptions.Fill,
         };
 
-        var lilyImg = new Image
+        _lilyImg = new Image
         {
-            Source            = ImageSource.FromFile("lily.png"),
             Aspect            = Aspect.AspectFit,
             WidthRequest      = 28,
             HeightRequest     = 28,
@@ -169,7 +189,7 @@ public class HistoryCard : ContentView
 
         _coverFallbackBg = new Grid();
         _coverFallbackBg.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
-        _coverFallbackBg.Add(lilyImg);
+        _coverFallbackBg.Add(_lilyImg);
 
         _titleLabel = new Label
         {
@@ -178,28 +198,20 @@ public class HistoryCard : ContentView
             TextColor      = Colors.White,
             LineBreakMode  = LineBreakMode.TailTruncation,
             MaxLines       = 2,
-            Margin         = new Thickness(6, 4),
+            Margin         = new Thickness(6, 4, 6, 5),
             VerticalOptions = LayoutOptions.Center,
         };
 
         CreateProgressBarTrack(height: 3, translucentTrack: true);
+        _progressTrackGrid!.VerticalOptions = LayoutOptions.End;
 
-        var overlayStack = new VerticalStackLayout
+        // Plain Grid instead of nested asymmetric-radius Border: outer _card Border already clips
+        // the bottom corners to CornerRadius=12, avoiding a second Path clip on ~24 visible cards.
+        var titleOverlay = new Grid
         {
-            Spacing  = 0,
-            Children = { _titleLabel, _progressTrackGrid! },
-        };
-
-        var titleOverlay = new Border
-        {
-            StrokeThickness = 0,
-            BackgroundColor = Color.FromRgba(0, 0, 0, 160), // semi-transparent black
-            StrokeShape     = new Microsoft.Maui.Controls.Shapes.RoundRectangle
-            {
-                CornerRadius = new CornerRadius(0, 0, 12, 12)
-            },
+            BackgroundColor = Color.FromRgba(0, 0, 0, 160),
             VerticalOptions = LayoutOptions.End,
-            Content         = overlayStack,
+            Children        = { _titleLabel, _progressTrackGrid },
         };
 
         _gridProgressLabel = new Label
@@ -302,9 +314,8 @@ public class HistoryCard : ContentView
             Opacity           = 0,
         };
 
-        var lilyImg = new Image
+        _lilyImg = new Image
         {
-            Source            = ImageSource.FromFile("lily.png"),
             Aspect            = Aspect.AspectFit,
             WidthRequest      = 32,
             HeightRequest     = 32,
@@ -315,7 +326,7 @@ public class HistoryCard : ContentView
 
         _coverFallbackBg = new Grid();
         _coverFallbackBg.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
-        _coverFallbackBg.Add(lilyImg);
+        _coverFallbackBg.Add(_lilyImg);
 
         var coverGrid = new Grid
         {
@@ -495,9 +506,22 @@ public class HistoryCard : ContentView
         _display = newDisplay;
 
         if (_display != null)
+        {
             _display.PropertyChanged += OnDisplayPropertyChanged;
-
-        Apply();
+            Apply();
+        }
+        else
+        {
+            if (_coverImg != null)
+            {
+                _coverImg.Source = null;
+                _coverImg.Opacity = 0;
+            }
+            if (_lilyImg != null)
+                _lilyImg.Source = null;
+            if (_coverFallbackBg != null)
+                _coverFallbackBg.Opacity = 1;
+        }
     }
 
     private void OnDisplayPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -510,6 +534,7 @@ public class HistoryCard : ContentView
                 case nameof(HistoryDisplayEntry.IsSelectMode):
                     ApplySelection();
                     break;
+                case nameof(HistoryDisplayEntry.GridCardWidth):
                 case nameof(HistoryDisplayEntry.GridCardHeight):
                     ApplyGridHeight();
                     break;
@@ -541,6 +566,15 @@ public class HistoryCard : ContentView
 
         if (_coverImg != null && !ReferenceEquals(_coverImg.Source, coverSource))
             _coverImg.Source = coverSource;
+
+        // Only bind the fallback lily icon when the novel actually lacks a cover so cards
+        // with covers don't decode/draw an extra Image on initial pool inflation.
+        if (_lilyImg != null)
+        {
+            var targetLily = hasCover ? null : PlaceholderLilySource;
+            if (!ReferenceEquals(_lilyImg.Source, targetLily))
+                _lilyImg.Source = targetLily;
+        }
 
         // Swap the fallback/cover by Opacity instead of IsVisible in both grid and list modes.
         // Visibility changes force a measure/layout pass of the whole cell subtree during scroll;
@@ -640,26 +674,26 @@ public class HistoryCard : ContentView
 
     private void CreateProgressBarTrack(double height, bool translucentTrack)
     {
-        _progressFillCol = new ColumnDefinition { Width = new GridLength(0, GridUnitType.Star) };
-        _progressRemCol  = new ColumnDefinition { Width = new GridLength(100, GridUnitType.Star) };
-
+        // Size the fill bar via ScaleX (AnchorX = 0) instead of mutating Star ColumnDefinitions
+        // or IsVisible inside the card, so recycling never triggers a measure/layout pass.
         _progressFillBar = new BoxView
         {
             HeightRequest     = height,
             VerticalOptions   = LayoutOptions.Fill,
             HorizontalOptions = LayoutOptions.Fill,
+            AnchorX           = 0,
+            ScaleX            = 0,
         };
 
         _progressTrackGrid = new Grid
         {
-            HeightRequest     = height,
-            ColumnDefinitions = new ColumnDefinitionCollection { _progressFillCol, _progressRemCol },
-            IsVisible         = false,
+            HeightRequest = height,
+            Opacity       = translucentTrack ? 0 : 1,
         };
         if (translucentTrack)
             _progressTrackGrid.BackgroundColor = Color.FromRgba(255, 255, 255, 45);
 
-        _progressTrackGrid.Add(_progressFillBar, 0, 0);
+        _progressTrackGrid.Add(_progressFillBar);
     }
 
     private void ApplyProgress()
@@ -670,10 +704,10 @@ public class HistoryCard : ContentView
         int progress = Math.Clamp(entry.ReadProgress, 0, 100);
         bool hasProgress = progress > 0;
 
-        if (_progressFillCol != null && _progressRemCol != null)
+        if (_progressFillBar != null && _appliedProgressPct != progress)
         {
-            _progressFillCol.Width = new GridLength(progress, GridUnitType.Star);
-            _progressRemCol.Width  = new GridLength(Math.Max(0, 100 - progress), GridUnitType.Star);
+            _appliedProgressPct = progress;
+            _progressFillBar.ScaleX = progress / 100.0;
         }
 
         string colorKey = progress >= 100 ? "Success" : "AccentLight";
@@ -688,14 +722,9 @@ public class HistoryCard : ContentView
         {
             _appliedHasProgress = hasProgress;
             if (_isCompact && _progressTrackGrid != null)
-                _progressTrackGrid.IsVisible = hasProgress;
-            if (!_isCompact)
-            {
-                if (_progressTrackGrid != null)
-                    _progressTrackGrid.IsVisible = hasProgress;
-                if (_listProgressRow != null)
-                    _listProgressRow.IsVisible = hasProgress;
-            }
+                _progressTrackGrid.Opacity = hasProgress ? 1 : 0;
+            if (!_isCompact && _listProgressRow != null)
+                _listProgressRow.IsVisible = hasProgress;
         }
 
         if (_isCompact)
@@ -732,6 +761,18 @@ public class HistoryCard : ContentView
         if (!_isCompact || _display == null) return;
         if (_display.GridCardHeight > 0 && Math.Abs(_card.HeightRequest - _display.GridCardHeight) > 0.1)
             _card.HeightRequest = _display.GridCardHeight;
+
+        // Lock the compact cover Image dimensions to the inner card size (matching List mode's
+        // fixed 60x90 cover) so async Glide bitmap delivery does not trigger relayout passes.
+        if (_coverImg != null && _display.GridCardWidth > 2 && _display.GridCardHeight > 2)
+        {
+            double innerW = _display.GridCardWidth - 2;
+            double innerH = _display.GridCardHeight - 2;
+            if (Math.Abs(_coverImg.WidthRequest - innerW) > 0.1)
+                _coverImg.WidthRequest = innerW;
+            if (Math.Abs(_coverImg.HeightRequest - innerH) > 0.1)
+                _coverImg.HeightRequest = innerH;
+        }
     }
 
     private void ApplySelection()
@@ -748,8 +789,8 @@ public class HistoryCard : ContentView
 
         _appliedStrokeKey = strokeKey;
 
-        _checkOverlay.IsVisible = isSelected;
-        _card.StrokeThickness   = isSelected ? 3 : 1;
+        _checkOverlay.Opacity = isSelected ? 1 : 0;
+        _card.StrokeThickness = isSelected ? 3 : 1;
         _card.SetDynamicResource(Border.StrokeProperty, strokeKey);
         UpdateGridProgressBadgeOpacity();
     }
@@ -778,7 +819,8 @@ public class HistoryCard : ContentView
             VerticalOptions   = LayoutOptions.Start,
             Margin            = new Thickness(4),
             Content           = checkLabel,
-            IsVisible         = false,
+            Opacity           = 0,
+            InputTransparent  = true,
         };
         overlay.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
         return overlay;

@@ -50,6 +50,7 @@ public partial class HistoryPage : ContentPage
     private bool _isVisible;
     private bool _needsReload = true;
     private double _lastWidth = -1;
+    private double _gridCardWidth = 80;
     private double _gridCardHeight = 120;
 
     // Coalesces rapid rebuild requests (search debounce, collection changes, view toggles).
@@ -73,8 +74,8 @@ public partial class HistoryPage : ContentPage
         // visuals in OnBindingContextChanged, so we never construct cards by hand.
         HistoryListCollectionView.ItemTemplate = new DataTemplate(() => CreateCard(isCompact: false));
         HistoryGridCollectionView.ItemTemplate = new DataTemplate(() => CreateCard(isCompact: true));
-        HistoryListCollectionView.ItemsSource  = _displayEntries;
-        HistoryGridCollectionView.ItemsSource  = _displayEntries;
+        ConfigureCollectionViewRecycler(HistoryListCollectionView, fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 10);
+        ConfigureCollectionViewRecycler(HistoryGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);
 
         _isCompactView = Preferences.Default.Get(PrefKeyViewMode, false);
         RefreshToggleViewPill();
@@ -351,17 +352,24 @@ public partial class HistoryPage : ContentPage
 
                 var list = filtered.ToList();
 
-                _gridCardHeight = ComputeGridCardHeight();
+                (_gridCardWidth, _gridCardHeight) = ComputeGridCardSize();
 
                 var items = new List<HistoryDisplayEntry>(list.Count);
+                var coverPaths = new List<string?>(list.Count);
                 foreach (var entry in list)
                 {
+                    coverPaths.Add(entry.CoverLocalPath);
                     items.Add(new HistoryDisplayEntry(
                         entry,
                         isSelectMode: _selectMode,
                         isSelected: _selectMode && _selectedIds.Contains(entry.Id),
-                        gridCardHeight: _gridCardHeight));
+                        gridCardHeight: _gridCardHeight,
+                        gridCardWidth: _gridCardWidth));
                 }
+
+                // Pre-resolve File.Exists() checks off the UI thread before binding so
+                // recycled cells hit the in-memory cache while scrolling.
+                await HistoryService.WarmCoverLookupCacheAsync(coverPaths);
 
                 _displayEntries.Reset(items); // single Reset notification
                 _needsReload = false;
@@ -372,8 +380,9 @@ public partial class HistoryPage : ContentPage
                 UpdateLayoutVisibility();
 
                 // Generate any missing cover thumbnails off the UI thread so grid cells bind small
-                // bitmaps (full-size covers stall the 4-column grid's image uploads).
-                _ = HistoryService.WarmCoverThumbnailsAsync(list.Select(e => e.CoverLocalPath));
+                // bitmaps (full-size covers stall the 4-column grid's image uploads), then refresh
+                // any bound items whose thumbnail was newly created.
+                _ = WarmAndRefreshThumbnailsAsync(coverPaths);
             } while (_reloadPending);
         }
         catch (Exception ex)
@@ -1262,8 +1271,18 @@ public partial class HistoryPage : ContentPage
         LoadingSkeletonView.StopAnimation();
         LoadingSkeletonView.IsVisible = false;
 
-        HistoryListCollectionView.IsVisible = hasResults && !_isCompactView;
-        HistoryGridCollectionView.IsVisible = hasResults && _isCompactView;
+        bool showList = hasResults && !_isCompactView;
+        bool showGrid = hasResults && _isCompactView;
+
+        // Lazily bind each CollectionView the first time its mode is shown, and keep it bound
+        // while hidden (Visibility=Gone) so its warmed RecycledViewPool survives List ↔ Grid switches.
+        if (showList && !ReferenceEquals(HistoryListCollectionView.ItemsSource, _displayEntries))
+            HistoryListCollectionView.ItemsSource = _displayEntries;
+        if (showGrid && !ReferenceEquals(HistoryGridCollectionView.ItemsSource, _displayEntries))
+            HistoryGridCollectionView.ItemsSource = _displayEntries;
+
+        HistoryListCollectionView.IsVisible = showList;
+        HistoryGridCollectionView.IsVisible = showGrid;
 
         if (hasEntries && !hasResults)
         {
@@ -1278,8 +1297,104 @@ public partial class HistoryPage : ContentPage
         }
     }
 
-    /// <summary>Height (DIP) of one grid cell so all cards in the 4-column grid stay uniform.</summary>
-    private double ComputeGridCardHeight()
+    private void ConfigureCollectionViewRecycler(
+        CollectionView collectionView,
+        bool fixedItemSize,
+        int itemCacheSize,
+        int maxPoolPerType,
+        int prewarmPoolCount = 0)
+    {
+        collectionView.HandlerChanged += (_, _) =>
+        {
+#if ANDROID
+            if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+            {
+                rv.SetItemAnimator(null);
+                rv.HasFixedSize = fixedItemSize;
+                rv.SetItemViewCacheSize(itemCacheSize);
+
+                var configuredTypes = new HashSet<int>();
+                var prewarmedTypes = new HashSet<int>();
+                var pool = rv.GetRecycledViewPool();
+                rv.ChildViewAttachedToWindow += (_, args) =>
+                {
+                    if (pool == null) return;
+                    var vh = rv.GetChildViewHolder(args.View);
+                    if (vh == null) return;
+
+                    int viewType = vh.ItemViewType;
+                    if (configuredTypes.Add(viewType))
+                        pool.SetMaxRecycledViews(viewType, maxPoolPerType);
+
+                    if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
+                        _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
+                };
+            }
+#endif
+        };
+    }
+
+#if ANDROID
+    private async Task PrewarmRecyclerPoolAsync(
+        AndroidX.RecyclerView.Widget.RecyclerView rv,
+        AndroidX.RecyclerView.Widget.RecyclerView.RecycledViewPool pool,
+        int viewType,
+        int targetCount)
+    {
+        try
+        {
+            // Let the initial grid frame settle before creating spare ViewHolders.
+            await Task.Delay(120);
+
+            int batch = 0;
+            while (_isVisible && _isCompactView && rv.IsAttachedToWindow)
+            {
+                var adapter = rv.GetAdapter();
+                if (adapter == null || adapter.ItemCount <= 8)
+                    break;
+
+                if (pool.GetRecycledViewCount(viewType) >= targetCount)
+                    break;
+
+                if (adapter.CreateViewHolder(rv, viewType) is not AndroidX.RecyclerView.Widget.RecyclerView.ViewHolder vh)
+                    break;
+
+                pool.PutRecycledView(vh);
+
+                if (++batch >= 2)
+                {
+                    batch = 0;
+                    await Task.Delay(16);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryPage] PrewarmRecyclerPoolAsync error: {ex.Message}");
+        }
+    }
+#endif
+
+    private async Task WarmAndRefreshThumbnailsAsync(IReadOnlyList<string?> coverPaths)
+    {
+        var generated = await HistoryService.WarmCoverThumbnailsAsync(coverPaths);
+        if (generated.Count == 0)
+            return;
+
+        var generatedSet = new HashSet<string>(generated, StringComparer.OrdinalIgnoreCase);
+        await MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            foreach (var display in _displayEntries)
+            {
+                string? path = display.Entry.CoverLocalPath;
+                if (!string.IsNullOrWhiteSpace(path) && generatedSet.Contains(path))
+                    display.NotifyCoverChanged();
+            }
+        });
+    }
+
+    /// <summary>Width and height (DIP) of one grid cell so all cards in the 4-column grid stay uniform.</summary>
+    private (double Width, double Height) ComputeGridCardSize()
     {
         double width = _lastWidth;
         if (width <= 0)
@@ -1299,20 +1414,24 @@ public partial class HistoryPage : ContentPage
             width = 360;
 
         // Page padding (12 + 12) plus three 8 DIP gaps = 48 DIP between/around the 4 columns.
-        if (width <= 48) return 120;
+        if (width <= 48) return (80, 120);
         double cardWidth = (width - 48) / 4.0;
-        return cardWidth * 1.5; // covers are 2:3
+        return (cardWidth, cardWidth * 1.5); // covers are 2:3
     }
 
     private void UpdateGridCardHeight()
     {
-        double height = ComputeGridCardHeight();
-        if (Math.Abs(height - _gridCardHeight) < 0.5)
+        var (width, height) = ComputeGridCardSize();
+        if (Math.Abs(height - _gridCardHeight) < 0.5 && Math.Abs(width - _gridCardWidth) < 0.5)
             return;
 
+        _gridCardWidth  = width;
         _gridCardHeight = height;
         foreach (var display in _displayEntries)
+        {
+            display.GridCardWidth  = width;
             display.GridCardHeight = height;
+        }
     }
 
     private IEnumerable<HistoryEntry> GetSortedEntries()

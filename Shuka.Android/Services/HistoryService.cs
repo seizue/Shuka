@@ -26,9 +26,9 @@ public class HistoryService
 
     // Covers are stored at full resolution (often 100 KB – 1 MB) and MAUI decodes the bitmap on
     // every cell bind. A 4-column grid realizes far more cells per screen than the list, so those
-    // full-size decodes stall scrolling. We keep small downsampled thumbnails next to the
+    // full-size decodes stall scrolling. We keep small RGB565 downsampled thumbnails next to the
     // originals and bind those; the full-size file is only used if no thumbnail exists yet.
-    private const int CoverThumbnailMaxEdge = 320;
+    private const int CoverThumbnailMaxEdge = 240;
 
     // The directory is keyed by the target size so changing CoverThumbnailMaxEdge transparently
     // regenerates thumbnails at the new size instead of reusing stale, larger ones.
@@ -73,27 +73,48 @@ public class HistoryService
         => TryGetCoverImageSource(localPath) ?? ImageSource.FromFile("lily.png");
 
     /// <summary>
-    /// Generates any missing cover thumbnails off the UI thread so grid cells bind small bitmaps.
-    /// Safe to call repeatedly — existing thumbnails are skipped.
+    /// Pre-resolves <see cref="TryGetCoverImageSource"/> lookups off the UI thread so recycled
+    /// CollectionView cells hit the in-memory cache instead of running File.Exists() during scroll.
     /// </summary>
-    public static Task WarmCoverThumbnailsAsync(IEnumerable<string?> coverPaths)
+    public static Task WarmCoverLookupCacheAsync(IEnumerable<string?> coverPaths)
         => Task.Run(() =>
         {
             foreach (string? coverPath in coverPaths)
             {
-                try { EnsureCoverThumbnail(coverPath); }
-                catch { /* best effort — fall back to the original cover */ }
+                try { TryGetCoverImageSource(coverPath); }
+                catch { }
             }
         });
 
-    private static void EnsureCoverThumbnail(string? coverPath)
+    /// <summary>
+    /// Generates any missing cover thumbnails off the UI thread so grid cells bind small bitmaps.
+    /// Returns the original cover paths for which a new thumbnail was generated.
+    /// Safe to call repeatedly — existing thumbnails are skipped.
+    /// </summary>
+    public static Task<IReadOnlyList<string>> WarmCoverThumbnailsAsync(IEnumerable<string?> coverPaths)
+        => Task.Run<IReadOnlyList<string>>(() =>
+        {
+            var generated = new List<string>();
+            foreach (string? coverPath in coverPaths)
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(coverPath) && EnsureCoverThumbnail(coverPath))
+                        generated.Add(coverPath);
+                }
+                catch { /* best effort — fall back to the original cover */ }
+            }
+            return generated;
+        });
+
+    private static bool EnsureCoverThumbnail(string? coverPath)
     {
         if (string.IsNullOrWhiteSpace(coverPath) || !File.Exists(coverPath))
-            return;
+            return false;
 
         string thumbnailPath = ThumbnailPathFor(coverPath);
         if (File.Exists(thumbnailPath))
-            return;
+            return false;
 
         // First pass reads only the dimensions so we can pick a power-of-two downsample factor.
         var bounds = new global::Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
@@ -101,7 +122,7 @@ public class HistoryService
         int width  = bounds.OutWidth;
         int height = bounds.OutHeight;
         if (width <= 0 || height <= 0)
-            return;
+            return false;
 
         // Coarse power-of-two downsample first — cheap, and it avoids ever decoding the full-size
         // bitmap for large covers.
@@ -110,10 +131,14 @@ public class HistoryService
         while (longestEdge / (sample * 2) >= CoverThumbnailMaxEdge)
             sample *= 2;
 
-        var options = new global::Android.Graphics.BitmapFactory.Options { InSampleSize = sample };
+        var options = new global::Android.Graphics.BitmapFactory.Options
+        {
+            InSampleSize = sample,
+            InPreferredConfig = global::Android.Graphics.Bitmap.Config.Rgb565,
+        };
         using var decoded = global::Android.Graphics.BitmapFactory.DecodeFile(coverPath, options);
         if (decoded == null)
-            return;
+            return false;
 
         // Then scale the remainder precisely. InSampleSize can only halve, so it typically leaves
         // the bitmap well above the target edge (a 400×600 cover decodes at full size, sample 1),
@@ -134,7 +159,7 @@ public class HistoryService
         // Write to a temp file first so GetCoverImageSource never observes a half-written image.
         string tempPath = $"{thumbnailPath}.{Guid.NewGuid():N}.tmp";
         using (var stream = File.Create(tempPath))
-            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 82, stream);
+            bitmap.Compress(global::Android.Graphics.Bitmap.CompressFormat.Jpeg!, 78, stream);
 
         File.Move(tempPath, thumbnailPath, overwrite: true);
 
@@ -144,6 +169,8 @@ public class HistoryService
         {
             _coverImageCache[coverPath] = thumbSource;
         }
+
+        return true;
     }
 
     private static string ThumbnailPathFor(string coverPath)

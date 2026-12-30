@@ -15,8 +15,6 @@ public partial class BookmarksPage : ContentPage
 {
     private const string PrefKeyViewMode = "bookmarks_view_mode";
     private const string UntaggedFilterKey = "__untagged__";
-    private const int InitialBatchSize = 40;
-    private const int IncrementalBatchSize = 40;
 
     private string? _filterSiteName;  // Changed to non-readonly to allow dynamic filtering
     private string? _filterTag;       // null = All Tags, UntaggedFilterKey = Untagged, else tag name
@@ -26,6 +24,7 @@ public partial class BookmarksPage : ContentPage
     private string _sortFilter = "latest"; // latest, chapters
     private bool _isCompactView;
     private double _lastWidth = -1;
+    private double _gridCardWidth = 80;
     private double _gridCardHeight = 120;
     private bool _isTagSheetOpen;
     private bool _isGlobalTagManagerMode;
@@ -36,15 +35,14 @@ public partial class BookmarksPage : ContentPage
     private bool _isCardActionSheetOpen;
     private BookmarkItem? _cardActionTarget;
 
-    // CollectionView & incremental rendering state
+    // CollectionView state
     private readonly ObservableCollectionEx<BookmarkDisplayEntry> _displayedEntries = new();
     private List<BookmarkItem> _allFilteredBookmarks = new();
     private List<BookmarkDisplayEntry> _allDisplayEntries = new();
-    private int _loadedEntryCount = 0;
-    private bool _isAppendingBatch = false;
     private long _renderGeneration = 0;
     private long _loadedMutationVersion = -1;
     private bool _hasLoadedOnce = false;
+    private bool _isVisible = false;
     private CancellationTokenSource? _searchDebounceCts;
 
 
@@ -64,7 +62,7 @@ public partial class BookmarksPage : ContentPage
         }
 
         _isCompactView = Preferences.Default.Get(PrefKeyViewMode, false);
-        _gridCardHeight = ComputeGridCardHeight(-1);
+        (_gridCardWidth, _gridCardHeight) = ComputeGridCardSize(-1);
 
         BookmarksListCollectionView.ItemTemplate = new BookmarkListTemplateSelector(
             OnOpenBookmarkRequested,
@@ -78,6 +76,9 @@ public partial class BookmarksPage : ContentPage
             OnLongPressBookmarkRequested,
             OnBookmarkMenuRequested));
 
+        ConfigureCollectionViewRecycler(BookmarksListCollectionView, fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 10);
+        ConfigureCollectionViewRecycler(BookmarksGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);
+
         RefreshToggleViewPill();
         UpdateTagFilterSelectorUI();
         BuildFilterChips();
@@ -86,6 +87,7 @@ public partial class BookmarksPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _isVisible = true;
         MainActivity.Instance?.SetTabBarVisible(false);
         UpdateSheetBottomMargins();
 
@@ -119,14 +121,18 @@ public partial class BookmarksPage : ContentPage
         if (width > 0 && Math.Abs(_lastWidth - width) > 0.5)
         {
             _lastWidth = width;
-            double newHeight = ComputeGridCardHeight(width);
-            if (Math.Abs(newHeight - _gridCardHeight) > 0.5)
+            var (newWidth, newHeight) = ComputeGridCardSize(width);
+            if (Math.Abs(newHeight - _gridCardHeight) > 0.5 || Math.Abs(newWidth - _gridCardWidth) > 0.5)
             {
+                _gridCardWidth = newWidth;
                 _gridCardHeight = newHeight;
                 foreach (var entry in _allDisplayEntries)
                 {
                     if (entry is BookmarkRowEntry row)
+                    {
+                        row.GridCardWidth = newWidth;
                         row.GridCardHeight = newHeight;
+                    }
                 }
             }
         }
@@ -170,6 +176,7 @@ public partial class BookmarksPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _isVisible = false;
 
         var navStack = Navigation?.NavigationStack ?? Shell.Current?.Navigation?.NavigationStack;
         bool isPopped = Navigation == null || !Navigation.NavigationStack.Contains(this);
@@ -642,7 +649,7 @@ public partial class BookmarksPage : ContentPage
         RebuildDisplayEntriesOnly();
     }
 
-    private double ComputeGridCardHeight(double pageWidth)
+    private (double Width, double Height) ComputeGridCardSize(double pageWidth)
     {
         double width = pageWidth > 0 ? pageWidth : _lastWidth;
         if (width <= 0)
@@ -662,7 +669,7 @@ public partial class BookmarksPage : ContentPage
             width = 360;
 
         double cardWidth = width > 48 ? (width - 48) / 4.0 : 80;
-        return Math.Round(cardWidth * 1.5);
+        return (cardWidth, Math.Round(cardWidth * 1.5));
     }
 
     // ── Build list & incremental rendering ────────────────────────────────────
@@ -733,16 +740,12 @@ public partial class BookmarksPage : ContentPage
     private void RebuildDisplayEntriesOnly()
     {
         long gen = ++_renderGeneration;
-        _isAppendingBatch = false;
 
         if (_allFilteredBookmarks.Count == 0)
         {
             _allDisplayEntries.Clear();
             _displayedEntries.Clear();
-            _loadedEntryCount = 0;
 
-            BookmarksListCollectionView.ItemsSource = null;
-            BookmarksGridCollectionView.ItemsSource = null;
             BookmarksListCollectionView.IsVisible = false;
             BookmarksGridCollectionView.IsVisible = false;
             EmptyState.IsVisible = true;
@@ -760,7 +763,7 @@ public partial class BookmarksPage : ContentPage
         }
 
         EmptyState.IsVisible = false;
-        _gridCardHeight = ComputeGridCardHeight(_lastWidth);
+        (_gridCardWidth, _gridCardHeight) = ComputeGridCardSize(_lastWidth);
 
         var entries = new List<BookmarkDisplayEntry>(_allFilteredBookmarks.Count + 8);
         if (_isCompactView)
@@ -790,18 +793,14 @@ public partial class BookmarksPage : ContentPage
 
         _allDisplayEntries = entries;
 
-        int initialCount = Math.Min(InitialBatchSize, _allDisplayEntries.Count);
-        _loadedEntryCount = initialCount;
+        // Bind the entire virtualized list in one Reset notification (no mid-scroll batch inserts),
+        // and lazily bind each CollectionView while keeping hidden views bound so warmed
+        // RecycledViewPools survive List <-> Grid toggles.
+        _displayedEntries.Reset(_allDisplayEntries);
 
-        // Bind only the active CollectionView to avoid unnecessary off-screen adapter work
         if (_isCompactView)
         {
             BookmarksListCollectionView.IsVisible = false;
-            BookmarksListCollectionView.ItemsSource = null;
-
-            _displayedEntries.Clear();
-            _displayedEntries.AddRange(_allDisplayEntries.Take(initialCount));
-
             if (!ReferenceEquals(BookmarksGridCollectionView.ItemsSource, _displayedEntries))
                 BookmarksGridCollectionView.ItemsSource = _displayedEntries;
             BookmarksGridCollectionView.IsVisible = true;
@@ -809,11 +808,6 @@ public partial class BookmarksPage : ContentPage
         else
         {
             BookmarksGridCollectionView.IsVisible = false;
-            BookmarksGridCollectionView.ItemsSource = null;
-
-            _displayedEntries.Clear();
-            _displayedEntries.AddRange(_allDisplayEntries.Take(initialCount));
-
             if (!ReferenceEquals(BookmarksListCollectionView.ItemsSource, _displayedEntries))
                 BookmarksListCollectionView.ItemsSource = _displayedEntries;
             BookmarksListCollectionView.IsVisible = true;
@@ -821,6 +815,83 @@ public partial class BookmarksPage : ContentPage
 
         UpdateSelectionCount();
     }
+
+    private void ConfigureCollectionViewRecycler(
+        CollectionView collectionView,
+        bool fixedItemSize,
+        int itemCacheSize,
+        int maxPoolPerType,
+        int prewarmPoolCount = 0)
+    {
+        collectionView.HandlerChanged += (_, _) =>
+        {
+#if ANDROID
+            if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+            {
+                rv.SetItemAnimator(null);
+                rv.HasFixedSize = fixedItemSize;
+                rv.SetItemViewCacheSize(itemCacheSize);
+
+                var configuredTypes = new HashSet<int>();
+                var prewarmedTypes = new HashSet<int>();
+                var pool = rv.GetRecycledViewPool();
+                rv.ChildViewAttachedToWindow += (_, args) =>
+                {
+                    if (pool == null) return;
+                    var vh = rv.GetChildViewHolder(args.View);
+                    if (vh == null) return;
+
+                    int viewType = vh.ItemViewType;
+                    if (configuredTypes.Add(viewType))
+                        pool.SetMaxRecycledViews(viewType, maxPoolPerType);
+
+                    if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
+                        _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
+                };
+            }
+#endif
+        };
+    }
+
+#if ANDROID
+    private async Task PrewarmRecyclerPoolAsync(
+        AndroidX.RecyclerView.Widget.RecyclerView rv,
+        AndroidX.RecyclerView.Widget.RecyclerView.RecycledViewPool pool,
+        int viewType,
+        int targetCount)
+    {
+        try
+        {
+            await Task.Delay(120);
+
+            int batch = 0;
+            while (_isVisible && _isCompactView && rv.IsAttachedToWindow)
+            {
+                var adapter = rv.GetAdapter();
+                if (adapter == null || adapter.ItemCount <= 8)
+                    break;
+
+                if (pool.GetRecycledViewCount(viewType) >= targetCount)
+                    break;
+
+                if (adapter.CreateViewHolder(rv, viewType) is not AndroidX.RecyclerView.Widget.RecyclerView.ViewHolder vh)
+                    break;
+
+                pool.PutRecycledView(vh);
+
+                if (++batch >= 2)
+                {
+                    batch = 0;
+                    await Task.Delay(16);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] PrewarmRecyclerPoolAsync error: {ex.Message}");
+        }
+    }
+#endif
 
     private BookmarkRowEntry CreateRowEntry(BookmarkItem bookmark)
     {
@@ -830,42 +901,8 @@ public partial class BookmarksPage : ContentPage
             FormatDate(bookmark.BookmarkedAt),
             _selectMode,
             _selectMode && _selectedUrls.Contains(bookmark.Url),
-            _gridCardHeight);
-    }
-
-    private void OnRemainingItemsThresholdReached(object? sender, EventArgs e)
-    {
-        if (_isAppendingBatch || _loadedEntryCount >= _allDisplayEntries.Count)
-            return;
-
-        _isAppendingBatch = true;
-        long gen = _renderGeneration;
-
-        try
-        {
-            if (gen != _renderGeneration)
-                return;
-
-            int remaining = _allDisplayEntries.Count - _loadedEntryCount;
-            int toAdd = Math.Min(IncrementalBatchSize, remaining);
-            if (toAdd <= 0)
-                return;
-
-            int start = _loadedEntryCount;
-            for (int i = 0; i < toAdd; i++)
-            {
-                _displayedEntries.Add(_allDisplayEntries[start + i]);
-            }
-            _loadedEntryCount += toAdd;
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] OnRemainingItemsThresholdReached error: {ex.Message}");
-        }
-        finally
-        {
-            _isAppendingBatch = false;
-        }
+            _gridCardHeight,
+            _gridCardWidth);
     }
 
     private async void OnOpenBookmarkRequested(BookmarkItem bookmark)
@@ -995,76 +1032,64 @@ public partial class BookmarksPage : ContentPage
         if (string.IsNullOrWhiteSpace(coverUrl) ||
             !Uri.TryCreate(coverUrl, UriKind.Absolute, out var uri))
         {
-            targetImg.IsVisible = false;
-            if (placeholderView != null) placeholderView.IsVisible = true;
+            targetImg.Opacity = 0;
+            if (placeholderView != null) placeholderView.Opacity = 1;
             return;
         }
 
-        // Check shared bounded LRU memory cache first
-        var cached = CoverImageCacheService.GetCachedBytes(coverUrl);
-        if (cached != null)
+        // Fast O(1) file-backed thumbnail hit so Android Glide reuses cached Bitmaps across recycles.
+        var cachedThumb = CoverImageCacheService.GetCachedThumbnailImage(coverUrl);
+        if (cachedThumb != null)
         {
             if (isStillValid == null || isStillValid())
             {
-                targetImg.Source = ImageSource.FromStream(() => new MemoryStream(cached));
-                targetImg.IsVisible = true;
-                if (placeholderView != null) placeholderView.IsVisible = false;
+                if (!ReferenceEquals(targetImg.Source, cachedThumb))
+                    targetImg.Source = cachedThumb;
+                targetImg.Opacity = 1;
+                if (placeholderView != null) placeholderView.Opacity = 0;
             }
             return;
         }
 
-        // Show placeholder while loading
-        targetImg.IsVisible = false;
-        if (placeholderView != null) placeholderView.IsVisible = true;
+        targetImg.Opacity = 0;
+        if (placeholderView != null) placeholderView.Opacity = 1;
 
         _ = Task.Run(async () =>
         {
-            if (cancellationToken.IsCancellationRequested)
-                return;
-
-            // Check disk cache before hitting the network
-            var diskBytes = TryLoadFromDiskCache(coverUrl);
-            if (diskBytes != null)
-            {
-                var downsampledDisk = CoverImageCacheService.DownsampleBytes(diskBytes);
-                CoverImageCacheService.CacheBytes(coverUrl, downsampledDisk);
-
-                MainThread.BeginInvokeOnMainThread(() =>
-                {
-                    if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
-                        return;
-                    targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampledDisk));
-                    targetImg.IsVisible = true;
-                    if (placeholderView != null) placeholderView.IsVisible = false;
-                });
-                return;
-            }
-
             try
             {
-                // Set Referer to the page origin so CDN hotlink checks pass.
-                // For noveldex CDN (media.noveldex.io), referer must be https://noveldex.io/
+                // Brief yield lets fast fling scrolls cancel off-screen cards before claiming a
+                // disk/network/decode slot.
+                await Task.Delay(20, cancellationToken);
+
+                // Seed the shared memory cache from any legacy disk-cached cover before fetching.
+                if (CoverImageCacheService.GetCachedBytes(coverUrl) == null)
+                {
+                    var diskBytes = TryLoadFromDiskCache(coverUrl);
+                    if (diskBytes != null && diskBytes.Length > 0)
+                        CoverImageCacheService.CacheBytes(coverUrl, diskBytes);
+                }
+
                 string referer = (siteName?.Contains("noveldex", StringComparison.OrdinalIgnoreCase) == true ||
                                   uri.Host.Contains("noveldex", StringComparison.OrdinalIgnoreCase))
                     ? "https://noveldex.io/"
                     : $"{uri.Scheme}://{uri.Host}/";
 
-                var data = await CoverImageCacheService.FetchBytesAsync(uri, referer, cancellationToken);
-                if (data != null && data.Length > 0)
-                {
-                    var downsampled = CoverImageCacheService.DownsampleBytes(data);
-                    CoverImageCacheService.CacheBytes(coverUrl, downsampled);
-                    SaveToDiskCache(coverUrl, downsampled);
+                var thumbSource = await CoverImageCacheService.GetOrFetchThumbnailImageAsync(
+                    coverUrl, referer, cancellationToken);
+                if (thumbSource == null || cancellationToken.IsCancellationRequested)
+                    return;
 
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
-                            return;
-                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
-                        targetImg.IsVisible = true;
-                        if (placeholderView != null) placeholderView.IsVisible = false;
-                    });
-                }
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (cancellationToken.IsCancellationRequested || (isStillValid != null && !isStillValid()))
+                        return;
+
+                    if (!ReferenceEquals(targetImg.Source, thumbSource))
+                        targetImg.Source = thumbSource;
+                    targetImg.Opacity = 1;
+                    if (placeholderView != null) placeholderView.Opacity = 0;
+                });
             }
             catch (OperationCanceledException)
             {
@@ -1114,23 +1139,6 @@ public partial class BookmarksPage : ContentPage
             System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Disk cache read failed for {coverUrl}: {ex.Message}");
         }
         return null;
-    }
-
-    /// <summary>Writes cover bytes to disk atomically (write-then-move).</summary>
-    private static void SaveToDiskCache(string coverUrl, byte[] data)
-    {
-        try
-        {
-            var path = GetCoverCacheFilePath(coverUrl);
-            Directory.CreateDirectory(Path.Combine(FileSystem.AppDataDirectory, "covers"));
-            var tmp = path + ".tmp";
-            File.WriteAllBytes(tmp, data);
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[BookmarksPage] Disk cache write failed for {coverUrl}: {ex.Message}");
-        }
     }
 
     /// <summary>Deletes all files in the cover disk cache directory.</summary>
