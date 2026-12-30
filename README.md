@@ -28,9 +28,8 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 ## Supported Sites
 
-Shuka is **not affiliated with** these sources and **does not have any affiliation with the content providers available**. All content is the property of its respective owners and is accessed for personal, non-commercial use only.
-
 See [Supported_Sites.md](Supported_Sites.md) for the full list of supported sites.
+
 
 ## Translation Engine
 
