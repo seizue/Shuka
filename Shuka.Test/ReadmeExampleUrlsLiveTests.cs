@@ -31,6 +31,7 @@ public class ReadmeExampleUrlsLiveTests
         yield return new object[] { "ishuku.net", "https://ishuku.net/books/jE2atSUSMoWh" };
         yield return new object[] { "jpxs123.com", "https://jpxs123.com/cyjk/11624.html" };
         yield return new object[] { "m.fushuw.org", "https://m.fushuw.org/xiandaidushi/32144.html" };
+        yield return new object[] { "noveldex.io", "https://noveldex.io/series/novel/just-a-moment-like-this" };
         yield return new object[] { "quanben.io", "https://www.quanben.io/n/aoshidanshen/list.html" };
         yield return new object[] { "shubaow.net", "https://www.shubaow.net/book/1669.html" };
         yield return new object[] { "sto9.com", "https://sto9.com/book/12058.html" };

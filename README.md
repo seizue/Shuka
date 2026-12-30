@@ -21,32 +21,16 @@ A cross-platform web novel downloader and machine translation (MTL) tool that co
 
 ## Features
 
-- **Multiple translation engines** — free scrapers, BYOK (your own API key), or a fully offline local AI model. See [Translation Engine](#translation-engine).
+- **Multiple translation engines** — free scrapers, BYOK (your own API key), or a fully offline local AI model; pick any engine and Shuka translates the novel straight into an `.epub`. See [Translation Engine](#translation-engine).
 - **Automatic failover** — if an engine hits rate limits mid-download, Shuka silently switches to a backup so large novels never stall.
 - **13+ novel sites** — paste a URL and Shuka handles the rest; resume interrupted downloads chapter-by-chapter.
+- **Rebuild EPUB covers** — replace an existing `.epub`'s cover with an image from a URL, a local file, or Shuka's generated default, without re-downloading the novel.
 
 ## Supported Sites
 
-These are the sources currently supported by Shuka.
+Shuka is **not affiliated with** these sources and **does not have any affiliation with the content providers available**. All content is the property of its respective owners and is accessed for personal, non-commercial use only.
 
-| Site | Example URL |
-|------|------------|
-| [52shuku.net](https://www.52shuku.net) | `https://www.52shuku.net/bl/09_b/bkd7d.html` |
-| [69shuba.com](https://www.69shuba.com/) | `https://www.69shuba.com/book/90417.htm` |
-| [biquge.tw](https://www.biquge.tw/) | `https://www.biquge.tw/book/9002.html` |
-| [czbooks.net](https://czbooks.net) | `https://czbooks.net/n/clgajm` |
-| [danmei.com](https://m.danmei.com) | `https://m.danmei.com/book/3000001002` |
-| [dmxs.org](https://www.dmxs.org) | `https://www.dmxs.org/gdjk/22982.html` |
-| [ishuku.net](https://ishuku.net) | `https://ishuku.net/books/jE2atSUSMoWh` |
-| [jpxs123.com](https://jpxs123.com) | `https://jpxs123.com/cyjk/11624.html` |
-| [m.fushuw.org](https://m.fushuw.org) | `https://m.fushuw.org/xiandaidushi/32144.html` |
-| [quanben.io](https://www.quanben.io) | `https://www.quanben.io/n/aoshidanshen/list.html` |
-| [shubaow.net](https://www.shubaow.net/) | `https://www.shubaow.net/book/1669.html` |
-| [sto9.com](https://sto9.com) | `https://sto9.com/book/12058.html` |
-| [uukanshu.cc](https://uukanshu.cc) | `https://uukanshu.cc/book/27853/` |
-| [xbanxia.cc](https://www.xbanxia.cc/) | `https://www.xbanxia.cc/books/108684.html` |
-| [yamibo.com](https://www.yamibo.com/novel/list) | `https://www.yamibo.com/novel/267137` |
-| [Zhenhun Xiaoshuo](https://www.zhenhunxiaoshuo.com/) | `https://www.zhenhunxiaoshuo.com/linshilanggu/` |
+See [Supported_Sites.md](Supported_Sites.md) for the full list of supported sites.
 
 > [!TIP]
 >**Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI as an unlimited fallback engine, and writes each chapter to disk as it completes so progress is never lost on interruption. 
