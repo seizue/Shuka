@@ -79,6 +79,8 @@
             <x:String x:Key="IconFolder">&#xE2C8;</x:String>
             <!-- translate -->
             <x:String x:Key="IconTranslate">&#xE8E2;</x:String>
+            <!-- category (misc) -->
+            <x:String x:Key="IconMisc">&#xE574;</x:String>
             <!-- check (simple tick) -->
             <x:String x:Key="IconTick">&#xE876;</x:String>
             <!-- arrow_back -->

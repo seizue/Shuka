@@ -32,6 +32,7 @@ public partial class SettingsPage : ContentPage
         _isInitializingJjwxcToggle = true;
         JjwxcBrowseSwitch.IsToggled = DiscoverSourcesController.IsJjwxcEnabled;
         _isInitializingJjwxcToggle = false;
+        SyncMiscSummary();
         _selectedEngine = TranslationSettings.Engine;
         RefreshRadios(App.CurrentTheme);
         RefreshDownloadPath();
@@ -49,6 +50,7 @@ public partial class SettingsPage : ContentPage
         ["Translation"] = (TranslationCard, TranslationContent, TranslationCategoryChevron),
         ["Bookmarks"]   = (BookmarksCard,   BookmarksContent,   BookmarksCategoryChevron),
         ["Backup"]      = (BackupCard,      BackupContent,      BackupCategoryChevron),
+        ["Misc"]        = (MiscCard,        MiscContent,        MiscCategoryChevron),
         ["Update"]      = (UpdateCard,      UpdateContent,      UpdateCategoryChevron),
         ["Support"]     = (SupportCard,     SupportContent,     SupportCategoryChevron),
     };
@@ -539,16 +541,13 @@ public partial class SettingsPage : ContentPage
             $"Download location reset to default:\n{OutputDirectoryService.GetOutputDirectory()}", "OK");
     }
 
-    // ── Browser ───────────────────────────────────────────────────────────────
+    // ── Misc ──────────────────────────────────────────────────────────────────
 
     private void OnAdBlockerToggled(object sender, ToggledEventArgs e)
     {
         AdBlockerService.Instance.IsEnabled = e.Value;
-        
-        string message = e.Value 
-            ? "Ad blocker enabled. Ads and trackers will be blocked in the WebView browser."
-            : "Ad blocker disabled. Ads and trackers will load normally.";
-        
+        SyncMiscSummary();
+
         System.Diagnostics.Debug.WriteLine($"[Settings] Ad blocker: {(e.Value ? "enabled" : "disabled")}");
     }
 
@@ -557,6 +556,14 @@ public partial class SettingsPage : ContentPage
         if (_isInitializingJjwxcToggle) return;
         DiscoverSourcesController.IsJjwxcEnabled = e.Value;
         MainPage.Instance?.RefreshDiscoverSourcesState();
+        SyncMiscSummary();
+    }
+
+    private void SyncMiscSummary()
+    {
+        string adBlocker = AdBlockerService.Instance.IsEnabled ? "Ad blocker on" : "Ad blocker off";
+        string jjwxc = DiscoverSourcesController.IsJjwxcEnabled ? "JJWXC on" : "JJWXC off";
+        MiscSummaryLabel.Text = $"{adBlocker} · {jjwxc}";
     }
 
     // ── Update ────────────────────────────────────────────────────────────────

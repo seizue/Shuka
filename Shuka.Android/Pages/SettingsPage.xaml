@@ -555,86 +555,6 @@
                     </VerticalStackLayout>
                 </Border>
 
-                <!-- ── AD BLOCKER (direct toggle) ──────────── -->
-                <Border BackgroundColor="{DynamicResource BgCard}"
-                        Stroke="{DynamicResource Stroke}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 20"
-                        Padding="0">
-                    <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
-                        <Border Grid.Column="0"
-                                BackgroundColor="{DynamicResource AccentContainer}"
-                                StrokeThickness="0"
-                                StrokeShape="RoundRectangle 12"
-                                WidthRequest="40" HeightRequest="40"
-                                VerticalOptions="Center"
-                                Margin="0,0,14,0">
-                            <Label Text="&#xE14B;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="20"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
-                        </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                            <Label Text="Ad Blocker"
-                                   FontSize="15"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label Text="Block ads and trackers in WebView"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Switch x:Name="AdBlockerSwitch"
-                                Grid.Column="2"
-                                IsToggled="True"
-                                OnColor="{DynamicResource AccentLight}"
-                                ThumbColor="White"
-                                VerticalOptions="Center"
-                                Toggled="OnAdBlockerToggled" />
-                    </Grid>
-                </Border>
-
-                <!-- ── JJWXC DISCOVER (direct toggle) ──────── -->
-                <Border BackgroundColor="{DynamicResource BgCard}"
-                        Stroke="{DynamicResource Stroke}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 20"
-                        Padding="0">
-                    <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
-                        <Border Grid.Column="0"
-                                BackgroundColor="{DynamicResource AccentContainer}"
-                                StrokeThickness="0"
-                                StrokeShape="RoundRectangle 12"
-                                WidthRequest="40" HeightRequest="40"
-                                VerticalOptions="Center"
-                                Margin="0,0,14,0">
-                            <Label Text="&#xE894;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="20"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
-                        </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                            <Label Text="JJWXC (jjwxc.net)"
-                                   FontSize="15"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label Text="Show JJWXC in Discover pinned &amp; source search"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Switch x:Name="JjwxcBrowseSwitch"
-                                Grid.Column="2"
-                                IsToggled="False"
-                                OnColor="{DynamicResource AccentLight}"
-                                ThumbColor="White"
-                                VerticalOptions="Center"
-                                Toggled="OnJjwxcBrowseToggled" />
-                    </Grid>
-                </Border>
-
                 <!-- ── TRANSLATION ─────────────────────────── -->
                 <Border x:Name="TranslationCard"
                         BackgroundColor="{DynamicResource BgCard}"
@@ -1568,6 +1488,134 @@
 
                         </VerticalStackLayout>
 
+                    </VerticalStackLayout>
+                </Border>
+
+                <!-- ── MISC (collapsible group) ────────────── -->
+                <Border x:Name="MiscCard"
+                        BackgroundColor="{DynamicResource BgCard}"
+                        Stroke="{DynamicResource Stroke}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 20"
+                        Padding="0">
+                    <VerticalStackLayout>
+
+                        <Grid ClassId="Misc"
+                              ColumnDefinitions="Auto,*,Auto"
+                              Padding="16,14"
+                              BackgroundColor="Transparent">
+                            <Border Grid.Column="0"
+                                    BackgroundColor="{DynamicResource AccentContainer}"
+                                    StrokeThickness="0"
+                                    StrokeShape="RoundRectangle 12"
+                                    WidthRequest="40" HeightRequest="40"
+                                    VerticalOptions="Center"
+                                    Margin="0,0,14,0">
+                                <Label Text="{DynamicResource IconMisc}"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label Text="Misc"
+                                       FontSize="15"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label x:Name="MiscSummaryLabel"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
+                            </VerticalStackLayout>
+                            <Label x:Name="MiscCategoryChevron"
+                                   Grid.Column="2"
+                                   Text="&#xE313;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="22"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnCategoryTapped" />
+                            </Grid.GestureRecognizers>
+                        </Grid>
+
+                        <VerticalStackLayout x:Name="MiscContent" IsVisible="False">
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- Ad Blocker -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource AccentContainer}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE14B;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Ad Blocker"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Block ads and trackers in WebView"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="AdBlockerSwitch"
+                                        Grid.Column="2"
+                                        IsToggled="True"
+                                        OnColor="{DynamicResource AccentLight}"
+                                        ThumbColor="White"
+                                        VerticalOptions="Center"
+                                        Toggled="OnAdBlockerToggled" />
+                            </Grid>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="16,0" />
+
+                            <!-- JJWXC -->
+                            <Grid ColumnDefinitions="Auto,*,Auto" Padding="16,14">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource AccentContainer}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        WidthRequest="40" HeightRequest="40"
+                                        VerticalOptions="Center"
+                                        Margin="0,0,14,0">
+                                    <Label Text="&#xE894;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="JJWXC (jjwxc.net)"
+                                           FontSize="15"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label Text="Show JJWXC in Discover pinned &amp; source search"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="JjwxcBrowseSwitch"
+                                        Grid.Column="2"
+                                        IsToggled="False"
+                                        OnColor="{DynamicResource AccentLight}"
+                                        ThumbColor="White"
+                                        VerticalOptions="Center"
+                                        Toggled="OnJjwxcBrowseToggled" />
+                            </Grid>
+
+                        </VerticalStackLayout>
                     </VerticalStackLayout>
                 </Border>
 
