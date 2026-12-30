@@ -198,17 +198,25 @@ internal sealed class DiscoverSearchController
         SetChipActive(_page.UiChipSelected, _currentScope == DiscoverSearchScope.SelectedSource);
         SetChipActive(_page.UiChipPinned, _currentScope == DiscoverSearchScope.PinnedSources);
 
+        var selectedSources = _sourcesController.SelectedSources;
         var selectedSource = _sourcesController.SelectedSource;
-        _page.UiChipSelectedLabel.Text = selectedSource != null
-            ? $"Selected: {selectedSource.SiteName}"
-            : "Selected Source";
+        _page.UiChipSelectedLabel.Text = selectedSources.Count switch
+        {
+            0 => "Selected Source",
+            1 => $"Selected: {selectedSource!.SiteName}",
+            _ => $"Selected: {selectedSources.Count} sources",
+        };
 
         _page.UiGlobalSearchEntry.Placeholder = _currentScope switch
         {
             DiscoverSearchScope.Global => "Search all sources...",
-            DiscoverSearchScope.SelectedSource when selectedSource is JjwxcBrowse =>
+            DiscoverSearchScope.SelectedSource when selectedSources.Count == 1 && selectedSource is JjwxcBrowse =>
                 "Search JJWXC 主攻 (title, author, tags)...",
-            DiscoverSearchScope.SelectedSource => $"Search {selectedSource?.SiteName ?? "selected source"}...",
+            DiscoverSearchScope.SelectedSource when selectedSources.Count == 1 =>
+                $"Search {selectedSource?.SiteName ?? "selected source"}...",
+            DiscoverSearchScope.SelectedSource when selectedSources.Count > 1 =>
+                $"Search {selectedSources.Count} selected sources...",
+            DiscoverSearchScope.SelectedSource => "Search selected sources...",
             DiscoverSearchScope.PinnedSources => "Search pinned sources...",
             _ => "Search..."
         };
@@ -232,6 +240,7 @@ internal sealed class DiscoverSearchController
     {
         if (!isLoadMore &&
             _currentScope == DiscoverSearchScope.SelectedSource &&
+            _sourcesController.SelectedSources.Count == 1 &&
             _sourcesController.SelectedSource is JjwxcBrowse &&
             DiscoverSourcesController.IsJjwxcEnabled)
         {
@@ -282,7 +291,7 @@ internal sealed class DiscoverSearchController
                     : "Searching sources...";
             }
 
-            var sourcesToSearch = ResolveSourcesToSearch(effectiveScope);
+            var sourcesToSearch = ResolveSourcesToSearch(effectiveScope, excludeJjwxc: cameFromJjwxc);
             if (sourcesToSearch.Count == 0)
             {
                 MainThread.BeginInvokeOnMainThread(() =>
@@ -310,11 +319,13 @@ internal sealed class DiscoverSearchController
                     _page.UiSearchProgressList.Children.Add(BuildProgressRow(source));
             }
 
-            var selectedSource = _sourcesController.SelectedSource;
+            string? cacheKeySources = effectiveScope == DiscoverSearchScope.SelectedSource
+                ? string.Join("|", sourcesToSearch.Select(s => s.SiteName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
+                : null;
             var cacheKey = new GlobalSearchService.SearchCacheKey(
                 query.Trim().ToLowerInvariant(),
                 effectiveScope,
-                effectiveScope == DiscoverSearchScope.SelectedSource ? selectedSource?.SiteName : null,
+                cacheKeySources,
                 _currentPage);
 
             List<SourceSearchResult> results;
@@ -346,9 +357,11 @@ internal sealed class DiscoverSearchController
             var successful = results.Where(r => r.IsSuccess).ToList();
             var failed = results.Where(r => !r.IsSuccess).ToList();
 
+            bool isSingleSelectedSource = effectiveScope == DiscoverSearchScope.SelectedSource && sourcesToSearch.Count == 1;
+
             if (!cacheHit)
             {
-                if (effectiveScope == DiscoverSearchScope.SelectedSource)
+                if (isSingleSelectedSource)
                 {
                     var sr = successful.FirstOrDefault();
                     if (sr != null)
@@ -362,7 +375,7 @@ internal sealed class DiscoverSearchController
                 _searchService.CacheResults(cacheKey, results, merged);
             }
 
-            if (effectiveScope == DiscoverSearchScope.SelectedSource)
+            if (isSingleSelectedSource)
             {
                 var sr = successful.FirstOrDefault();
                 _hasMore = sr != null && sr.Results.HasNextPage;
@@ -379,12 +392,17 @@ internal sealed class DiscoverSearchController
                 if (!isLoadMore)
                 {
                     _loadedMirrorPairs.Clear();
-                    if (effectiveScope == DiscoverSearchScope.SelectedSource)
+                    if (isSingleSelectedSource)
                     {
-                        var sourceName = selectedSource?.SiteName ?? "Selected Source";
+                        var sourceName = sourcesToSearch[0].SiteName;
                         _page.UiSearchResultsLabel.Text = merged.Count == 0 && failed.Count == 0
                             ? $"No results for \"{query}\" on {sourceName}"
                             : $"Found {GlobalSearchService.FormatCount(merged.Count)} from {sourceName}";
+                    }
+                    else if (effectiveScope == DiscoverSearchScope.SelectedSource)
+                    {
+                        _page.UiSearchResultsLabel.Text =
+                            $"Searched {sourcesToSearch.Count} selected sources · Found {GlobalSearchService.FormatCount(merged.Count)}";
                     }
                     else
                     {
@@ -583,12 +601,15 @@ internal sealed class DiscoverSearchController
     }
 
     private DiscoverSearchScope GetMirrorTargetScope() =>
-        _currentScope == DiscoverSearchScope.SelectedSource && _sourcesController.SelectedSource is JjwxcBrowse
+        _currentScope == DiscoverSearchScope.SelectedSource &&
+        _sourcesController.SelectedSources.All(s => s is JjwxcBrowse)
             ? DiscoverSearchScope.Global
             : _currentScope;
 
     private string GetScopeTargetLabel() => GetMirrorTargetScope() switch
     {
+        DiscoverSearchScope.SelectedSource when _sourcesController.SelectedSources.Count > 1 =>
+            $"{_sourcesController.SelectedSources.Count} Selected",
         DiscoverSearchScope.SelectedSource => _sourcesController.SelectedSource?.SiteName ?? "Selected Source",
         DiscoverSearchScope.PinnedSources => "Pinned Only",
         _ => "Global",
@@ -607,7 +628,7 @@ internal sealed class DiscoverSearchController
     private Task SearchMirrorFromJjwxcAsync(string query)
         => ExecuteSourceSearchAsync(query, isLoadMore: false, cameFromJjwxc: true, scopeOverride: GetMirrorTargetScope());
 
-    private List<IBrowsableAdapter> ResolveSourcesToSearch(DiscoverSearchScope scope)
+    private List<IBrowsableAdapter> ResolveSourcesToSearch(DiscoverSearchScope scope, bool excludeJjwxc = false)
     {
         if (scope == DiscoverSearchScope.Global)
             return DiscoverService.Sources.Where(s => s is not JjwxcBrowse).ToList();
@@ -618,11 +639,12 @@ internal sealed class DiscoverSearchController
             return DiscoverService.Sources.Where(s => s is not JjwxcBrowse && pins.Contains(s.SiteName)).ToList();
         }
 
-        if (scope == DiscoverSearchScope.SelectedSource &&
-            _sourcesController.SelectedSource != null &&
-            _sourcesController.SelectedSource is not JjwxcBrowse)
+        if (scope == DiscoverSearchScope.SelectedSource)
         {
-            return new List<IBrowsableAdapter> { _sourcesController.SelectedSource };
+            return _sourcesController.SelectedSources
+                .Where(DiscoverSourcesController.IsSourceEnabled)
+                .Where(s => !excludeJjwxc || s is not JjwxcBrowse)
+                .ToList();
         }
 
         return new List<IBrowsableAdapter>();

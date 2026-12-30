@@ -810,14 +810,36 @@
                     TranslationY="400">
                 <VerticalStackLayout Spacing="16">
                     <!-- Header -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <Label Grid.Column="0"
-                               Text="Select Search Source"
-                               FontSize="18"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}"
-                               VerticalOptions="Center" />
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                            <Label Text="Select Search Sources"
+                                   FontSize="18"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="SourceSelectSubtitleLabel"
+                                   Text="Tap to toggle one or more sources"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
                         <Border Grid.Column="1"
+                                x:Name="SourceSelectAllBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10"
+                                Padding="10,6"
+                                VerticalOptions="Center">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSourceSelectAllTapped" />
+                            </Border.GestureRecognizers>
+                            <Label x:Name="SourceSelectAllLabel"
+                                   Text="Select All"
+                                   FontSize="11"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                        </Border>
+                        <Border Grid.Column="2"
                                 BackgroundColor="Transparent"
                                 StrokeThickness="0"
                                 WidthRequest="36"
@@ -836,9 +858,47 @@
                     </Grid>
                     
                     <!-- Scrollable source options -->
-                    <ScrollView MaximumHeightRequest="400">
+                    <ScrollView MaximumHeightRequest="360">
                         <VerticalStackLayout x:Name="SourceSelectOptionsContainer" Spacing="10" />
                     </ScrollView>
+
+                    <!-- Footer Actions -->
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <Border Grid.Column="0"
+                                x:Name="SourceSelectClearBtn"
+                                BackgroundColor="{DynamicResource BgInput}"
+                                Stroke="{DynamicResource Stroke}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="16,12">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSourceSelectClearTapped" />
+                            </Border.GestureRecognizers>
+                            <Label Text="Clear"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextSecondary}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                        </Border>
+                        <Border Grid.Column="1"
+                                x:Name="SourceSelectApplyBtn"
+                                BackgroundColor="{DynamicResource Accent}"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 12"
+                                Padding="16,12">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnSourceSelectApplyTapped" />
+                            </Border.GestureRecognizers>
+                            <Label x:Name="SourceSelectApplyLabel"
+                                   Text="Apply"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextOnAccent}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                        </Border>
+                    </Grid>
                 </VerticalStackLayout>
             </Border>
         </Grid>

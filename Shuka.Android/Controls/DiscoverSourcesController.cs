@@ -14,12 +14,18 @@ internal sealed class DiscoverSourcesController
 {
     private const string PrefKeyPins = "discover_pinned_sources";
     private const string PrefKeyLastSelectedSource = "discover_last_selected_source";
+    private const string PrefKeyLastSelectedSources = "discover_last_selected_sources";
     public const string PrefKeyJjwxcEnabled = "discover_jjwxc_enabled";
 
     private readonly MainPage _page;
-    private IBrowsableAdapter? _selectedSource;
+    private readonly List<IBrowsableAdapter> _selectedSources = new();
+    private readonly HashSet<string> _pendingSelection = new(StringComparer.Ordinal);
+    private readonly List<Action> _modalRowRefreshers = new();
+    private Action? _pendingOnSourceSelected;
+    private int _modalEnabledSourceCount;
 
-    public IBrowsableAdapter? SelectedSource => _selectedSource;
+    public IReadOnlyList<IBrowsableAdapter> SelectedSources => _selectedSources;
+    public IBrowsableAdapter? SelectedSource => _selectedSources.FirstOrDefault();
 
     public static bool IsJjwxcEnabled
     {
@@ -38,12 +44,37 @@ internal sealed class DiscoverSourcesController
 
     public void EnsureValidSelectedSource()
     {
-        string lastSelected = Preferences.Default.Get(PrefKeyLastSelectedSource, "");
+        string rawMulti = Preferences.Default.Get(PrefKeyLastSelectedSources, "");
+        var savedNames = string.IsNullOrWhiteSpace(rawMulti)
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : rawMulti.Split('|', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+
+        if (savedNames.Count == 0)
+        {
+            string legacySingle = Preferences.Default.Get(PrefKeyLastSelectedSource, "");
+            if (!string.IsNullOrWhiteSpace(legacySingle))
+                savedNames.Add(legacySingle);
+        }
+
         var enabled = DiscoverService.Sources.Where(IsSourceEnabled).ToList();
-        _selectedSource = enabled.FirstOrDefault(s => s.SiteName == lastSelected)
-                          ?? enabled.FirstOrDefault(s => s is not JjwxcBrowse)
-                          ?? enabled.FirstOrDefault();
+        _selectedSources.Clear();
+        _selectedSources.AddRange(enabled.Where(s => savedNames.Contains(s.SiteName)));
+
+        if (_selectedSources.Count == 0)
+        {
+            var fallback = enabled.FirstOrDefault(s => s is not JjwxcBrowse)
+                           ?? enabled.FirstOrDefault();
+            if (fallback != null)
+                _selectedSources.Add(fallback);
+        }
     }
+
+    public string GetSelectedChipSummary() => _selectedSources.Count switch
+    {
+        0 => "Selected",
+        1 => _selectedSources[0].SiteName,
+        _ => $"{_selectedSources.Count} sources",
+    };
 
     public List<string> LoadPins()
     {
@@ -386,15 +417,25 @@ internal sealed class DiscoverSourcesController
     public async Task OpenSourceSelectModalAsync(Action onSourceSelected)
     {
         _page.UiSourceSelectOptionsContainer.Children.Clear();
+        _modalRowRefreshers.Clear();
+        _pendingSelection.Clear();
+        foreach (var s in _selectedSources)
+            _pendingSelection.Add(s.SiteName);
+        _pendingOnSourceSelected = onSourceSelected;
 
-        foreach (var source in DiscoverService.Sources
+        var enabledSources = DiscoverService.Sources
             .Where(IsSourceEnabled)
-            .OrderByDescending(s => s is JjwxcBrowse))
+            .OrderByDescending(s => s is JjwxcBrowse)
+            .ToList();
+        _modalEnabledSourceCount = enabledSources.Count;
+
+        foreach (var source in enabledSources)
         {
-            bool isSelected = _selectedSource != null && _selectedSource.SiteName == source.SiteName;
             _page.UiSourceSelectOptionsContainer.Children.Add(
-                BuildSourceOptionRow(source, isSelected, onSourceSelected));
+                BuildSourceOptionRow(source));
         }
+
+        UpdateSourceSelectModalFooterUi();
 
         double bottomInset = 32;
 #if ANDROID
@@ -418,9 +459,82 @@ internal sealed class DiscoverSourcesController
             _page.UiSourceSelectModal.FadeToAsync(0, 200, Easing.CubicIn),
             _page.UiSourceSelectBottomSheet.TranslateToAsync(0, 400, 200, Easing.CubicIn));
         _page.UiSourceSelectModal.IsVisible = false;
+        _modalRowRefreshers.Clear();
+        _pendingOnSourceSelected = null;
     }
 
-    private View BuildSourceOptionRow(IBrowsableAdapter source, bool isSelected, Action onSourceSelected)
+    public void SelectAllPendingSources()
+    {
+        var enabled = DiscoverService.Sources.Where(IsSourceEnabled).ToList();
+        if (_pendingSelection.Count >= enabled.Count && enabled.Count > 0)
+        {
+            _pendingSelection.Clear();
+        }
+        else
+        {
+            foreach (var source in enabled)
+                _pendingSelection.Add(source.SiteName);
+        }
+
+        RefreshAllModalRows();
+        UpdateSourceSelectModalFooterUi();
+    }
+
+    public void ClearPendingSources()
+    {
+        _pendingSelection.Clear();
+        RefreshAllModalRows();
+        UpdateSourceSelectModalFooterUi();
+    }
+
+    public async Task ApplyPendingSourceSelectionAsync()
+    {
+        if (_pendingSelection.Count == 0)
+            return;
+
+        var selected = DiscoverService.Sources
+            .Where(IsSourceEnabled)
+            .Where(s => _pendingSelection.Contains(s.SiteName))
+            .ToList();
+        if (selected.Count == 0)
+            return;
+
+        _selectedSources.Clear();
+        _selectedSources.AddRange(selected);
+
+        Preferences.Default.Set(
+            PrefKeyLastSelectedSources,
+            string.Join("|", _selectedSources.Select(s => s.SiteName)));
+        Preferences.Default.Set(
+            PrefKeyLastSelectedSource,
+            _selectedSources.FirstOrDefault()?.SiteName ?? "");
+
+        var callback = _pendingOnSourceSelected;
+        await CloseSourceSelectModalAsync();
+        callback?.Invoke();
+    }
+
+    private void RefreshAllModalRows()
+    {
+        foreach (var refresh in _modalRowRefreshers)
+            refresh();
+    }
+
+    private void UpdateSourceSelectModalFooterUi()
+    {
+        int count = _pendingSelection.Count;
+        bool allSelected = _modalEnabledSourceCount > 0 && count >= _modalEnabledSourceCount;
+        _page.UiSourceSelectAllLabel.Text = allSelected ? "Deselect All" : "Select All";
+        _page.UiSourceSelectApplyLabel.Text = count switch
+        {
+            0 => "Select at least 1",
+            1 => "Apply (1 source)",
+            _ => $"Apply ({count} sources)",
+        };
+        _page.UiSourceSelectApplyBtn.Opacity = count > 0 ? 1.0 : 0.45;
+    }
+
+    private View BuildSourceOptionRow(IBrowsableAdapter source)
     {
         var iconLabel = new Label
         {
@@ -429,7 +543,6 @@ internal sealed class DiscoverSourcesController
             FontSize = 18,
             VerticalOptions = LayoutOptions.Center
         };
-        iconLabel.SetDynamicResource(Label.TextColorProperty, isSelected ? "AccentLight" : "TextMuted");
 
         var nameLabel = new Label
         {
@@ -451,13 +564,11 @@ internal sealed class DiscoverSourcesController
 
         var checkIcon = new Label
         {
-            Text = isSelected ? "\uE876" : "",
             FontFamily = "MaterialSymbols",
             FontSize = 20,
             HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.Center
         };
-        checkIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
 
         var rowGrid = new Grid
         {
@@ -481,24 +592,36 @@ internal sealed class DiscoverSourcesController
 
         var border = new Border
         {
-            StrokeThickness = isSelected ? 1.5 : 1,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Content = rowGrid
         };
-        border.SetDynamicResource(Border.BackgroundColorProperty, isSelected ? "AccentContainer" : "BgCard");
-        border.SetDynamicResource(Border.StrokeProperty, isSelected ? "AccentLight" : "Stroke");
+
+        void ApplyVisualState()
+        {
+            bool isSelected = _pendingSelection.Contains(source.SiteName);
+            iconLabel.SetDynamicResource(Label.TextColorProperty, isSelected ? "AccentLight" : "TextMuted");
+            checkIcon.Text = isSelected ? "\uE834" : "\uE835";
+            checkIcon.SetDynamicResource(Label.TextColorProperty, isSelected ? "AccentLight" : "TextMuted");
+            border.StrokeThickness = isSelected ? 1.5 : 1;
+            border.SetDynamicResource(Border.BackgroundColorProperty, isSelected ? "AccentContainer" : "BgCard");
+            border.SetDynamicResource(Border.StrokeProperty, isSelected ? "AccentLight" : "Stroke");
+        }
+
+        ApplyVisualState();
+        _modalRowRefreshers.Add(ApplyVisualState);
 
         border.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
             {
-                await border.ScaleToAsync(0.97, 50, Easing.CubicOut);
-                await border.ScaleToAsync(1.0, 50, Easing.CubicIn);
+                await border.ScaleToAsync(0.97, 45, Easing.CubicOut);
+                await border.ScaleToAsync(1.0, 45, Easing.CubicIn);
 
-                _selectedSource = source;
-                Preferences.Default.Set(PrefKeyLastSelectedSource, source.SiteName);
-                await CloseSourceSelectModalAsync();
-                onSourceSelected();
+                if (!_pendingSelection.Add(source.SiteName))
+                    _pendingSelection.Remove(source.SiteName);
+
+                ApplyVisualState();
+                UpdateSourceSelectModalFooterUi();
             })
         });
 

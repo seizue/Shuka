@@ -590,4 +590,31 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("CancelCoverLoad", searchCells);
         Assert.Contains("Opacity", searchCells);
     }
+
+    [Fact]
+    public void DiscoverSearch_supports_multi_source_selection_in_SelectSearchSources_modal()
+    {
+        string mainXaml         = Read("Shuka.Android/Pages/MainPage.xaml");
+        string mainCs           = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string sourcesCs        = Read("Shuka.Android/Controls/DiscoverSourcesController.cs");
+        string searchController = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+        string sheetsController = Read("Shuka.Android/Controls/SourceBrowseSheetsController.cs");
+
+        Assert.Contains("x:Name=\"SourceSelectAllBtn\"", mainXaml);
+        Assert.Contains("x:Name=\"SourceSelectClearBtn\"", mainXaml);
+        Assert.Contains("x:Name=\"SourceSelectApplyBtn\"", mainXaml);
+        Assert.Contains("OnSourceSelectApplyTapped", mainCs);
+        Assert.Contains("SelectedDiscoverSourcesSummary", mainCs);
+
+        Assert.Contains("PrefKeyLastSelectedSources", sourcesCs);
+        Assert.Contains("SelectedSources", sourcesCs);
+        Assert.Contains("ApplyPendingSourceSelectionAsync", sourcesCs);
+        Assert.Contains("SelectAllPendingSources", sourcesCs);
+        Assert.Contains("ClearPendingSources", sourcesCs);
+
+        Assert.Contains("SelectedSources.Count == 1", searchController);
+        Assert.Contains("isSingleSelectedSource", searchController);
+        Assert.Contains("MergeAndRankResults(results, query)", searchController);
+        Assert.Contains("SelectedDiscoverSourcesSummary", sheetsController);
+    }
 }

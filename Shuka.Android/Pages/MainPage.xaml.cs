@@ -32,6 +32,10 @@ public partial class MainPage : ContentPage
 
     internal DiscoverSearchScope CurrentSearchScope => _searchController.CurrentScope;
     internal string? SelectedDiscoverSourceName => _sourcesController.SelectedSource?.SiteName;
+    internal string SelectedDiscoverSourcesSummary => _sourcesController.GetSelectedChipSummary();
+    internal bool IsOnlySelectedDiscoverSource(string siteName)
+        => _sourcesController.SelectedSources.Count == 1 &&
+           string.Equals(_sourcesController.SelectedSources[0].SiteName, siteName, StringComparison.OrdinalIgnoreCase);
 
     // Internal UI accessors for DiscoverSourcesController & DiscoverSearchController
     internal VerticalStackLayout UiDiscoverSourceList => DiscoverSourceList;
@@ -53,6 +57,9 @@ public partial class MainPage : ContentPage
     internal Grid UiSourceSelectModal => SourceSelectModal;
     internal Border UiSourceSelectBottomSheet => SourceSelectBottomSheet;
     internal VerticalStackLayout UiSourceSelectOptionsContainer => SourceSelectOptionsContainer;
+    internal Label UiSourceSelectAllLabel => SourceSelectAllLabel;
+    internal Border UiSourceSelectApplyBtn => SourceSelectApplyBtn;
+    internal Label UiSourceSelectApplyLabel => SourceSelectApplyLabel;
 
     public MainPage()
     {
@@ -404,6 +411,15 @@ public partial class MainPage : ContentPage
 
     private async void OnCloseSourceSelectModalTapped(object sender, TappedEventArgs e)
         => await _sourcesController.CloseSourceSelectModalAsync();
+
+    private void OnSourceSelectAllTapped(object sender, TappedEventArgs e)
+        => _sourcesController.SelectAllPendingSources();
+
+    private void OnSourceSelectClearTapped(object sender, TappedEventArgs e)
+        => _sourcesController.ClearPendingSources();
+
+    private async void OnSourceSelectApplyTapped(object sender, TappedEventArgs e)
+        => await _sourcesController.ApplyPendingSourceSelectionAsync();
 
     // ── Download tab handlers ────────────────────────────────────────────────
 

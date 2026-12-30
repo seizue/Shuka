@@ -244,8 +244,7 @@ internal sealed class SourceBrowseSheetsController
         _page.UiDetailFindInSourcesBtn.IsVisible = isJjwxc;
         if (isJjwxc)
         {
-            string? selectedName = MainPage.Instance?.SelectedDiscoverSourceName;
-            bool selectedIsSelf = string.Equals(selectedName, _source.SiteName, StringComparison.OrdinalIgnoreCase);
+            bool selectedIsSelf = MainPage.Instance?.IsOnlySelectedDiscoverSource(_source.SiteName) ?? false;
             _page.UiDetailScopeSelectedChip.IsVisible = !selectedIsSelf;
 
             var initialScope = MainPage.Instance?.CurrentSearchScope ?? DiscoverSearchScope.Global;
@@ -484,14 +483,14 @@ internal sealed class SourceBrowseSheetsController
         StyleFindScopeChip(_page.UiDetailScopePinnedChip, _page.UiDetailScopePinnedLabel,
             _findScope == DiscoverSearchScope.PinnedSources);
 
-        string? selectedName = MainPage.Instance?.SelectedDiscoverSourceName;
-        _page.UiDetailScopeSelectedLabel.Text = string.IsNullOrWhiteSpace(selectedName)
+        string? selectedSummary = MainPage.Instance?.SelectedDiscoverSourcesSummary;
+        _page.UiDetailScopeSelectedLabel.Text = string.IsNullOrWhiteSpace(selectedSummary)
             ? "Selected"
-            : $"Selected: {selectedName}";
+            : $"Selected: {selectedSummary}";
 
         string targetLabel = _findScope switch
         {
-            DiscoverSearchScope.SelectedSource => selectedName ?? "Selected",
+            DiscoverSearchScope.SelectedSource => selectedSummary ?? "Selected",
             DiscoverSearchScope.PinnedSources => "Pinned",
             _ => "Global",
         };
