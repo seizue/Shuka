@@ -563,4 +563,31 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("BuildCoverUrl(novelId)", jjwxcBrowse);
         Assert.Contains("JjwxcTagCatalog.TranslateTags", jjwxcBrowse);
     }
+
+    [Fact]
+    public void MainPage_search_results_use_virtualized_CollectionView_and_recycled_cover_loading()
+    {
+        string mainXaml         = Read("Shuka.Android/Pages/MainPage.xaml");
+        string mainCs           = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string searchController = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+        string searchCells      = Read("Shuka.Android/Controls/SearchResultCells.cs");
+
+        Assert.Contains("x:Name=\"SearchResultsCollectionView\"", mainXaml);
+        Assert.Contains("x:Name=\"SearchResultsFooterSpacer\"", mainXaml);
+        Assert.DoesNotContain("x:Name=\"SearchResultsList\"", mainXaml);
+
+        Assert.Contains("UiSearchResultsCollectionView", mainCs);
+        Assert.DoesNotContain("UiSearchResultsList", mainCs);
+
+        Assert.Contains("ObservableCollectionEx<SearchDisplayItem>", searchController);
+        Assert.Contains("new SearchResultTemplateSelector(", searchController);
+        Assert.Contains("SetItemAnimator(null)", searchController);
+        Assert.Contains("SetItemViewCacheSize(", searchController);
+        Assert.Contains("SetMaxRecycledViews(", searchController);
+
+        Assert.Contains("GetCachedThumbnailImage", searchCells);
+        Assert.Contains("GetOrFetchThumbnailImageAsync", searchCells);
+        Assert.Contains("CancelCoverLoad", searchCells);
+        Assert.Contains("Opacity", searchCells);
+    }
 }

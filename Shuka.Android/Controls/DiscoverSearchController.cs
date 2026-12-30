@@ -33,8 +33,14 @@ internal sealed class DiscoverSearchController
 
     // Step-1 JJWXC 主攻 cached state so the user can drill into sources and return cleanly.
     private readonly List<NovelEntry> _jjwxcNovels = new();
-    private readonly List<Label> _jjwxcScopeButtonLabels = new();
-    private Label? _jjwxcHeaderHintLabel;
+    private readonly ObservableCollectionEx<SearchDisplayItem> _displayedItems = new();
+    private readonly List<(NovelEntry Novel, IBrowsableAdapter Source)> _loadedMirrorPairs = new();
+    private readonly List<SearchFailedSourceItem> _currentFailedItems = new();
+    private readonly List<SearchJjwxcCardItem> _jjwxcCardItems = new();
+    private SearchJjwxcHintItem? _jjwxcHintItem;
+    private SearchLoadMoreItem? _activeLoadMoreItem;
+    private int _currentColumns = 3;
+    private double _lastRenderedWidth;
     private int _jjwxcPage = 1;
     private bool _jjwxcHasMore;
     private string _jjwxcQuery = "";
@@ -52,9 +58,48 @@ internal sealed class DiscoverSearchController
         _discoverService = discoverService;
         _searchService = new GlobalSearchService(discoverService);
         _sourcesController = sourcesController;
+
+        _page.UiSearchResultsCollectionView.ItemTemplate = new SearchResultTemplateSelector(
+            onQueuedAsync: () => _page.ShowQueuedBannerPublic(),
+            onUrlFetched: _page.FillUrlFromWebView,
+            onJjwxcSearchMirrorAsync: SearchMirrorFromJjwxcAsync,
+            onRetryFailedSourceAsync: RetrySingleSourceItemAsync,
+            onLoadMoreAsync: HandleLoadMoreAsync);
+        _page.UiSearchResultsCollectionView.ItemsSource = _displayedItems;
+        _page.UiSearchResultsCollectionView.HandlerChanged += OnSearchResultsHandlerChanged;
     }
 
-    public void UpdatePageWidth(double width) => _pageWidth = width;
+    private void OnSearchResultsHandlerChanged(object? sender, EventArgs e)
+    {
+#if ANDROID
+        if (_page.UiSearchResultsCollectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+        {
+            rv.SetItemAnimator(null);
+            rv.SetItemViewCacheSize(6);
+            var pool = rv.GetRecycledViewPool();
+            var tunedViewTypes = new HashSet<int>();
+            rv.ChildViewAttachedToWindow += (_, args) =>
+            {
+                var vh = rv.GetChildViewHolder(args.View);
+                if (vh != null && tunedViewTypes.Add(vh.ItemViewType))
+                    pool.SetMaxRecycledViews(vh.ItemViewType, 18);
+            };
+        }
+#endif
+    }
+
+    public void UpdatePageWidth(double width)
+    {
+        _pageWidth = width;
+        int newColumns = ComputeSearchGridColumns();
+        bool widthShifted = width > 0 && Math.Abs(_lastRenderedWidth - width) > 8;
+        if (newColumns != _currentColumns || widthShifted)
+        {
+            _currentColumns = newColumns;
+            if (!_isShowingJjwxcResults && _loadedMirrorPairs.Count > 0)
+                RebuildSourceSearchDisplayItems();
+        }
+    }
 
     public void CancelPendingSearch() => _searchCts?.Cancel();
 
@@ -220,7 +265,10 @@ internal sealed class DiscoverSearchController
                 _currentPage = 1;
                 _currentQuery = query;
                 _hasMore = false;
-                _page.UiSearchResultsList.Children.Clear();
+                _loadedMirrorPairs.Clear();
+                _currentFailedItems.Clear();
+                _activeLoadMoreItem = null;
+                _displayedItems.Reset(Array.Empty<SearchDisplayItem>());
                 _progressTrackers.Clear();
                 _page.UiSearchProgressList.Children.Clear();
                 _page.UiJjwxcBackBanner.IsVisible = false;
@@ -326,13 +374,11 @@ internal sealed class DiscoverSearchController
 
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                var resultsList = _page.UiSearchResultsList;
-                var existingLoadMoreBtn = resultsList.Children.FirstOrDefault(c => c.AutomationId == "LoadMoreButton");
-                if (existingLoadMoreBtn != null)
-                    resultsList.Children.Remove(existingLoadMoreBtn);
+                if (ct.IsCancellationRequested) return;
 
                 if (!isLoadMore)
                 {
+                    _loadedMirrorPairs.Clear();
                     if (effectiveScope == DiscoverSearchScope.SelectedSource)
                     {
                         var sourceName = selectedSource?.SiteName ?? "Selected Source";
@@ -348,13 +394,17 @@ internal sealed class DiscoverSearchController
                     }
                 }
 
-                AppendResultPairsToList(merged);
-
+                _loadedMirrorPairs.AddRange(merged);
+                _currentFailedItems.Clear();
                 foreach (var fail in failed)
-                    resultsList.Children.Add(BuildSourceUnavailableRow(fail.Source, fail.ErrorMessage, query));
+                    _currentFailedItems.Add(new SearchFailedSourceItem(fail.Source, fail.ErrorMessage, query));
 
-                if (_hasMore)
-                    resultsList.Children.Add(BuildLoadMoreButton());
+                _activeLoadMoreItem = _hasMore ? new SearchLoadMoreItem("Load more", isJjwxc: false) : null;
+
+                if (isLoadMore)
+                    AppendSourceSearchDisplayItems(merged);
+                else
+                    RebuildSourceSearchDisplayItems();
 
                 if (cameFromJjwxc && _jjwxcNovels.Count > 0)
                 {
@@ -408,6 +458,10 @@ internal sealed class DiscoverSearchController
                 _jjwxcQuery = query;
                 _jjwxcHasMore = false;
                 _jjwxcNovels.Clear();
+                _jjwxcCardItems.Clear();
+                _jjwxcHintItem = null;
+                _activeLoadMoreItem = null;
+                _displayedItems.Reset(Array.Empty<SearchDisplayItem>());
                 _progressTrackers.Clear();
                 _page.UiSearchProgressList.Children.Clear();
                 _page.UiSearchProgressList.Children.Add(BuildProgressRow(_jjwxcBrowse));
@@ -433,7 +487,7 @@ internal sealed class DiscoverSearchController
                     _jjwxcNovels.Clear();
 
                 _jjwxcNovels.AddRange(listing.Novels);
-                RenderJjwxcResults();
+                RenderJjwxcResults(isLoadMore, listing.Novels);
             });
         }
         catch (OperationCanceledException)
@@ -452,37 +506,75 @@ internal sealed class DiscoverSearchController
         }
     }
 
-    private void RenderJjwxcResults()
+    private void RenderJjwxcResults(bool isLoadMore = false, IReadOnlyList<NovelEntry>? newlyAdded = null)
     {
         _isShowingJjwxcResults = true;
         _page.UiJjwxcBackBanner.IsVisible = false;
-
-        var resultsList = _page.UiSearchResultsList;
-        resultsList.Children.Clear();
-        _jjwxcScopeButtonLabels.Clear();
-        _jjwxcHeaderHintLabel = null;
 
         string scopeLabel = GetScopeTargetLabel();
         _page.UiSearchResultsLabel.Text = _jjwxcNovels.Count == 0
             ? $"No JJWXC 主攻 novels found for \"{_jjwxcQuery}\""
             : $"JJWXC 主攻 · {_jjwxcNovels.Count} novel{(_jjwxcNovels.Count == 1 ? "" : "s")} for \"{_jjwxcQuery}\"";
 
-        if (_jjwxcNovels.Count > 0)
+        if (!isLoadMore || _jjwxcHintItem == null)
         {
-            _jjwxcHeaderHintLabel = new Label
+            _jjwxcCardItems.Clear();
+            _jjwxcHintItem = null;
+            _activeLoadMoreItem = null;
+
+            var items = new List<SearchDisplayItem>(_jjwxcNovels.Count + 2);
+            if (_jjwxcNovels.Count > 0)
             {
-                Text = $"Tap a novel below to search in {scopeLabel} (change scope chips above anytime).",
-                FontSize = 11,
-                Margin = new Thickness(4, 0, 4, 4),
-            };
-            _jjwxcHeaderHintLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            resultsList.Children.Add(_jjwxcHeaderHintLabel);
+                _jjwxcHintItem = new SearchJjwxcHintItem(
+                    $"Tap a novel below to search in {scopeLabel} (change scope chips above anytime).");
+                items.Add(_jjwxcHintItem);
 
-            foreach (var novel in _jjwxcNovels)
-                resultsList.Children.Add(BuildJjwxcResultCard(novel));
+                foreach (var novel in _jjwxcNovels)
+                {
+                    var cardItem = new SearchJjwxcCardItem(
+                        novel,
+                        JjwxcBrowse.ExtractMirrorSearchTitle(novel.Title),
+                        scopeLabel);
+                    _jjwxcCardItems.Add(cardItem);
+                    items.Add(cardItem);
+                }
 
-            if (_jjwxcHasMore)
-                resultsList.Children.Add(BuildJjwxcLoadMoreButton());
+                if (_jjwxcHasMore)
+                {
+                    _activeLoadMoreItem = new SearchLoadMoreItem("Load more from JJWXC 主攻", isJjwxc: true);
+                    items.Add(_activeLoadMoreItem);
+                }
+            }
+
+            _displayedItems.Reset(items);
+        }
+        else
+        {
+            while (_displayedItems.Count > 0 && _displayedItems[^1] is SearchLoadMoreItem)
+                _displayedItems.RemoveAt(_displayedItems.Count - 1);
+
+            var tail = new List<SearchDisplayItem>((newlyAdded?.Count ?? 0) + 1);
+            if (newlyAdded != null)
+            {
+                foreach (var novel in newlyAdded)
+                {
+                    var cardItem = new SearchJjwxcCardItem(
+                        novel,
+                        JjwxcBrowse.ExtractMirrorSearchTitle(novel.Title),
+                        scopeLabel);
+                    _jjwxcCardItems.Add(cardItem);
+                    tail.Add(cardItem);
+                }
+            }
+
+            _activeLoadMoreItem = _jjwxcHasMore
+                ? new SearchLoadMoreItem("Load more from JJWXC 主攻", isJjwxc: true)
+                : null;
+            if (_activeLoadMoreItem != null)
+                tail.Add(_activeLoadMoreItem);
+
+            if (tail.Count > 0)
+                _displayedItems.AddRange(tail);
         }
 
         _page.UiSearchProgressScrollView.IsVisible = false;
@@ -505,297 +597,15 @@ internal sealed class DiscoverSearchController
     private void RefreshJjwxcScopeLabels()
     {
         string scopeLabel = GetScopeTargetLabel();
-        if (_jjwxcHeaderHintLabel != null)
-            _jjwxcHeaderHintLabel.Text = $"Tap a novel below to search in {scopeLabel} (change scope chips above anytime).";
+        if (_jjwxcHintItem != null)
+            _jjwxcHintItem.Text = $"Tap a novel below to search in {scopeLabel} (change scope chips above anytime).";
 
-        foreach (var lbl in _jjwxcScopeButtonLabels)
-            lbl.Text = $"Search in {scopeLabel}";
+        foreach (var card in _jjwxcCardItems)
+            card.ScopeLabel = scopeLabel;
     }
 
     private Task SearchMirrorFromJjwxcAsync(string query)
         => ExecuteSourceSearchAsync(query, isLoadMore: false, cameFromJjwxc: true, scopeOverride: GetMirrorTargetScope());
-
-    private View BuildJjwxcResultCard(NovelEntry novel)
-    {
-        string mirrorQuery = JjwxcBrowse.ExtractMirrorSearchTitle(novel.Title);
-        string scopeLabel = GetScopeTargetLabel();
-
-        var badgeLbl = new Label
-        {
-            Text = "主攻",
-            FontSize = 9,
-            FontAttributes = FontAttributes.Bold,
-        };
-        badgeLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-        var badge = new Border
-        {
-            StrokeThickness = 0,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 5 },
-            Padding = new Thickness(6, 2),
-            VerticalOptions = LayoutOptions.Center,
-            Content = badgeLbl,
-        };
-        badge.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
-
-        var headerRow = new HorizontalStackLayout
-        {
-            Spacing = 6,
-            Children = { badge },
-        };
-
-        if (!string.IsNullOrWhiteSpace(novel.ChapterText))
-        {
-            var metaLbl = new Label
-            {
-                Text = novel.ChapterText,
-                FontSize = 10,
-                VerticalOptions = LayoutOptions.Center,
-            };
-            metaLbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            headerRow.Children.Add(metaLbl);
-        }
-
-        var titleLbl = new Label
-        {
-            Text = novel.Title,
-            FontSize = 14,
-            FontAttributes = FontAttributes.Bold,
-            LineBreakMode = LineBreakMode.TailTruncation,
-            MaxLines = 2,
-        };
-        titleLbl.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
-
-        var stack = new VerticalStackLayout
-        {
-            Spacing = 4,
-            Children = { headerRow, titleLbl },
-        };
-
-        if (!string.IsNullOrWhiteSpace(novel.Author))
-        {
-            var authorLbl = new Label
-            {
-                Text = $"by {novel.Author}",
-                FontSize = 11,
-                FontAttributes = FontAttributes.Bold,
-                LineBreakMode = LineBreakMode.TailTruncation,
-                MaxLines = 1,
-            };
-            authorLbl.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
-            stack.Children.Add(authorLbl);
-        }
-
-        if (!string.IsNullOrWhiteSpace(novel.Tags))
-        {
-            var tagsLbl = new Label
-            {
-                Text = novel.Tags,
-                FontSize = 10,
-                LineBreakMode = LineBreakMode.TailTruncation,
-                MaxLines = 2,
-            };
-            tagsLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-            stack.Children.Add(tagsLbl);
-        }
-
-        if (!string.IsNullOrWhiteSpace(novel.Description))
-        {
-            var descLbl = new Label
-            {
-                Text = novel.Description,
-                FontSize = 11,
-                LineBreakMode = LineBreakMode.TailTruncation,
-                MaxLines = 3,
-            };
-            descLbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            stack.Children.Add(descLbl);
-        }
-
-        var searchIcon = new Label
-        {
-            Text = "\uE8B6",
-            FontFamily = "MaterialSymbols",
-            FontSize = 14,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        searchIcon.SetDynamicResource(Label.TextColorProperty, "TextOnAccent");
-
-        var searchScopeLbl = new Label
-        {
-            Text = $"Search in {scopeLabel}",
-            FontSize = 11,
-            FontAttributes = FontAttributes.Bold,
-            VerticalOptions = LayoutOptions.Center,
-            LineBreakMode = LineBreakMode.TailTruncation,
-        };
-        searchScopeLbl.SetDynamicResource(Label.TextColorProperty, "TextOnAccent");
-        _jjwxcScopeButtonLabels.Add(searchScopeLbl);
-
-        var primaryBtn = new Border
-        {
-            StrokeThickness = 0,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
-            Padding = new Thickness(12, 8),
-            Content = new HorizontalStackLayout
-            {
-                Spacing = 5,
-                HorizontalOptions = LayoutOptions.Center,
-                Children = { searchIcon, searchScopeLbl },
-            },
-        };
-        primaryBtn.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
-        primaryBtn.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                await primaryBtn.ScaleToAsync(0.95, 60, Easing.CubicOut);
-                await primaryBtn.ScaleToAsync(1.0, 60, Easing.SpringOut);
-                await SearchMirrorFromJjwxcAsync(mirrorQuery);
-            })
-        });
-
-        var actionsRow = new HorizontalStackLayout
-        {
-            Spacing = 6,
-            Margin = new Thickness(0, 4, 0, 0),
-            Children = { primaryBtn },
-        };
-
-        if (!string.IsNullOrWhiteSpace(novel.Author))
-        {
-            var authorBtnLbl = new Label
-            {
-                Text = "By Author",
-                FontSize = 11,
-                FontAttributes = FontAttributes.Bold,
-                VerticalOptions = LayoutOptions.Center,
-            };
-            authorBtnLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-
-            var authorBtn = new Border
-            {
-                StrokeThickness = 1,
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
-                Padding = new Thickness(10, 8),
-                Content = authorBtnLbl,
-            };
-            authorBtn.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
-            authorBtn.SetDynamicResource(Border.StrokeProperty, "Stroke");
-            authorBtn.GestureRecognizers.Add(new TapGestureRecognizer
-            {
-                Command = new Command(async () =>
-                {
-                    await authorBtn.ScaleToAsync(0.95, 60, Easing.CubicOut);
-                    await authorBtn.ScaleToAsync(1.0, 60, Easing.SpringOut);
-                    await SearchMirrorFromJjwxcAsync(novel.Author!);
-                })
-            });
-            actionsRow.Children.Add(authorBtn);
-        }
-
-        var openWebLbl = new Label
-        {
-            Text = "JJWXC",
-            FontSize = 11,
-            FontAttributes = FontAttributes.Bold,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        openWebLbl.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
-
-        var openWebBtn = new Border
-        {
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
-            Padding = new Thickness(10, 8),
-            Content = openWebLbl,
-        };
-        openWebBtn.SetDynamicResource(Border.BackgroundColorProperty, "BgInput");
-        openWebBtn.SetDynamicResource(Border.StrokeProperty, "Stroke");
-        openWebBtn.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                var nav = Shell.Current?.Navigation;
-                if (nav != null && !(nav.NavigationStack?.LastOrDefault() is WebBrowsePage))
-                    await nav.PushAsync(new WebBrowsePage(novel.Url) { OnUrlFetched = _page.FillUrlFromWebView });
-            })
-        });
-        actionsRow.Children.Add(openWebBtn);
-
-        stack.Children.Add(actionsRow);
-
-        var card = new Border
-        {
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
-            Padding = new Thickness(14, 12),
-            Content = stack,
-        };
-        card.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        card.SetDynamicResource(Border.StrokeProperty, "Stroke");
-        card.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                await card.ScaleToAsync(0.97, 50, Easing.CubicOut);
-                await card.ScaleToAsync(1.0, 80, Easing.SpringOut);
-                await SearchMirrorFromJjwxcAsync(mirrorQuery);
-            })
-        });
-
-        return card;
-    }
-
-    private View BuildJjwxcLoadMoreButton()
-    {
-        var lbl = new Label
-        {
-            Text = "Load more from JJWXC 主攻",
-            FontSize = 13,
-            FontAttributes = FontAttributes.Bold,
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        lbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-
-        var spinner = new ActivityIndicator
-        {
-            IsRunning = false,
-            IsVisible = false,
-            Color = (Color)(Application.Current?.Resources["AccentLight"] ?? Colors.DeepPink),
-            WidthRequest = 20,
-            HeightRequest = 20,
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var btn = new Border
-        {
-            AutomationId = "JjwxcLoadMoreButton",
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
-            HeightRequest = 44,
-            HorizontalOptions = LayoutOptions.Fill,
-            Content = new Grid { Children = { lbl, spinner } },
-        };
-        btn.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        btn.SetDynamicResource(Border.StrokeProperty, "Stroke");
-
-        btn.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                lbl.IsVisible = false;
-                spinner.IsVisible = true;
-                spinner.IsRunning = true;
-
-                _jjwxcPage++;
-                await RunJjwxcZhugongSearchAsync(_jjwxcQuery, isLoadMore: true);
-            })
-        });
-
-        return btn;
-    }
 
     private List<IBrowsableAdapter> ResolveSourcesToSearch(DiscoverSearchScope scope)
     {
@@ -911,173 +721,70 @@ internal sealed class DiscoverSearchController
         });
     }
 
-    private View BuildSourceUnavailableRow(IBrowsableAdapter source, string? errorMessage, string query)
+    private async Task RetrySingleSourceItemAsync(SearchFailedSourceItem failedItem)
     {
-        bool likelyCloudflare =
-            source.RequiresCfBypass ||
-            (!string.IsNullOrWhiteSpace(errorMessage) &&
-             (errorMessage.Contains("403", StringComparison.OrdinalIgnoreCase) ||
-              errorMessage.Contains("cloudflare", StringComparison.OrdinalIgnoreCase) ||
-              errorMessage.Contains("forbidden", StringComparison.OrdinalIgnoreCase)));
+        if (string.IsNullOrWhiteSpace(failedItem.Query) || failedItem.IsRetrying) return;
 
-        string primary = likelyCloudflare
-            ? $"Source temporarily blocked ({source.SiteName})"
-            : $"Source unavailable right now ({source.SiteName})";
-        string secondary = likelyCloudflare
-            ? "Cloudflare/site protection blocked this request. You can retry."
-            : "The source failed to respond. Tap to retry.";
-
-        var msg = new Label { Text = primary, FontSize = 11, FontAttributes = FontAttributes.Bold };
-        msg.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-
-        var detail = new Label
-        {
-            Text = string.IsNullOrWhiteSpace(errorMessage) ? secondary : $"{secondary}\n{errorMessage}",
-            FontSize = 10,
-            MaxLines = 2,
-            LineBreakMode = LineBreakMode.TailTruncation
-        };
-        detail.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-
-        var retryLabel = new Label
-        {
-            Text = "Retry",
-            FontSize = 10,
-            FontAttributes = FontAttributes.Bold,
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center
-        };
-        retryLabel.SetDynamicResource(Label.TextColorProperty, "AccentLight");
-
-        Border box = new Border();
-        var retryBtn = new Border
-        {
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 8 },
-            HeightRequest = 28,
-            Padding = new Thickness(12, 0),
-            HorizontalOptions = LayoutOptions.Start,
-            Content = retryLabel
-        };
-        retryBtn.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        retryBtn.SetDynamicResource(Border.StrokeProperty, "AccentLight");
-        retryBtn.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
-            {
-                await retryBtn.ScaleToAsync(0.93, 70, Easing.CubicOut);
-                await retryBtn.ScaleToAsync(1.0, 70, Easing.SpringOut);
-                await RetrySingleSourceAsync(source, query, box);
-            })
-        });
-
-        box = new Border
-        {
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
-            Padding = new Thickness(10, 8),
-            Content = new VerticalStackLayout
-            {
-                Spacing = 6,
-                Children = { msg, detail, retryBtn }
-            }
-        };
-        box.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        box.SetDynamicResource(Border.StrokeProperty, "Stroke");
-        return box;
-    }
-
-    private async Task RetrySingleSourceAsync(IBrowsableAdapter source, string query, View currentRow)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return;
-
-        var resultsList = _page.UiSearchResultsList;
-        int rowIndex = resultsList.Children.IndexOf(currentRow);
-        if (rowIndex < 0) return;
-
-        resultsList.Children[rowIndex] = new ActivityIndicator
-        {
-            IsRunning = true,
-            Color = (Color)(Application.Current?.Resources["AccentLight"] ?? Colors.DeepPink),
-            HeightRequest = 32,
-            HorizontalOptions = LayoutOptions.Center
-        };
-
-        var result = await _searchService.RetrySingleSourceAsync(source, query);
+        failedItem.IsRetrying = true;
+        var result = await _searchService.RetrySingleSourceAsync(failedItem.Source, failedItem.Query);
 
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            if (rowIndex >= resultsList.Children.Count) return;
+            int idx = _displayedItems.IndexOf(failedItem);
+            if (idx < 0) return;
 
-            resultsList.Children.RemoveAt(rowIndex);
             if (result.IsSuccess && result.Results.Novels.Count > 0)
             {
-                var retryPairs = result.Results.Novels.Select(n => (n, source)).ToList();
-                var retryCards = BuildResultCardRows(retryPairs);
-                for (int i = 0; i < retryCards.Count; i++)
-                    resultsList.Children.Insert(rowIndex + i, retryCards[i]);
+                failedItem.IsRetrying = false;
+                _currentFailedItems.Remove(failedItem);
+                _displayedItems.RemoveAt(idx);
+
+                var retryPairs = result.Results.Novels.Select(n => (n, failedItem.Source)).ToList();
+                _loadedMirrorPairs.AddRange(retryPairs);
+
+                int cols = ComputeSearchGridColumns();
+                double cardWidth = ComputeSearchCardWidth(cols);
+                var retryRows = BuildSearchResultRows(retryPairs, cols, cardWidth);
+                for (int i = 0; i < retryRows.Count; i++)
+                    _displayedItems.Insert(idx + i, retryRows[i]);
             }
             else
             {
-                resultsList.Children.Insert(rowIndex,
-                    BuildSourceUnavailableRow(source, result.ErrorMessage, query));
+                var replacement = new SearchFailedSourceItem(failedItem.Source, result.ErrorMessage, failedItem.Query);
+                int failedIdx = _currentFailedItems.IndexOf(failedItem);
+                if (failedIdx >= 0)
+                    _currentFailedItems[failedIdx] = replacement;
+                _displayedItems[idx] = replacement;
             }
         });
     }
 
-    private View BuildLoadMoreButton()
+    private async Task HandleLoadMoreAsync(SearchLoadMoreItem item)
     {
-        var lbl = new Label
-        {
-            Text = "Load more",
-            FontSize = 13,
-            FontAttributes = FontAttributes.Bold,
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center,
-        };
-        lbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+        if (item.IsLoading) return;
+        item.IsLoading = true;
 
-        var spinner = new ActivityIndicator
+        try
         {
-            IsRunning = false,
-            IsVisible = false,
-            Color = (Color)(Application.Current?.Resources["AccentLight"] ?? Colors.DeepPink),
-            WidthRequest = 20,
-            HeightRequest = 20,
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var btn = new Border
-        {
-            AutomationId = "LoadMoreButton",
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
-            HeightRequest = 44,
-            HorizontalOptions = LayoutOptions.Fill,
-            Content = new Grid { Children = { lbl, spinner } },
-        };
-        btn.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-        btn.SetDynamicResource(Border.StrokeProperty, "Stroke");
-
-        btn.GestureRecognizers.Add(new TapGestureRecognizer
-        {
-            Command = new Command(async () =>
+            if (item.IsJjwxc)
             {
-                lbl.IsVisible = false;
-                spinner.IsVisible = true;
-                spinner.IsRunning = true;
-
+                _jjwxcPage++;
+                await RunJjwxcZhugongSearchAsync(_jjwxcQuery, isLoadMore: true);
+            }
+            else
+            {
                 _currentPage++;
                 await ExecuteSourceSearchAsync(
                     _currentQuery,
                     isLoadMore: true,
                     cameFromJjwxc: _cameFromJjwxcResults,
                     scopeOverride: _cameFromJjwxcResults ? GetMirrorTargetScope() : null);
-            })
-        });
-
-        return btn;
+            }
+        }
+        finally
+        {
+            item.IsLoading = false;
+        }
     }
 
     private int ComputeSearchGridColumns()
@@ -1088,23 +795,85 @@ internal sealed class DiscoverSearchController
         return width >= 600 ? 4 : 3;
     }
 
-    private void AppendResultPairsToList(List<(NovelEntry Novel, IBrowsableAdapter Source)> items)
+    private double ComputeSearchCardWidth(int columns)
     {
-        foreach (var row in BuildResultCardRows(items))
-            _page.UiSearchResultsList.Children.Add(row);
+        double width = _pageWidth > 0
+            ? _pageWidth
+            : DeviceDisplay.Current.MainDisplayInfo.Width / DeviceDisplay.Current.MainDisplayInfo.Density;
+        _lastRenderedWidth = width;
+        const double collectionHorizontalPadding = 32;
+        const double columnSpacing = 8;
+        return Math.Max(80, (width - collectionHorizontalPadding - Math.Max(0, columns - 1) * columnSpacing) / Math.Max(1, columns));
     }
 
-    private List<View> BuildResultCardRows(List<(NovelEntry Novel, IBrowsableAdapter Source)> items)
+    private void RebuildSourceSearchDisplayItems()
     {
         int cols = ComputeSearchGridColumns();
-        return NovelCardBuilder.BuildAdaptiveGridRows(
-            items,
-            cols,
-            columnSpacing: 8,
-            pair => NovelCardBuilder.BuildSearchResultCard(
-                pair.Source,
-                pair.Novel,
-                () => _page.ShowQueuedBannerPublic(),
-                _page.FillUrlFromWebView));
+        _currentColumns = cols;
+        double cardWidth = ComputeSearchCardWidth(cols);
+
+        var rows = BuildSearchResultRows(_loadedMirrorPairs, cols, cardWidth);
+        var allItems = new List<SearchDisplayItem>(rows.Count + _currentFailedItems.Count + (_activeLoadMoreItem != null ? 1 : 0));
+        allItems.AddRange(rows);
+        allItems.AddRange(_currentFailedItems);
+        if (_activeLoadMoreItem != null)
+            allItems.Add(_activeLoadMoreItem);
+
+        _displayedItems.Reset(allItems);
+    }
+
+    private void AppendSourceSearchDisplayItems(List<(NovelEntry Novel, IBrowsableAdapter Source)> newlyAdded)
+    {
+        int cols = ComputeSearchGridColumns();
+        _currentColumns = cols;
+        double cardWidth = ComputeSearchCardWidth(cols);
+
+        while (_displayedItems.Count > 0 && _displayedItems[^1] is not SearchResultRowItem)
+            _displayedItems.RemoveAt(_displayedItems.Count - 1);
+
+        List<(NovelEntry Novel, IBrowsableAdapter Source)> pairsToBuild;
+        if (_displayedItems.Count > 0 &&
+            _displayedItems[^1] is SearchResultRowItem lastRow &&
+            lastRow.Cards.Count < cols)
+        {
+            _displayedItems.RemoveAt(_displayedItems.Count - 1);
+            pairsToBuild = new List<(NovelEntry, IBrowsableAdapter)>(lastRow.Cards.Count + newlyAdded.Count);
+            pairsToBuild.AddRange(lastRow.Cards);
+            pairsToBuild.AddRange(newlyAdded);
+        }
+        else
+        {
+            pairsToBuild = newlyAdded;
+        }
+
+        var tail = new List<SearchDisplayItem>();
+        if (pairsToBuild.Count > 0)
+            tail.AddRange(BuildSearchResultRows(pairsToBuild, cols, cardWidth));
+
+        tail.AddRange(_currentFailedItems);
+        if (_activeLoadMoreItem != null)
+            tail.Add(_activeLoadMoreItem);
+
+        if (tail.Count > 0)
+            _displayedItems.AddRange(tail);
+    }
+
+    private static List<SearchResultRowItem> BuildSearchResultRows(
+        IReadOnlyList<(NovelEntry Novel, IBrowsableAdapter Source)> pairs,
+        int cols,
+        double cardWidth)
+    {
+        int rowCount = (pairs.Count + cols - 1) / cols;
+        var rows = new List<SearchResultRowItem>(Math.Max(0, rowCount));
+        for (int i = 0; i < pairs.Count; i += cols)
+        {
+            int count = Math.Min(cols, pairs.Count - i);
+            var slice = new (NovelEntry Novel, IBrowsableAdapter Source)[count];
+            for (int c = 0; c < count; c++)
+                slice[c] = pairs[i + c];
+            rows.Add(new SearchResultRowItem(slice, cols, cardWidth));
+        }
+
+        return rows;
     }
 }

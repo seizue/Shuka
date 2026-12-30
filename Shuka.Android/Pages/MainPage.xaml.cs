@@ -42,7 +42,7 @@ public partial class MainPage : ContentPage
     internal VerticalStackLayout UiSearchProgressList => SearchProgressList;
     internal Grid UiSearchResultsView => SearchResultsView;
     internal Label UiSearchResultsLabel => SearchResultsLabel;
-    internal VerticalStackLayout UiSearchResultsList => SearchResultsList;
+    internal CollectionView UiSearchResultsCollectionView => SearchResultsCollectionView;
     internal Entry UiGlobalSearchEntry => GlobalSearchEntry;
     internal Border UiChipGlobal => ChipGlobal;
     internal Border UiChipSelected => ChipSelected;
@@ -313,8 +313,7 @@ public partial class MainPage : ContentPage
         var sourcePad = DiscoverSourceList.Padding;
         DiscoverSourceList.Padding = new Thickness(sourcePad.Left, sourcePad.Top, sourcePad.Right, bottomInset);
 
-        var resultPad = SearchResultsList.Padding;
-        SearchResultsList.Padding = new Thickness(resultPad.Left, resultPad.Top, resultPad.Right, bottomInset);
+        SearchResultsFooterSpacer.HeightRequest = bottomInset;
     }
 
     /// <summary>

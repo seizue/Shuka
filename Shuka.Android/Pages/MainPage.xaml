@@ -591,10 +591,17 @@
                            FontAttributes="Bold"
                            TextColor="{DynamicResource TextMuted}"
                            Margin="20,12,20,4" />
-                    <ScrollView Grid.Row="2">
-                        <VerticalStackLayout Padding="16,4,16,40" Spacing="8"
-                                             x:Name="SearchResultsList" />
-                    </ScrollView>
+                    <CollectionView Grid.Row="2"
+                                    x:Name="SearchResultsCollectionView"
+                                    SelectionMode="None"
+                                    Margin="16,4,16,0">
+                        <CollectionView.ItemsLayout>
+                            <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                        </CollectionView.ItemsLayout>
+                        <CollectionView.Footer>
+                            <BoxView x:Name="SearchResultsFooterSpacer" HeightRequest="40" Color="Transparent" />
+                        </CollectionView.Footer>
+                    </CollectionView>
                 </Grid>
 
                 <!-- Loading/Progress state for global search -->
