@@ -26,7 +26,9 @@ public partial class SourceBrowsePage : ContentPage
 
     private readonly bool _cardViewMode = true;
     private bool _translateTitles;
+    private bool _isVisible;
     private double _pageWidth;
+    private double _cardWidth = 106;
     private double _cardHeight = 160;
     private CancellationTokenSource? _browseCts;
     private bool _openedWebViewForCf;
@@ -39,6 +41,7 @@ public partial class SourceBrowsePage : ContentPage
     private sealed class BrowseNovelDisplayItem : INotifyPropertyChanged
     {
         private string _displayTitle;
+        private double _cardWidth;
         private double _cardHeight;
 
         public NovelEntry Novel { get; }
@@ -54,6 +57,17 @@ public partial class SourceBrowsePage : ContentPage
             }
         }
 
+        public double CardWidth
+        {
+            get => _cardWidth;
+            set
+            {
+                if (Math.Abs(_cardWidth - value) < 0.1) return;
+                _cardWidth = value;
+                OnPropertyChanged();
+            }
+        }
+
         public double CardHeight
         {
             get => _cardHeight;
@@ -65,10 +79,11 @@ public partial class SourceBrowsePage : ContentPage
             }
         }
 
-        public BrowseNovelDisplayItem(NovelEntry novel, string displayTitle, double cardHeight)
+        public BrowseNovelDisplayItem(NovelEntry novel, string displayTitle, double cardWidth, double cardHeight)
         {
             Novel = novel;
             _displayTitle = displayTitle;
+            _cardWidth = cardWidth;
             _cardHeight = cardHeight;
         }
 
@@ -80,8 +95,11 @@ public partial class SourceBrowsePage : ContentPage
 
     private sealed class BrowseNovelCard : ContentView
     {
+        private static readonly ImageSource PlaceholderLilySource = ImageSource.FromFile("lily.png");
+
         private readonly Border _card;
         private readonly Image _coverImg;
+        private readonly Image _lilyImg;
         private readonly Grid _placeholderGrid;
         private readonly Label _titleLbl;
         private readonly string? _referrerUrl;
@@ -93,6 +111,7 @@ public partial class SourceBrowsePage : ContentPage
 
         public BrowseNovelCard(
             string? referrerUrl,
+            double initialWidth,
             double initialHeight,
             Func<NovelEntry, Task> onTapAsync,
             Action<NovelEntry> onLongPress)
@@ -101,9 +120,8 @@ public partial class SourceBrowsePage : ContentPage
             _onTapAsync = onTapAsync;
             _onLongPress = onLongPress;
 
-            var lily = new Image
+            _lilyImg = new Image
             {
-                Source = ImageSource.FromFile("lily.png"),
                 Aspect = Aspect.AspectFit,
                 WidthRequest = 28,
                 HeightRequest = 28,
@@ -118,11 +136,13 @@ public partial class SourceBrowsePage : ContentPage
                 VerticalOptions = LayoutOptions.Fill,
             };
             _placeholderGrid.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
-            _placeholderGrid.Add(lily);
+            _placeholderGrid.Add(_lilyImg);
 
             _coverImg = new Image
             {
                 Aspect = Aspect.AspectFill,
+                WidthRequest = Math.Max(40, initialWidth - 2),
+                HeightRequest = Math.Max(60, initialHeight - 2),
                 HorizontalOptions = LayoutOptions.Fill,
                 VerticalOptions = LayoutOptions.Fill,
                 Opacity = 0,
@@ -138,17 +158,13 @@ public partial class SourceBrowsePage : ContentPage
                 Margin = new Thickness(4, 2),
             };
 
-            var titleOverlay = new Border
+            // Plain Grid clipped by _card's outer RoundRectangle(10) avoids nested Path clipping on every cell.
+            var titleOverlay = new Grid
             {
-                StrokeThickness = 0,
                 BackgroundColor = Color.FromRgba(0, 0, 0, 170),
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle
-                {
-                    CornerRadius = new CornerRadius(0, 0, 9, 9)
-                },
                 VerticalOptions = LayoutOptions.End,
                 HorizontalOptions = LayoutOptions.Fill,
-                Content = _titleLbl,
+                Children = { _titleLbl },
             };
 
             var cardGrid = new Grid
@@ -214,12 +230,13 @@ public partial class SourceBrowsePage : ContentPage
                 _activeCoverUrl = null;
                 _coverImg.Source = null;
                 _coverImg.Opacity = 0;
+                _lilyImg.Source = null;
                 _placeholderGrid.Opacity = 1;
                 return;
             }
 
             _item.PropertyChanged += OnItemPropertyChanged;
-            ApplyHeight();
+            ApplySize();
             ApplyTitle();
             LoadCover();
         }
@@ -231,8 +248,9 @@ public partial class SourceBrowsePage : ContentPage
                 if (_item == null) return;
                 if (e.PropertyName == nameof(BrowseNovelDisplayItem.DisplayTitle))
                     ApplyTitle();
-                else if (e.PropertyName == nameof(BrowseNovelDisplayItem.CardHeight))
-                    ApplyHeight();
+                else if (e.PropertyName == nameof(BrowseNovelDisplayItem.CardWidth) ||
+                         e.PropertyName == nameof(BrowseNovelDisplayItem.CardHeight))
+                    ApplySize();
             });
         }
 
@@ -242,10 +260,21 @@ public partial class SourceBrowsePage : ContentPage
                 _titleLbl.Text = _item.DisplayTitle;
         }
 
-        private void ApplyHeight()
+        private void ApplySize()
         {
-            if (_item != null && _item.CardHeight > 0 && Math.Abs(_card.HeightRequest - _item.CardHeight) > 0.1)
+            if (_item == null) return;
+            if (_item.CardHeight > 0 && Math.Abs(_card.HeightRequest - _item.CardHeight) > 0.1)
                 _card.HeightRequest = _item.CardHeight;
+
+            if (_item.CardWidth > 2 && _item.CardHeight > 2)
+            {
+                double innerW = _item.CardWidth - 2;
+                double innerH = _item.CardHeight - 2;
+                if (Math.Abs(_coverImg.WidthRequest - innerW) > 0.1)
+                    _coverImg.WidthRequest = innerW;
+                if (Math.Abs(_coverImg.HeightRequest - innerH) > 0.1)
+                    _coverImg.HeightRequest = innerH;
+            }
         }
 
         private void LoadCover()
@@ -258,6 +287,8 @@ public partial class SourceBrowsePage : ContentPage
                 if (_coverImg.Source != null)
                     _coverImg.Source = null;
                 _coverImg.Opacity = 0;
+                if (!ReferenceEquals(_lilyImg.Source, PlaceholderLilySource))
+                    _lilyImg.Source = PlaceholderLilySource;
                 _placeholderGrid.Opacity = 1;
                 return;
             }
@@ -273,6 +304,7 @@ public partial class SourceBrowsePage : ContentPage
                 if (!ReferenceEquals(_coverImg.Source, cached))
                     _coverImg.Source = cached;
                 _coverImg.Opacity = 1;
+                _lilyImg.Source = null;
                 _placeholderGrid.Opacity = 0;
                 return;
             }
@@ -280,6 +312,8 @@ public partial class SourceBrowsePage : ContentPage
             if (_coverImg.Source != null)
                 _coverImg.Source = null;
             _coverImg.Opacity = 0;
+            if (!ReferenceEquals(_lilyImg.Source, PlaceholderLilySource))
+                _lilyImg.Source = PlaceholderLilySource;
             _placeholderGrid.Opacity = 1;
 
             var cts = new CancellationTokenSource();
@@ -309,6 +343,7 @@ public partial class SourceBrowsePage : ContentPage
                         if (!ReferenceEquals(_coverImg.Source, thumbSource))
                             _coverImg.Source = thumbSource;
                         _coverImg.Opacity = 1;
+                        _lilyImg.Source = null;
                         _placeholderGrid.Opacity = 0;
                     });
                 }
@@ -399,20 +434,11 @@ public partial class SourceBrowsePage : ContentPage
 
         UpdateGridMetrics(GetFallbackDisplayWidth());
 
-        NovelCollectionView.HandlerChanged += (_, _) =>
-        {
-#if ANDROID
-            if (NovelCollectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
-            {
-                rv.SetItemAnimator(null);
-                rv.HasFixedSize = true;
-                rv.SetItemViewCacheSize(18);
-            }
-#endif
-        };
+        ConfigureNovelCollectionViewRecycler(NovelCollectionView, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 14);
 
         NovelCollectionView.ItemTemplate = new DataTemplate(() => new BrowseNovelCard(
             _source.HomeUrl,
+            _cardWidth,
             _cardHeight,
             HandleCardTapAsync,
             n => _ = _sheets.ShowImageContextMenuAsync(
@@ -424,9 +450,86 @@ public partial class SourceBrowsePage : ContentPage
         _ = LoadPageAsync(reset: true);
     }
 
+    private void ConfigureNovelCollectionViewRecycler(
+        CollectionView collectionView,
+        int itemCacheSize,
+        int maxPoolPerType,
+        int prewarmPoolCount)
+    {
+        collectionView.HandlerChanged += (_, _) =>
+        {
+#if ANDROID
+            if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+            {
+                rv.SetItemAnimator(null);
+                rv.HasFixedSize = true;
+                rv.SetItemViewCacheSize(itemCacheSize);
+
+                var configuredTypes = new HashSet<int>();
+                var prewarmedTypes = new HashSet<int>();
+                var pool = rv.GetRecycledViewPool();
+                rv.ChildViewAttachedToWindow += (_, args) =>
+                {
+                    if (pool == null) return;
+                    var vh = rv.GetChildViewHolder(args.View);
+                    if (vh == null) return;
+
+                    int viewType = vh.ItemViewType;
+                    if (configuredTypes.Add(viewType))
+                        pool.SetMaxRecycledViews(viewType, maxPoolPerType);
+
+                    if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
+                        _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
+                };
+            }
+#endif
+        };
+    }
+
+#if ANDROID
+    private async Task PrewarmRecyclerPoolAsync(
+        AndroidX.RecyclerView.Widget.RecyclerView rv,
+        AndroidX.RecyclerView.Widget.RecyclerView.RecycledViewPool pool,
+        int viewType,
+        int targetCount)
+    {
+        try
+        {
+            await Task.Delay(120);
+
+            int batch = 0;
+            while (_isVisible && rv.IsAttachedToWindow)
+            {
+                var adapter = rv.GetAdapter();
+                if (adapter == null || adapter.ItemCount <= 6)
+                    break;
+
+                if (pool.GetRecycledViewCount(viewType) >= targetCount)
+                    break;
+
+                if (adapter.CreateViewHolder(rv, viewType) is not AndroidX.RecyclerView.Widget.RecyclerView.ViewHolder vh)
+                    break;
+
+                pool.PutRecycledView(vh);
+
+                if (++batch >= 2)
+                {
+                    batch = 0;
+                    await Task.Delay(16);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[SourceBrowsePage] PrewarmRecyclerPoolAsync error: {ex.Message}");
+        }
+    }
+#endif
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        _isVisible = true;
         MainActivity.Instance?.SetTabBarVisible(false);
 
         if (_openedWebViewForCf)
@@ -439,6 +542,7 @@ public partial class SourceBrowsePage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _isVisible = false;
 
         var navStack = Navigation?.NavigationStack ?? Shell.Current?.Navigation?.NavigationStack;
         bool isPopped = Navigation == null || !Navigation.NavigationStack.Contains(this);
@@ -618,11 +722,15 @@ public partial class SourceBrowsePage : ContentPage
         double newHeight = Math.Round(cardWidth * 1.5);
 
         NovelGridLayout.Span = cols;
-        if (Math.Abs(_cardHeight - newHeight) > 0.5)
+        if (Math.Abs(_cardHeight - newHeight) > 0.5 || Math.Abs(_cardWidth - cardWidth) > 0.5)
         {
+            _cardWidth = cardWidth;
             _cardHeight = newHeight;
             foreach (var item in _displayNovels)
+            {
+                item.CardWidth = cardWidth;
                 item.CardHeight = newHeight;
+            }
         }
     }
 
@@ -817,7 +925,7 @@ public partial class SourceBrowsePage : ContentPage
 
                     _loadedNovels.AddRange(result.Novels);
                     var newItems = result.Novels
-                        .Select(n => new BrowseNovelDisplayItem(n, GetDisplayTitle(n), _cardHeight))
+                        .Select(n => new BrowseNovelDisplayItem(n, GetDisplayTitle(n), _cardWidth, _cardHeight))
                         .ToList();
 
                     if (reset)

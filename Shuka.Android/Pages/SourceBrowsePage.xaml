@@ -182,7 +182,7 @@
                                 SelectionMode="None"
                                 ItemSizingStrategy="MeasureFirstItem"
                                 Margin="16,12,16,0"
-                                RemainingItemsThreshold="6"
+                                RemainingItemsThreshold="12"
                                 RemainingItemsThresholdReached="OnRemainingItemsThresholdReached">
                     <CollectionView.ItemsLayout>
                         <GridItemsLayout x:Name="NovelGridLayout"

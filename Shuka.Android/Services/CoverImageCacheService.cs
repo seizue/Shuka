@@ -20,7 +20,7 @@ public static class CoverImageCacheService
     private static readonly object _thumbnailLock = new();
     private static volatile bool _thumbDirEnsured;
 
-    private static readonly SemaphoreSlim _coverHttpSemaphore = new(3, 3);
+    private static readonly SemaphoreSlim _coverHttpSemaphore = new(5, 5);
 
     private static readonly HttpClient _coverHttp = CreateCoverHttpClient();
 
@@ -235,6 +235,12 @@ public static class CoverImageCacheService
         if (memHit != null)
             return memHit;
 
+        // Check already-generated disk thumbnails outside the HTTP semaphore so cached covers
+        // never stall behind slow network downloads.
+        string targetPath = GetThumbnailCacheFilePath(coverUrl);
+        if (File.Exists(targetPath))
+            return RegisterThumbnailPath(coverUrl, targetPath);
+
         bool acquired = false;
         try
         {
@@ -248,7 +254,6 @@ public static class CoverImageCacheService
             if (memHit != null)
                 return memHit;
 
-            string targetPath = GetThumbnailCacheFilePath(coverUrl);
             if (File.Exists(targetPath))
                 return RegisterThumbnailPath(coverUrl, targetPath);
 
@@ -414,60 +419,36 @@ public static class CoverImageCacheService
         string? referrerUrl = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(coverUrl) || !Uri.TryCreate(coverUrl, UriKind.Absolute, out var coverUri))
+        if (string.IsNullOrWhiteSpace(coverUrl) || !Uri.TryCreate(coverUrl, UriKind.Absolute, out _))
             return;
 
-        var cached = GetCachedImage(coverUrl);
-        if (cached != null)
+        var cachedThumb = GetCachedThumbnailImage(coverUrl);
+        if (cachedThumb != null)
         {
-            targetImg.Source = cached;
+            targetImg.Source = cachedThumb;
             return;
         }
 
         _ = Task.Run(async () =>
         {
-            bool acquired = false;
             try
             {
-                await _coverHttpSemaphore.WaitAsync(cancellationToken);
-                acquired = true;
-
-                if (cancellationToken.IsCancellationRequested) return;
-
-                var alreadyCached = GetCachedImage(coverUrl);
-                if (alreadyCached != null)
-                {
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        if (cancellationToken.IsCancellationRequested) return;
-                        targetImg.Source = alreadyCached;
-                        ((IView)targetImg).InvalidateMeasure();
-                    });
+                var thumbSource = await GetOrFetchThumbnailImageAsync(coverUrl, referrerUrl, cancellationToken);
+                if (thumbSource == null || cancellationToken.IsCancellationRequested)
                     return;
-                }
 
-                var data = await FetchImageBytesWithBypassAsync(coverUri, referrerUrl, cancellationToken);
-                if (data != null && data.Length > 0)
+                MainThread.BeginInvokeOnMainThread(() =>
                 {
-                    var downsampled = DownsampleBytes(data);
-                    CacheBytes(coverUrl, downsampled);
-                    MainThread.BeginInvokeOnMainThread(() =>
-                    {
-                        if (cancellationToken.IsCancellationRequested) return;
-                        targetImg.Source = ImageSource.FromStream(() => new MemoryStream(downsampled));
+                    if (cancellationToken.IsCancellationRequested) return;
+                    targetImg.Source = thumbSource;
+                    if (targetImg.WidthRequest <= 0 || targetImg.HeightRequest <= 0)
                         ((IView)targetImg).InvalidateMeasure();
-                    });
-                }
+                });
             }
             catch (OperationCanceledException) { /* navigation or reset cancelled */ }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[CoverImageCacheService] Failed to load cover: {ex.Message}");
-            }
-            finally
-            {
-                if (acquired)
-                    _coverHttpSemaphore.Release();
             }
         }, cancellationToken);
     }

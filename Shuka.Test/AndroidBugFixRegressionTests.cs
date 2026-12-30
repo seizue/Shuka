@@ -453,4 +453,25 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("_coverImg.HeightRequest = innerH;", card);
         Assert.Contains("_checkOverlay.Opacity = isSelected ? 1 : 0;", card);
     }
+
+    [Fact]
+    public void SourceBrowsePage_locks_cover_dimensions_prewarms_recycler_pool_and_skips_http_semaphore_for_disk_thumbs()
+    {
+        string xaml         = Read("Shuka.Android/Pages/SourceBrowsePage.xaml");
+        string cs           = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string cacheService = Read("Shuka.Android/Services/CoverImageCacheService.cs");
+
+        Assert.Contains("RemainingItemsThreshold=\"12\"", xaml);
+        Assert.Contains("ConfigureNovelCollectionViewRecycler(NovelCollectionView, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 14);", cs);
+        Assert.Contains("PrewarmRecyclerPoolAsync", cs);
+        Assert.Contains("PlaceholderLilySource", cs);
+        Assert.Contains("_coverImg.WidthRequest = innerW;", cs);
+        Assert.Contains("_coverImg.HeightRequest = innerH;", cs);
+
+        string normalizedCache = cacheService.Replace("\r\n", "\n");
+        int diskCheckIdx = normalizedCache.IndexOf("string targetPath = GetThumbnailCacheFilePath(coverUrl);", StringComparison.Ordinal);
+        int semWaitIdx   = normalizedCache.IndexOf("await _coverHttpSemaphore.WaitAsync(cancellationToken);", StringComparison.Ordinal);
+        Assert.True(diskCheckIdx >= 0 && semWaitIdx > diskCheckIdx);
+        Assert.Contains("if (targetImg.WidthRequest <= 0 || targetImg.HeightRequest <= 0)", cacheService);
+    }
 }
