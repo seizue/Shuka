@@ -14,18 +14,35 @@ internal sealed class DiscoverSourcesController
 {
     private const string PrefKeyPins = "discover_pinned_sources";
     private const string PrefKeyLastSelectedSource = "discover_last_selected_source";
+    public const string PrefKeyJjwxcEnabled = "discover_jjwxc_enabled";
 
     private readonly MainPage _page;
     private IBrowsableAdapter? _selectedSource;
 
     public IBrowsableAdapter? SelectedSource => _selectedSource;
 
+    public static bool IsJjwxcEnabled
+    {
+        get => Preferences.Default.Get(PrefKeyJjwxcEnabled, false);
+        set => Preferences.Default.Set(PrefKeyJjwxcEnabled, value);
+    }
+
+    public static bool IsSourceEnabled(IBrowsableAdapter source)
+        => source is not JjwxcBrowse || IsJjwxcEnabled;
+
     public DiscoverSourcesController(MainPage page)
     {
         _page = page;
+        EnsureValidSelectedSource();
+    }
+
+    public void EnsureValidSelectedSource()
+    {
         string lastSelected = Preferences.Default.Get(PrefKeyLastSelectedSource, "");
-        _selectedSource = DiscoverService.Sources.FirstOrDefault(s => s.SiteName == lastSelected)
-                          ?? DiscoverService.Sources[0];
+        var enabled = DiscoverService.Sources.Where(IsSourceEnabled).ToList();
+        _selectedSource = enabled.FirstOrDefault(s => s.SiteName == lastSelected)
+                          ?? enabled.FirstOrDefault(s => s is not JjwxcBrowse)
+                          ?? enabled.FirstOrDefault();
     }
 
     public List<string> LoadPins()
@@ -49,13 +66,14 @@ internal sealed class DiscoverSourcesController
     public void RebuildSourceList()
     {
         var pins = LoadPins();
-        var sources = DiscoverService.Sources;
+        var sources = DiscoverService.Sources.Where(IsSourceEnabled);
 
         var sorted = sources
             .OrderBy(s =>
             {
+                if (s is JjwxcBrowse) return 0;
                 int idx = pins.IndexOf(s.SiteName);
-                return idx >= 0 ? idx : int.MaxValue;
+                return idx >= 0 ? idx + 1 : int.MaxValue;
             })
             .ThenBy(s => s.SiteName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -77,11 +95,23 @@ internal sealed class DiscoverSourcesController
             return;
         }
 
+        bool shownBrowseHeader = false;
         bool shownPinnedHeader = false;
         bool shownAllHeader = false;
 
         foreach (var source in sorted)
         {
+            if (source is JjwxcBrowse)
+            {
+                if (!shownBrowseHeader)
+                {
+                    container.Children.Add(MakeSectionHeader("BROWSE"));
+                    shownBrowseHeader = true;
+                }
+                container.Children.Add(BuildSourceCard(source, pinned: false));
+                continue;
+            }
+
             bool pinned = pins.Contains(source.SiteName);
 
             if (pinned && !shownPinnedHeader)
@@ -255,8 +285,49 @@ internal sealed class DiscoverSourcesController
         };
         row.Add(iconBadge, 0, 0);
         row.Add(textStack, 1, 0);
-        row.Add(pinBtn, 2, 0);
-        row.Add(chevron, 3, 0);
+        if (source is JjwxcBrowse)
+        {
+            var browseLbl = new Label
+            {
+                Text = "Browse",
+                FontSize = 11,
+                FontAttributes = FontAttributes.Bold,
+                VerticalOptions = LayoutOptions.Center,
+            };
+            browseLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+            var browseArrow = new Label
+            {
+                Text = "\uE5CC",
+                FontFamily = "MaterialSymbols",
+                FontSize = 15,
+                VerticalOptions = LayoutOptions.Center,
+            };
+            browseArrow.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+            var browsePill = new Border
+            {
+                StrokeThickness = 1,
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+                Padding = new Thickness(10, 6),
+                VerticalOptions = LayoutOptions.Center,
+                Content = new HorizontalStackLayout
+                {
+                    Spacing = 2,
+                    VerticalOptions = LayoutOptions.Center,
+                    Children = { browseLbl, browseArrow },
+                },
+            };
+            browsePill.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+            browsePill.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+
+            row.Add(browsePill, 3, 0);
+        }
+        else
+        {
+            row.Add(pinBtn, 2, 0);
+            row.Add(chevron, 3, 0);
+        }
 
         var card = new Border
         {
@@ -316,7 +387,9 @@ internal sealed class DiscoverSourcesController
     {
         _page.UiSourceSelectOptionsContainer.Children.Clear();
 
-        foreach (var source in DiscoverService.Sources)
+        foreach (var source in DiscoverService.Sources
+            .Where(IsSourceEnabled)
+            .OrderByDescending(s => s is JjwxcBrowse))
         {
             bool isSelected = _selectedSource != null && _selectedSource.SiteName == source.SiteName;
             _page.UiSourceSelectOptionsContainer.Children.Add(

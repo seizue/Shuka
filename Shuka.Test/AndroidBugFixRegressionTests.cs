@@ -474,4 +474,93 @@ public class AndroidBugFixRegressionTests
         Assert.True(diskCheckIdx >= 0 && semWaitIdx > diskCheckIdx);
         Assert.Contains("if (targetImg.WidthRequest <= 0 || targetImg.HeightRequest <= 0)", cacheService);
     }
+
+    [Fact]
+    public void DiscoverSearch_routes_Jjwxc_via_SelectedSource_and_Settings_toggle_controls_Pinned_and_modal_visibility()
+    {
+        string mainXaml     = Read("Shuka.Android/Pages/MainPage.xaml");
+        string mainCs       = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string settingsXaml = Read("Shuka.Android/Pages/SettingsPage.xaml").Replace("\r\n", "\n");
+        string settingsCs   = Read("Shuka.Android/Pages/SettingsPage.xaml.cs");
+        string sourcesCs    = Read("Shuka.Android/Controls/DiscoverSourcesController.cs");
+        string controller   = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+        string discover     = Read("Shuka.Core/DiscoverService.cs");
+
+        // Chip next to Pinned Only was removed; Select Search Source modal + Settings toggle used instead.
+        Assert.DoesNotContain("ChipJjwxcZhugong", mainXaml);
+        Assert.DoesNotContain("OnChipJjwxcZhugongTapped", mainCs);
+        Assert.Contains("x:Name=\"JjwxcBackBanner\"", mainXaml);
+        Assert.Contains("OnJjwxcBackBannerTapped", mainCs);
+        Assert.Contains("RefreshDiscoverSourcesState", mainCs);
+
+        // Settings toggle placed after Ad Blocker card, default disabled.
+        int adIdx    = settingsXaml.IndexOf("x:Name=\"AdBlockerSwitch\"", StringComparison.Ordinal);
+        int jjwxcIdx = settingsXaml.IndexOf("x:Name=\"JjwxcBrowseSwitch\"", StringComparison.Ordinal);
+        int trIdx    = settingsXaml.IndexOf("x:Name=\"TranslationCard\"", StringComparison.Ordinal);
+        Assert.True(adIdx >= 0 && jjwxcIdx > adIdx && trIdx > jjwxcIdx);
+        Assert.Contains("OnJjwxcBrowseToggled", settingsCs);
+        Assert.Contains("DiscoverSourcesController.IsJjwxcEnabled", settingsCs);
+
+        Assert.Contains("Preferences.Default.Get(PrefKeyJjwxcEnabled, false)", sourcesCs);
+        Assert.Contains("IsSourceEnabled", sourcesCs);
+        Assert.Contains("if (s is JjwxcBrowse) return 0;", sourcesCs);
+        Assert.Contains("MakeSectionHeader(\"BROWSE\")", sourcesCs);
+        Assert.Contains("Text = \"Browse\"", sourcesCs);
+        Assert.Contains(".Where(IsSourceEnabled)", sourcesCs);
+
+        Assert.Contains("_sourcesController.SelectedSource is JjwxcBrowse", controller);
+        Assert.Contains("RunJjwxcZhugongSearchAsync", controller);
+        Assert.Contains("ReturnToJjwxcResults", controller);
+        Assert.Contains("JjwxcBrowse.ExtractMirrorSearchTitle", controller);
+        Assert.Contains("ExecuteSourceSearchAsync(", controller);
+        Assert.Contains("s is not JjwxcBrowse", controller);
+        Assert.Contains("new JjwxcBrowse()", discover);
+    }
+
+    [Fact]
+    public void SourceBrowsePage_JjwxcZhugong_detail_sheet_provides_FindInSources_across_Global_Selected_Pinned()
+    {
+        string browseXaml = Read("Shuka.Android/Pages/SourceBrowsePage.xaml");
+        string browseCs   = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string sheetsCs   = Read("Shuka.Android/Controls/SourceBrowseSheetsController.cs");
+        string mainCs     = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string searchCs   = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+
+        Assert.Contains("x:Name=\"DetailTagsLabel\"", browseXaml);
+        Assert.Contains("x:Name=\"DetailFindScopeRow\"", browseXaml);
+        Assert.Contains("x:Name=\"DetailFindInSourcesBtn\"", browseXaml);
+        Assert.Contains("OnDetailScopeGlobalTapped", browseCs);
+        Assert.Contains("OnDetailScopeSelectedTapped", browseCs);
+        Assert.Contains("OnDetailScopePinnedTapped", browseCs);
+        Assert.Contains("OnDetailFindInSourcesTapped", browseCs);
+        Assert.Contains("_source is JjwxcBrowse", browseCs);
+
+        Assert.Contains("FindInSourcesFromDetailAsync", sheetsCs);
+        Assert.Contains("SetFindScope", sheetsCs);
+        Assert.Contains("JjwxcBrowse.ExtractMirrorSearchTitle", sheetsCs);
+        Assert.Contains("_source is not JjwxcBrowse && !string.IsNullOrWhiteSpace(novelUrl)", sheetsCs);
+        Assert.Contains("SearchDiscoverFromDetailAsync", mainCs);
+        Assert.Contains("SearchFromExternalAsync", searchCs);
+    }
+
+    [Fact]
+    public void SourceBrowsePage_Jjwxc_uses_grouped_checkable_filter_sheet_and_live_english_tags()
+    {
+        string browseXaml       = Read("Shuka.Android/Pages/SourceBrowsePage.xaml");
+        string browseCs         = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string filterController = Read("Shuka.Android/Controls/JjwxcFilterSheetController.cs");
+        string jjwxcBrowse      = Read("Shuka.Core/Adapters/JjwxcBrowse.cs");
+
+        Assert.Contains("x:Name=\"JjwxcFilterSheetOverlay\"", browseXaml);
+        Assert.Contains("x:Name=\"JjwxcFilterGroupsHost\"", browseXaml);
+        Assert.Contains("OnJjwxcFilterApplyTapped", browseCs);
+        Assert.Contains("JjwxcBrowse.BuildFilterUrl(", browseCs);
+
+        Assert.Contains("JjwxcBrowse.FetchLiveTagsAsync", filterController);
+        Assert.Contains("CreateMultiCheckSection", filterController);
+        Assert.Contains("CreateTagsSection", filterController);
+        Assert.Contains("BuildSheetStructureOnce", filterController);
+        Assert.Contains("BuildCoverUrl(novelId)", jjwxcBrowse);
+        Assert.Contains("JjwxcTagCatalog.TranslateTags", jjwxcBrowse);
+    }
 }

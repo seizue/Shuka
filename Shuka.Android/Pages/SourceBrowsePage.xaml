@@ -590,6 +590,12 @@
                             <Label x:Name="DetailChapterLabel"
                                    FontSize="10"
                                    TextColor="{DynamicResource TextMuted}" />
+                            <Label x:Name="DetailTagsLabel"
+                                   FontSize="10"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="2"
+                                   IsVisible="False"
+                                   TextColor="{DynamicResource AccentLight}" />
                         </VerticalStackLayout>
 
 
@@ -705,6 +711,61 @@
                                TextColor="{DynamicResource TextMuted}" />
                     </VerticalStackLayout>
 
+                    <!-- Find-in-Sources scope selector (shown for discovery-only sources like JJWXC 主攻) -->
+                    <VerticalStackLayout x:Name="DetailFindScopeRow"
+                                         IsVisible="False"
+                                         Padding="16,12,16,0"
+                                         Spacing="6">
+                        <Label Text="Find in Sources Scope"
+                               FontSize="11"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextSecondary}" />
+                        <HorizontalStackLayout Spacing="8">
+                            <Border x:Name="DetailScopeGlobalChip"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="10,6"
+                                    BackgroundColor="{DynamicResource BgInput}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnDetailScopeGlobalTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="DetailScopeGlobalLabel"
+                                       Text="Global"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </Border>
+                            <Border x:Name="DetailScopeSelectedChip"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="10,6"
+                                    BackgroundColor="{DynamicResource BgInput}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnDetailScopeSelectedTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="DetailScopeSelectedLabel"
+                                       Text="Selected"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </Border>
+                            <Border x:Name="DetailScopePinnedChip"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 10"
+                                    Padding="10,6"
+                                    BackgroundColor="{DynamicResource BgInput}">
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnDetailScopePinnedTapped" />
+                                </Border.GestureRecognizers>
+                                <Label x:Name="DetailScopePinnedLabel"
+                                       Text="Pinned Only"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextMuted}" />
+                            </Border>
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+
                     <!-- Action buttons panel -->
                     <Grid ColumnDefinitions="*,*"
                           ColumnSpacing="10"
@@ -759,10 +820,159 @@
                                 <TapGestureRecognizer Tapped="OnDetailDownloadTapped" />
                             </Border.GestureRecognizers>
                         </Border>
+
+                        <!-- Find in Sources (replaces Download for discovery-only sources like JJWXC 主攻) -->
+                        <Border Grid.Column="1"
+                                x:Name="DetailFindInSourcesBtn"
+                                IsVisible="False"
+                                Padding="12,10"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 12"
+                                BackgroundColor="{DynamicResource Accent}">
+                            <HorizontalStackLayout Spacing="6"
+                                                   HorizontalOptions="Center">
+                                <Label Text="&#xE8B6;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="16"
+                                       VerticalOptions="Center"
+                                       TextColor="{DynamicResource TextOnAccent}" />
+                                <Label x:Name="DetailFindInSourcesLabel"
+                                       Text="Find in Sources"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       VerticalOptions="Center"
+                                       TextColor="{DynamicResource TextOnAccent}" />
+                            </HorizontalStackLayout>
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnDetailFindInSourcesTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
                     </Grid>
 
                 </VerticalStackLayout>
             </ScrollView>
+        </Border>
+    </Grid>
+
+    <!-- ── JJWXC Grouped Filter Sheet ───────────────────────────────── -->
+    <Grid x:Name="JjwxcFilterSheetOverlay"
+          IsVisible="False"
+          BackgroundColor="#88000000"
+          HorizontalOptions="Fill"
+          VerticalOptions="Fill">
+        <Grid.GestureRecognizers>
+            <TapGestureRecognizer Tapped="OnJjwxcFilterOverlayTapped" />
+        </Grid.GestureRecognizers>
+
+        <Border x:Name="JjwxcFilterSheet"
+                Margin="0,48,0,0"
+                Padding="0"
+                VerticalOptions="End"
+                MaximumHeightRequest="620"
+                Stroke="{DynamicResource Stroke}"
+                StrokeThickness="1"
+                StrokeShape="RoundRectangle 22,22,0,0"
+                BackgroundColor="{DynamicResource BgCard}"
+                TranslationY="620"
+                Opacity="0">
+            <Border.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnJjwxcFilterSheetTapped" />
+            </Border.GestureRecognizers>
+
+            <Grid RowDefinitions="Auto,*,Auto">
+                <!-- Header -->
+                <VerticalStackLayout Grid.Row="0" Spacing="6" Padding="16,10,16,10">
+                    <BoxView HeightRequest="4" WidthRequest="36"
+                             CornerRadius="2"
+                             HorizontalOptions="Center"
+                             Color="{DynamicResource Stroke}" />
+                    <Grid ColumnDefinitions="*,Auto">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="JJWXC Filters"
+                                   FontSize="16"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}" />
+                            <Label x:Name="JjwxcFilterSubtitleLabel"
+                                   Text="Tap groups to check filters, then Apply"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <Border Grid.Column="1"
+                                BackgroundColor="Transparent"
+                                StrokeThickness="0"
+                                Padding="6">
+                            <Label Text="&#xE5CD;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource TextMuted}" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnJjwxcFilterCloseTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </Grid>
+                    <BoxView HeightRequest="1" Color="{DynamicResource Stroke}" />
+                </VerticalStackLayout>
+
+                <!-- Scrollable grouped checkboxes & tags -->
+                <ScrollView Grid.Row="1" x:Name="JjwxcFilterScrollView">
+                    <VerticalStackLayout x:Name="JjwxcFilterGroupsHost"
+                                         Padding="16,4,16,16"
+                                         Spacing="12" />
+                </ScrollView>
+
+                <!-- Footer action buttons -->
+                <VerticalStackLayout Grid.Row="2" Padding="16,8,16,20" Spacing="8">
+                    <BoxView HeightRequest="1" Color="{DynamicResource Stroke}" />
+                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                        <Border Grid.Column="0"
+                                Padding="12,10"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Stroke="{DynamicResource Stroke}"
+                                BackgroundColor="{DynamicResource BgInput}">
+                            <Label Text="Reset 主攻"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnJjwxcFilterResetTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="1"
+                                Padding="12,10"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 12"
+                                Stroke="{DynamicResource Stroke}"
+                                BackgroundColor="{DynamicResource BgInput}">
+                            <Label Text="Clear"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextSecondary}"
+                                   VerticalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnJjwxcFilterClearTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                        <Border Grid.Column="2"
+                                Padding="14,10"
+                                StrokeThickness="0"
+                                StrokeShape="RoundRectangle 12"
+                                BackgroundColor="{DynamicResource Accent}">
+                            <Label x:Name="JjwxcFilterApplyLabel"
+                                   Text="Apply Filters"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextOnAccent}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnJjwxcFilterApplyTapped" />
+                            </Border.GestureRecognizers>
+                        </Border>
+                    </Grid>
+                </VerticalStackLayout>
+            </Grid>
         </Border>
     </Grid>
 

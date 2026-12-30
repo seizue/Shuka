@@ -102,6 +102,11 @@ public partial class SourceBrowsePage : ContentPage
         private readonly Image _lilyImg;
         private readonly Grid _placeholderGrid;
         private readonly Label _titleLbl;
+        private readonly bool _isMetadataOnlySource;
+        private readonly Label? _metaTopLbl;
+        private readonly Label? _metaAuthorLbl;
+        private readonly Label? _metaTagsLbl;
+        private readonly Label? _metaDescLbl;
         private readonly string? _referrerUrl;
         private readonly Func<NovelEntry, Task> _onTapAsync;
         private readonly Action<NovelEntry> _onLongPress;
@@ -113,10 +118,12 @@ public partial class SourceBrowsePage : ContentPage
             string? referrerUrl,
             double initialWidth,
             double initialHeight,
+            bool isMetadataOnlySource,
             Func<NovelEntry, Task> onTapAsync,
             Action<NovelEntry> onLongPress)
         {
             _referrerUrl = referrerUrl;
+            _isMetadataOnlySource = isMetadataOnlySource;
             _onTapAsync = onTapAsync;
             _onLongPress = onLongPress;
 
@@ -136,7 +143,79 @@ public partial class SourceBrowsePage : ContentPage
                 VerticalOptions = LayoutOptions.Fill,
             };
             _placeholderGrid.SetDynamicResource(Grid.BackgroundColorProperty, "AccentContainer");
-            _placeholderGrid.Add(_lilyImg);
+            if (isMetadataOnlySource)
+            {
+                var badgeLbl = new Label
+                {
+                    Text = "JJWXC",
+                    FontSize = 8.5,
+                    FontAttributes = FontAttributes.Bold,
+                };
+                badgeLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+                var badge = new Border
+                {
+                    StrokeThickness = 0,
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 4 },
+                    Padding = new Thickness(4, 1),
+                    VerticalOptions = LayoutOptions.Center,
+                    Content = badgeLbl,
+                };
+                badge.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+
+                _metaTopLbl = new Label
+                {
+                    FontSize = 8.5,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1,
+                    VerticalOptions = LayoutOptions.Center,
+                };
+                _metaTopLbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+                var topRow = new HorizontalStackLayout
+                {
+                    Spacing = 4,
+                    Children = { badge, _metaTopLbl },
+                };
+
+                _metaAuthorLbl = new Label
+                {
+                    FontSize = 9.5,
+                    FontAttributes = FontAttributes.Bold,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1,
+                };
+                _metaAuthorLbl.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+                _metaTagsLbl = new Label
+                {
+                    FontSize = 8.5,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1,
+                };
+                _metaTagsLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+                _metaDescLbl = new Label
+                {
+                    FontSize = 8.5,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 3,
+                };
+                _metaDescLbl.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
+
+                var metaStack = new VerticalStackLayout
+                {
+                    Spacing = 2,
+                    Padding = new Thickness(6, 6, 6, 36),
+                    VerticalOptions = LayoutOptions.Start,
+                    Children = { topRow, _metaAuthorLbl, _metaTagsLbl, _metaDescLbl },
+                };
+                _placeholderGrid.Add(metaStack);
+            }
+            else
+            {
+                _placeholderGrid.Add(_lilyImg);
+            }
 
             _coverImg = new Image
             {
@@ -258,6 +337,34 @@ public partial class SourceBrowsePage : ContentPage
         {
             if (_item != null && _titleLbl.Text != _item.DisplayTitle)
                 _titleLbl.Text = _item.DisplayTitle;
+
+            if (_isMetadataOnlySource && _item?.Novel is { } novel)
+            {
+                if (_metaTopLbl != null)
+                {
+                    string top = novel.ChapterText ?? "";
+                    if (_metaTopLbl.Text != top)
+                        _metaTopLbl.Text = top;
+                }
+                if (_metaAuthorLbl != null)
+                {
+                    string author = string.IsNullOrWhiteSpace(novel.Author) ? "" : novel.Author;
+                    if (_metaAuthorLbl.Text != author)
+                        _metaAuthorLbl.Text = author;
+                }
+                if (_metaTagsLbl != null)
+                {
+                    string tags = novel.Tags ?? "";
+                    if (_metaTagsLbl.Text != tags)
+                        _metaTagsLbl.Text = tags;
+                }
+                if (_metaDescLbl != null)
+                {
+                    string desc = novel.Description ?? "";
+                    if (_metaDescLbl.Text != desc)
+                        _metaDescLbl.Text = desc;
+                }
+            }
         }
 
         private void ApplySize()
@@ -287,7 +394,9 @@ public partial class SourceBrowsePage : ContentPage
                 if (_coverImg.Source != null)
                     _coverImg.Source = null;
                 _coverImg.Opacity = 0;
-                if (!ReferenceEquals(_lilyImg.Source, PlaceholderLilySource))
+                if (_isMetadataOnlySource)
+                    _lilyImg.Source = null;
+                else if (!ReferenceEquals(_lilyImg.Source, PlaceholderLilySource))
                     _lilyImg.Source = PlaceholderLilySource;
                 _placeholderGrid.Opacity = 1;
                 return;
@@ -355,6 +464,8 @@ public partial class SourceBrowsePage : ContentPage
 
     private SourceFilter? _activeFilter;
     private readonly List<(Border Pill, SourceFilter Filter)> _customFilterPills = new();
+    private readonly JjwxcFilterState? _jjwxcFilterState;
+    private readonly JjwxcFilterSheetController? _jjwxcFilterController;
 
     // Internal UI accessors for SourceBrowseSheetsController
     internal Grid UiImageContextMenuOverlay => ImageContextMenuOverlay;
@@ -384,9 +495,25 @@ public partial class SourceBrowsePage : ContentPage
     internal Label UiDetailTitleLabel => DetailTitleLabel;
     internal Label UiDetailAuthorLabel => DetailAuthorLabel;
     internal Label UiDetailChapterLabel => DetailChapterLabel;
+    internal Label UiDetailTagsLabel => DetailTagsLabel;
     internal Label UiDetailSummaryLabel => DetailSummaryLabel;
     internal Label UiDetailNoSummaryLabel => DetailNoSummaryLabel;
     internal Label UiDetailBookmarkIcon => DetailBookmarkIcon;
+    internal VerticalStackLayout UiDetailFindScopeRow => DetailFindScopeRow;
+    internal Border UiDetailScopeGlobalChip => DetailScopeGlobalChip;
+    internal Label UiDetailScopeGlobalLabel => DetailScopeGlobalLabel;
+    internal Border UiDetailScopeSelectedChip => DetailScopeSelectedChip;
+    internal Label UiDetailScopeSelectedLabel => DetailScopeSelectedLabel;
+    internal Border UiDetailScopePinnedChip => DetailScopePinnedChip;
+    internal Label UiDetailScopePinnedLabel => DetailScopePinnedLabel;
+    internal Border UiDetailDownloadBtn => DetailDownloadBtn;
+    internal Border UiDetailFindInSourcesBtn => DetailFindInSourcesBtn;
+    internal Label UiDetailFindInSourcesLabel => DetailFindInSourcesLabel;
+    internal Grid UiJjwxcFilterSheetOverlay => JjwxcFilterSheetOverlay;
+    internal Border UiJjwxcFilterSheet => JjwxcFilterSheet;
+    internal Label UiJjwxcFilterSubtitleLabel => JjwxcFilterSubtitleLabel;
+    internal VerticalStackLayout UiJjwxcFilterGroupsHost => JjwxcFilterGroupsHost;
+    internal Label UiJjwxcFilterApplyLabel => JjwxcFilterApplyLabel;
 
     public SourceBrowsePage(IBrowsableAdapter source, string? initialQuery = null)
     {
@@ -396,13 +523,29 @@ public partial class SourceBrowsePage : ContentPage
         _sheets = new SourceBrowseSheetsController(this, source, OnDownloadTapped);
 
         TitleLabel.Text = source.SiteName;
+        if (source is JjwxcBrowse)
+            SearchEntry.Placeholder = "Search JJWXC (title, author, tags)...";
         SearchEntry.TextChanged += (_, e) =>
             SearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
 
         bool isEnglishSource = BookService.IsEnglishOnlySource(source.SiteName);
         TranslateToggleBtn.IsVisible = !isEnglishSource;
 
-        if (source.Filters != null && source.Filters.Count > 0)
+        if (source is JjwxcBrowse)
+        {
+            _jjwxcFilterState = new JjwxcFilterState();
+            _jjwxcFilterController = new JjwxcFilterSheetController(
+                this,
+                _jjwxcFilterState,
+                async () =>
+                {
+                    _jjwxcFilterController?.BuildTopBarPills(FilterPillsStack);
+                    await LoadPageAsync(reset: true);
+                });
+            _jjwxcFilterController.BuildTopBarPills(FilterPillsStack);
+            _jjwxcFilterController.PreloadLiveTags();
+        }
+        else if (source.Filters != null && source.Filters.Count > 0)
         {
             FilterPillsStack.Children.Clear();
             _customFilterPills.Clear();
@@ -440,6 +583,7 @@ public partial class SourceBrowsePage : ContentPage
             _source.HomeUrl,
             _cardWidth,
             _cardHeight,
+            _source is JjwxcBrowse,
             HandleCardTapAsync,
             n => _ = _sheets.ShowImageContextMenuAsync(
                 string.IsNullOrWhiteSpace(n.CoverUrl) ? null : n.CoverUrl.Trim(),
@@ -570,6 +714,11 @@ public partial class SourceBrowsePage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
+        if (_jjwxcFilterController?.IsOpen == true)
+        {
+            _ = _jjwxcFilterController.HideAsync();
+            return true;
+        }
         if (_sheets.IsDetailSheetOpen)
         {
             _ = _sheets.HideNovelDetailAsync();
@@ -800,6 +949,12 @@ public partial class SourceBrowsePage : ContentPage
 
     private void RefreshPills()
     {
+        if (_jjwxcFilterController != null)
+        {
+            _jjwxcFilterController.BuildTopBarPills(FilterPillsStack);
+            return;
+        }
+
         if (_source.Filters != null && _source.Filters.Count > 0)
         {
             foreach (var (pill, filter) in _customFilterPills)
@@ -838,7 +993,7 @@ public partial class SourceBrowsePage : ContentPage
         _query = "";
         SearchClearBtn.IsVisible = false;
         _mode = BrowseMode.Recent;
-        if (_source.Filters != null && _source.Filters.Count > 0)
+        if (_jjwxcFilterController == null && _source.Filters != null && _source.Filters.Count > 0)
             _activeFilter = _source.Filters[0];
         RefreshPills();
         await LoadPageAsync(reset: true);
@@ -891,15 +1046,27 @@ public partial class SourceBrowsePage : ContentPage
             using var browseTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(browseTimeoutCts.Token, _browseCts.Token);
 
-            ListingPage result = _mode switch
+            ListingPage result;
+            if (_source is JjwxcBrowse && _jjwxcFilterState != null)
             {
-                BrowseMode.Popular => await _service.GetPopularAsync(_source, _page, ct: linkedCts.Token),
-                BrowseMode.Top500 => await GetTop500PageAsync(_source, _page, linkedCts.Token),
-                BrowseMode.Search => await _service.SearchAsync(_source, _query, _page, ct: linkedCts.Token),
-                _ => _activeFilter != null
-                    ? await _service.FetchPageAsync(_source, _activeFilter.UrlGenerator(_page), ct: linkedCts.Token)
-                    : await _service.GetRecentAsync(_source, _page, ct: linkedCts.Token),
-            };
+                string filterUrl = JjwxcBrowse.BuildFilterUrl(
+                    _jjwxcFilterState,
+                    _mode == BrowseMode.Search ? _query : "",
+                    _page);
+                result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
+            }
+            else
+            {
+                result = _mode switch
+                {
+                    BrowseMode.Popular => await _service.GetPopularAsync(_source, _page, ct: linkedCts.Token),
+                    BrowseMode.Top500 => await GetTop500PageAsync(_source, _page, linkedCts.Token),
+                    BrowseMode.Search => await _service.SearchAsync(_source, _query, _page, ct: linkedCts.Token),
+                    _ => _activeFilter != null
+                        ? await _service.FetchPageAsync(_source, _activeFilter.UrlGenerator(_page), ct: linkedCts.Token)
+                        : await _service.GetRecentAsync(_source, _page, ct: linkedCts.Token),
+                };
+            }
 
             _hasMore = result.HasNextPage;
             _page++;
@@ -1295,4 +1462,42 @@ public partial class SourceBrowsePage : ContentPage
 
     private async void OnDetailDownloadTapped(object sender, TappedEventArgs e)
         => await _sheets.DownloadFromDetailAsync();
+
+    private void OnDetailScopeGlobalTapped(object sender, TappedEventArgs e)
+        => _sheets.SetFindScope(DiscoverSearchScope.Global);
+
+    private void OnDetailScopeSelectedTapped(object sender, TappedEventArgs e)
+        => _sheets.SetFindScope(DiscoverSearchScope.SelectedSource);
+
+    private void OnDetailScopePinnedTapped(object sender, TappedEventArgs e)
+        => _sheets.SetFindScope(DiscoverSearchScope.PinnedSources);
+
+    private async void OnDetailFindInSourcesTapped(object sender, TappedEventArgs e)
+        => await _sheets.FindInSourcesFromDetailAsync();
+
+    private async void OnJjwxcFilterOverlayTapped(object sender, TappedEventArgs e)
+    {
+        if (_jjwxcFilterController != null)
+            await _jjwxcFilterController.HideAsync();
+    }
+
+    private void OnJjwxcFilterSheetTapped(object sender, TappedEventArgs e) { }
+
+    private async void OnJjwxcFilterCloseTapped(object sender, TappedEventArgs e)
+    {
+        if (_jjwxcFilterController != null)
+            await _jjwxcFilterController.HideAsync();
+    }
+
+    private void OnJjwxcFilterResetTapped(object sender, TappedEventArgs e)
+        => _jjwxcFilterController?.ResetDraftToZhugong();
+
+    private void OnJjwxcFilterClearTapped(object sender, TappedEventArgs e)
+        => _jjwxcFilterController?.ClearDraft();
+
+    private async void OnJjwxcFilterApplyTapped(object sender, TappedEventArgs e)
+    {
+        if (_jjwxcFilterController != null)
+            await _jjwxcFilterController.ApplyDraftAsync();
+    }
 }

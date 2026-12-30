@@ -558,14 +558,40 @@
                 </ScrollView>
 
                 <!-- Global search results -->
-                <Grid Grid.Row="1" x:Name="SearchResultsView" IsVisible="False" RowDefinitions="Auto,*">
-                    <Label Grid.Row="0"
+                <Grid Grid.Row="1" x:Name="SearchResultsView" IsVisible="False" RowDefinitions="Auto,Auto,*">
+                    <Border Grid.Row="0"
+                            x:Name="JjwxcBackBanner"
+                            IsVisible="False"
+                            Margin="16,10,16,0"
+                            Padding="12,8"
+                            Stroke="{DynamicResource AccentLight}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 10"
+                            BackgroundColor="{DynamicResource AccentContainer}">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnJjwxcBackBannerTapped" />
+                        </Border.GestureRecognizers>
+                        <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                            <Label Text="&#xE5C4;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="15"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <Label x:Name="JjwxcBackBannerLabel"
+                                   Text="Back to JJWXC 主攻 results"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </Border>
+                    <Label Grid.Row="1"
                            x:Name="SearchResultsLabel"
                            FontSize="13"
                            FontAttributes="Bold"
                            TextColor="{DynamicResource TextMuted}"
                            Margin="20,12,20,4" />
-                    <ScrollView Grid.Row="1">
+                    <ScrollView Grid.Row="2">
                         <VerticalStackLayout Padding="16,4,16,40" Spacing="8"
                                              x:Name="SearchResultsList" />
                     </ScrollView>

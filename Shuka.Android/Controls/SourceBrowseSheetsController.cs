@@ -22,6 +22,7 @@ internal sealed class SourceBrowseSheetsController
 
     private bool _isDetailSheetOpen;
     private NovelEntry? _activeDetailNovel;
+    private DiscoverSearchScope _findScope = DiscoverSearchScope.Global;
     private CancellationTokenSource? _translateCts;
     private CancellationTokenSource? _toastCts;
 
@@ -62,7 +63,7 @@ internal sealed class SourceBrowseSheetsController
         _page.UiImageContextMenuCopyImageBtn.IsVisible = hasImage;
         _page.UiImageContextMenuCopyUrlBtn.IsVisible = hasImage;
         _page.UiImageContextMenuCopyTitleBtn.IsVisible = !string.IsNullOrWhiteSpace(novelTitle);
-        _page.UiImageContextMenuFetchBtn.IsVisible = !string.IsNullOrWhiteSpace(novelUrl);
+        _page.UiImageContextMenuFetchBtn.IsVisible = _source is not JjwxcBrowse && !string.IsNullOrWhiteSpace(novelUrl);
         _page.UiImageContextMenuCopyNovelUrlBtn.IsVisible = !string.IsNullOrWhiteSpace(novelUrl);
 
         _page.UiImageContextMenuOverlay.IsVisible = true;
@@ -124,7 +125,7 @@ internal sealed class SourceBrowseSheetsController
     {
         var url = _currentContextMenuNovelUrl;
         await HideImageContextMenuSheetAsync();
-        if (string.IsNullOrWhiteSpace(url)) return;
+        if (_source is JjwxcBrowse || string.IsNullOrWhiteSpace(url)) return;
 
         MainPage.Instance?.FillUrlFromWebView(url);
         await Shell.Current.GoToAsync("//MainPage", animate: false);
@@ -232,6 +233,27 @@ internal sealed class SourceBrowseSheetsController
             ?? (novel.ChapterCount.HasValue ? $"{novel.ChapterCount} chapters" : "");
         _page.UiDetailChapterLabel.Text = chapterText;
         _page.UiDetailChapterLabel.IsVisible = !string.IsNullOrWhiteSpace(chapterText);
+
+        bool hasTags = !string.IsNullOrWhiteSpace(novel.Tags);
+        _page.UiDetailTagsLabel.Text = novel.Tags ?? "";
+        _page.UiDetailTagsLabel.IsVisible = hasTags;
+
+        bool isJjwxc = _source is JjwxcBrowse;
+        _page.UiDetailFindScopeRow.IsVisible = isJjwxc;
+        _page.UiDetailDownloadBtn.IsVisible = !isJjwxc;
+        _page.UiDetailFindInSourcesBtn.IsVisible = isJjwxc;
+        if (isJjwxc)
+        {
+            string? selectedName = MainPage.Instance?.SelectedDiscoverSourceName;
+            bool selectedIsSelf = string.Equals(selectedName, _source.SiteName, StringComparison.OrdinalIgnoreCase);
+            _page.UiDetailScopeSelectedChip.IsVisible = !selectedIsSelf;
+
+            var initialScope = MainPage.Instance?.CurrentSearchScope ?? DiscoverSearchScope.Global;
+            if (selectedIsSelf && initialScope == DiscoverSearchScope.SelectedSource)
+                initialScope = DiscoverSearchScope.Global;
+            _findScope = initialScope;
+            UpdateFindScopeChipsUi();
+        }
 
         bool hasSummary = !string.IsNullOrWhiteSpace(novel.Description);
         _page.UiDetailSummaryLabel.Text = novel.Description ?? "";
@@ -425,6 +447,62 @@ internal sealed class SourceBrowseSheetsController
         await HideNovelDetailAsync();
         if (novel != null)
             _onDownloadRequested(novel);
+    }
+
+    public void SetFindScope(DiscoverSearchScope scope)
+    {
+        _findScope = scope;
+        UpdateFindScopeChipsUi();
+    }
+
+    public async Task FindInSourcesFromDetailAsync()
+    {
+        var novel = _activeDetailNovel;
+        if (novel == null) return;
+
+        string mirrorQuery = _source is JjwxcBrowse
+            ? JjwxcBrowse.ExtractMirrorSearchTitle(novel.Title)
+            : novel.Title;
+        var scope = _findScope;
+
+        await HideNovelDetailAsync();
+        if (string.IsNullOrWhiteSpace(mirrorQuery)) return;
+
+        if (Shell.Current?.Navigation is { } nav && nav.NavigationStack.Contains(_page))
+            await nav.PopAsync(true);
+
+        if (MainPage.Instance is { } mainPage)
+            await mainPage.SearchDiscoverFromDetailAsync(mirrorQuery, scope);
+    }
+
+    private void UpdateFindScopeChipsUi()
+    {
+        StyleFindScopeChip(_page.UiDetailScopeGlobalChip, _page.UiDetailScopeGlobalLabel,
+            _findScope == DiscoverSearchScope.Global);
+        StyleFindScopeChip(_page.UiDetailScopeSelectedChip, _page.UiDetailScopeSelectedLabel,
+            _findScope == DiscoverSearchScope.SelectedSource);
+        StyleFindScopeChip(_page.UiDetailScopePinnedChip, _page.UiDetailScopePinnedLabel,
+            _findScope == DiscoverSearchScope.PinnedSources);
+
+        string? selectedName = MainPage.Instance?.SelectedDiscoverSourceName;
+        _page.UiDetailScopeSelectedLabel.Text = string.IsNullOrWhiteSpace(selectedName)
+            ? "Selected"
+            : $"Selected: {selectedName}";
+
+        string targetLabel = _findScope switch
+        {
+            DiscoverSearchScope.SelectedSource => selectedName ?? "Selected",
+            DiscoverSearchScope.PinnedSources => "Pinned",
+            _ => "Global",
+        };
+        _page.UiDetailFindInSourcesLabel.Text = $"Find in Sources ({targetLabel})";
+    }
+
+    private static void StyleFindScopeChip(Border chip, Label label, bool active)
+    {
+        chip.SetDynamicResource(Border.BackgroundColorProperty, active ? "AccentContainer" : "BgInput");
+        chip.SetDynamicResource(Border.StrokeProperty, active ? "AccentLight" : "Stroke");
+        label.SetDynamicResource(Label.TextColorProperty, active ? "AccentLight" : "TextMuted");
     }
 
     private void UpdateDetailBookmarkIcon(bool isBookmarked)

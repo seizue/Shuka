@@ -30,6 +30,9 @@ public partial class MainPage : ContentPage
     private bool _tabInitialized;
     private bool _suppressDraftWrites;
 
+    internal DiscoverSearchScope CurrentSearchScope => _searchController.CurrentScope;
+    internal string? SelectedDiscoverSourceName => _sourcesController.SelectedSource?.SiteName;
+
     // Internal UI accessors for DiscoverSourcesController & DiscoverSearchController
     internal VerticalStackLayout UiDiscoverSourceList => DiscoverSourceList;
     internal ScrollView UiDiscoverSourceScrollView => DiscoverSourceScrollView;
@@ -45,6 +48,8 @@ public partial class MainPage : ContentPage
     internal Border UiChipSelected => ChipSelected;
     internal Label UiChipSelectedLabel => ChipSelectedLabel;
     internal Border UiChipPinned => ChipPinned;
+    internal Border UiJjwxcBackBanner => JjwxcBackBanner;
+    internal Label UiJjwxcBackBannerLabel => JjwxcBackBannerLabel;
     internal Grid UiSourceSelectModal => SourceSelectModal;
     internal Border UiSourceSelectBottomSheet => SourceSelectBottomSheet;
     internal VerticalStackLayout UiSourceSelectOptionsContainer => SourceSelectOptionsContainer;
@@ -154,6 +159,7 @@ public partial class MainPage : ContentPage
             SetActiveTab(DownloadPanel.IsVisible);
             UpdateBookmarksBadge();
             UpdateDiscoverBottomInset();
+            RefreshDiscoverSourcesState();
         }
         catch (Exception ex)
         {
@@ -322,6 +328,32 @@ public partial class MainPage : ContentPage
         _ = DownloadPanel.ScrollToAsync(0, 0, false);
     }
 
+    internal void RefreshDiscoverSourcesState()
+    {
+        _sourcesController.EnsureValidSelectedSource();
+        _searchController.UpdateScopeUi();
+
+        if (_discoverBuilt && DiscoverPanel.IsVisible)
+            _sourcesController.RebuildSourceList();
+        else
+            _sourcesDirty = true;
+    }
+
+    internal async Task SearchDiscoverFromDetailAsync(string query, DiscoverSearchScope scope)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return;
+
+        SetActiveTab(download: false);
+        if (!_discoverBuilt || _sourcesDirty)
+        {
+            _discoverBuilt = true;
+            _sourcesDirty = false;
+            _sourcesController.RebuildSourceList();
+        }
+
+        await _searchController.SearchFromExternalAsync(query, scope);
+    }
+
     // ── Discover search forwarding ───────────────────────────────────────────
 
     private async void OnGlobalSearchCompleted(object sender, EventArgs e)
@@ -364,6 +396,9 @@ public partial class MainPage : ContentPage
 
     private async void OnChipPinnedTapped(object sender, EventArgs e)
         => await _searchController.SetScopeAsync(DiscoverSearchScope.PinnedSources);
+
+    private void OnJjwxcBackBannerTapped(object sender, TappedEventArgs e)
+        => _searchController.ReturnToJjwxcResults();
 
     private async void OnSourceSelectModalBackgroundTapped(object sender, TappedEventArgs e)
         => await _sourcesController.CloseSourceSelectModalAsync();

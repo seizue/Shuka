@@ -1,4 +1,5 @@
 using Shuka.Android.Behaviors;
+using Shuka.Android.Controls;
 using Shuka.Android.Services;
 using Shuka.Core;
 using System.Text.Json;
@@ -19,6 +20,7 @@ public partial class SettingsPage : ContentPage
     // ── Automatic backup UI state ─────────────────────────────────────────────
     private bool _isInitializingAutoBackup;
     private bool _isAutoBackupRunning;
+    private bool _isInitializingJjwxcToggle;
 
     public SettingsPage()
     {
@@ -27,6 +29,9 @@ public partial class SettingsPage : ContentPage
 
         // Initialize ad blocker switch state and collapsed category summaries
         AdBlockerSwitch.IsToggled = AdBlockerService.Instance.IsEnabled;
+        _isInitializingJjwxcToggle = true;
+        JjwxcBrowseSwitch.IsToggled = DiscoverSourcesController.IsJjwxcEnabled;
+        _isInitializingJjwxcToggle = false;
         _selectedEngine = TranslationSettings.Engine;
         RefreshRadios(App.CurrentTheme);
         RefreshDownloadPath();
@@ -545,6 +550,13 @@ public partial class SettingsPage : ContentPage
             : "Ad blocker disabled. Ads and trackers will load normally.";
         
         System.Diagnostics.Debug.WriteLine($"[Settings] Ad blocker: {(e.Value ? "enabled" : "disabled")}");
+    }
+
+    private void OnJjwxcBrowseToggled(object sender, ToggledEventArgs e)
+    {
+        if (_isInitializingJjwxcToggle) return;
+        DiscoverSourcesController.IsJjwxcEnabled = e.Value;
+        MainPage.Instance?.RefreshDiscoverSourcesState();
     }
 
     // ── Update ────────────────────────────────────────────────────────────────
