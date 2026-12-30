@@ -32,14 +32,6 @@ Shuka is **not affiliated with** these sources and **does not have any affiliati
 
 See [Supported_Sites.md](Supported_Sites.md) for the full list of supported sites.
 
-> [!TIP]
->**Tip for Large Novels (400–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI as an unlimited fallback engine, and writes each chapter to disk as it completes so progress is never lost on interruption. 
-
-> [!NOTE]
-> **Note on Rate Limits (200+ Chapters):** Free translation providers enforce request quotas. Shuka paces downloads gently and saves progress chapter-by-chapter so a rate limit never loses work.
-
-
-
 ## Translation Engine
 
 All translation flows through a shared pipeline in [`Shuka.Core`](Shuka.Core) behind the `ITextTranslator` interface, so Windows and Android behave identically.
@@ -49,6 +41,12 @@ All translation flows through a shared pipeline in [`Shuka.Core`](Shuka.Core) be
 - **Browser Translate (Windows CLI)** — Playwright-driven `translate.google.com`.
 
 Whatever engine you pick, Shuka fails over automatically so downloads never stall.
+
+> [!TIP]
+>**Tip for Large Novels (300–1000+ Chapters):** The Android app is throttled by mobile network conditions and background processing limits. For novels with 400 or more chapters, the **Windows PowerShell CLI** is significantly faster — it runs uncapped in the background, uses Local AI as an unlimited fallback engine, and writes each chapter to disk as it completes so progress is never lost on interruption.
+
+> [!NOTE]
+> **Note on Rate Limits (200+ Chapters):** Free translation providers enforce request quotas. Shuka paces downloads gently and saves progress chapter-by-chapter so a rate limit never loses work.
 
 ## Building from source
 
