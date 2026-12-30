@@ -60,7 +60,7 @@ internal sealed class DiscoverSearchController
         _sourcesController = sourcesController;
 
         _page.UiSearchResultsCollectionView.ItemTemplate = new SearchResultTemplateSelector(
-            onQueuedAsync: () => _page.ShowQueuedBannerPublic(),
+            onQueuedAsync: (title, subtitle) => _page.ShowQueuedBannerPublic(title, subtitle),
             onUrlFetched: _page.FillUrlFromWebView,
             onJjwxcSearchMirrorAsync: SearchMirrorFromJjwxcAsync,
             onRetryFailedSourceAsync: RetrySingleSourceItemAsync,

@@ -617,4 +617,24 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("MergeAndRankResults(results, query)", searchController);
         Assert.Contains("SelectedDiscoverSourcesSummary", sheetsController);
     }
+
+    [Fact]
+    public void MainPage_search_result_download_shows_DiscoverQueuedBanner_and_updates_button_state()
+    {
+        string mainXaml    = Read("Shuka.Android/Pages/MainPage.xaml");
+        string mainCs      = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string searchCells = Read("Shuka.Android/Controls/SearchResultCells.cs");
+
+        Assert.Contains("x:Name=\"DiscoverQueuedBanner\"", mainXaml);
+        Assert.Contains("x:Name=\"DiscoverQueuedBannerTitle\"", mainXaml);
+        Assert.Contains("OnDiscoverQueuedBannerTapped", mainXaml);
+
+        Assert.Contains("if (DiscoverPanel.IsVisible)", mainCs);
+        Assert.Contains("ShowDiscoverQueuedBannerAsync", mainCs);
+        Assert.Contains("DiscoverQueuedBanner.Margin", mainCs);
+
+        Assert.Contains("UpdateDownloadButtonVisual", searchCells);
+        Assert.Contains("FindMatchingDownloadFast", searchCells);
+        Assert.Contains("Download started:", searchCells);
+    }
 }

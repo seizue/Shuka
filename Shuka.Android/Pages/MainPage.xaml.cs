@@ -30,6 +30,8 @@ public partial class MainPage : ContentPage
     private bool _tabInitialized;
     private bool _suppressDraftWrites;
 
+    private CancellationTokenSource? _discoverQueuedCts;
+
     internal DiscoverSearchScope CurrentSearchScope => _searchController.CurrentScope;
     internal string? SelectedDiscoverSourceName => _sourcesController.SelectedSource?.SiteName;
     internal string SelectedDiscoverSourcesSummary => _sourcesController.GetSelectedChipSummary();
@@ -321,6 +323,7 @@ public partial class MainPage : ContentPage
         DiscoverSourceList.Padding = new Thickness(sourcePad.Left, sourcePad.Top, sourcePad.Right, bottomInset);
 
         SearchResultsFooterSpacer.HeightRequest = bottomInset;
+        DiscoverQueuedBanner.Margin = new Thickness(16, 0, 16, bottomInset);
     }
 
     /// <summary>
@@ -562,7 +565,60 @@ public partial class MainPage : ContentPage
         await Task.WhenAll(entries.Select(e => e.FadeToAsync(1.0, 150)));
     }
 
-    internal Task ShowQueuedBannerPublic() => ShowQueuedBanner();
+    internal Task ShowQueuedBannerPublic(string? title = null, string? subtitle = null)
+    {
+        if (DiscoverPanel.IsVisible)
+            return ShowDiscoverQueuedBannerAsync(title, subtitle);
+
+        return ShowQueuedBanner();
+    }
+
+    private async Task ShowDiscoverQueuedBannerAsync(string? title, string? subtitle)
+    {
+        _discoverQueuedCts?.Cancel();
+        _discoverQueuedCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _discoverQueuedCts = cts;
+
+        DiscoverQueuedBanner.CancelAnimations();
+        DiscoverQueuedBannerTitle.Text = string.IsNullOrWhiteSpace(title) ? "Download started!" : title;
+        DiscoverQueuedBannerSub.Text = string.IsNullOrWhiteSpace(subtitle)
+            ? "Tap to view in Downloads"
+            : subtitle;
+        DiscoverQueuedBanner.Opacity = 0;
+        DiscoverQueuedBanner.TranslationY = 20;
+        DiscoverQueuedBanner.IsVisible = true;
+
+        await Task.WhenAll(
+            DiscoverQueuedBanner.FadeToAsync(1.0, 220, Easing.CubicOut),
+            DiscoverQueuedBanner.TranslateToAsync(0, 0, 220, Easing.CubicOut));
+
+        try
+        {
+            await Task.Delay(3000, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (cts.IsCancellationRequested) return;
+
+        await Task.WhenAll(
+            DiscoverQueuedBanner.FadeToAsync(0, 220, Easing.CubicIn),
+            DiscoverQueuedBanner.TranslateToAsync(0, 20, 220, Easing.CubicIn));
+
+        if (!cts.IsCancellationRequested)
+            DiscoverQueuedBanner.IsVisible = false;
+    }
+
+    private async void OnDiscoverQueuedBannerTapped(object sender, TappedEventArgs e)
+    {
+        _discoverQueuedCts?.Cancel();
+        DiscoverQueuedBanner.CancelAnimations();
+        DiscoverQueuedBanner.IsVisible = false;
+        await Shell.Current.GoToAsync("//DownloadsPage", animate: false);
+    }
 
     private async Task ShowQueuedBanner()
     {

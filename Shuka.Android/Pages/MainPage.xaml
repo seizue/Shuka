@@ -654,6 +654,52 @@
                     </Grid>
                 </Border>
 
+                <!-- Floating download queued toast banner for Discover -->
+                <Border Grid.Row="1"
+                        x:Name="DiscoverQueuedBanner"
+                        IsVisible="False"
+                        Opacity="0"
+                        Margin="16,0,16,40"
+                        VerticalOptions="End"
+                        BackgroundColor="{DynamicResource AccentContainer}"
+                        Stroke="{DynamicResource AccentLight}"
+                        StrokeThickness="1"
+                        StrokeShape="RoundRectangle 14"
+                        Padding="14,12">
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnDiscoverQueuedBannerTapped" />
+                    </Border.GestureRecognizers>
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="&#xE2C4;"
+                               FontFamily="{DynamicResource IconFont}"
+                               FontSize="20"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                            <Label x:Name="DiscoverQueuedBannerTitle"
+                                   Text="Download started!"
+                                   FontSize="13"
+                                   FontAttributes="Bold"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
+                                   TextColor="{DynamicResource AccentLight}" />
+                            <Label x:Name="DiscoverQueuedBannerSub"
+                                   Text="Tap to track progress in Downloads"
+                                   FontSize="11"
+                                   LineBreakMode="TailTruncation"
+                                   MaxLines="1"
+                                   TextColor="{DynamicResource TextSecondary}" />
+                        </VerticalStackLayout>
+                        <Label Grid.Column="2"
+                               Text="View"
+                               FontSize="12"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource AccentLight}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                </Border>
+
             </Grid>
         </Grid>
 

@@ -150,7 +150,7 @@ internal sealed class SearchResultTemplateSelector : DataTemplateSelector
     private readonly DataTemplate _loadMoreTemplate;
 
     public SearchResultTemplateSelector(
-        Func<Task> onQueuedAsync,
+        Func<string?, string?, Task> onQueuedAsync,
         Action<string> onUrlFetched,
         Func<string, Task> onJjwxcSearchMirrorAsync,
         Func<SearchFailedSourceItem, Task> onRetryFailedSourceAsync,
@@ -182,7 +182,7 @@ internal sealed class SearchResultRowView : ContentView
 
     public SearchResultRowView(
         int columns,
-        Func<Task> onQueuedAsync,
+        Func<string?, string?, Task> onQueuedAsync,
         Action<string> onUrlFetched)
     {
         var colDefs = new ColumnDefinitionCollection();
@@ -232,7 +232,7 @@ internal sealed class SearchResultCardView : ContentView
     private const double CoverHeight = 95;
     private static readonly ImageSource PlaceholderLilySource = ImageSource.FromFile("lily.png");
 
-    private readonly Func<Task> _onQueuedAsync;
+    private readonly Func<string?, string?, Task> _onQueuedAsync;
     private readonly Action<string> _onUrlFetched;
 
     private readonly Border _card;
@@ -244,6 +244,8 @@ internal sealed class SearchResultCardView : ContentView
     private readonly Label _titleLbl;
     private readonly Label _authorLbl;
     private readonly Label _chapterLbl;
+    private readonly Border _dlBtn;
+    private readonly Label _dlIcon;
 
     private NovelEntry? _novel;
     private IBrowsableAdapter? _source;
@@ -251,7 +253,7 @@ internal sealed class SearchResultCardView : ContentView
     private string? _activeCoverUrl;
     private bool _suppressCardTap;
 
-    public SearchResultCardView(Func<Task> onQueuedAsync, Action<string> onUrlFetched)
+    public SearchResultCardView(Func<string?, string?, Task> onQueuedAsync, Action<string> onUrlFetched)
     {
         _onQueuedAsync = onQueuedAsync;
         _onUrlFetched = onUrlFetched;
@@ -368,7 +370,7 @@ internal sealed class SearchResultCardView : ContentView
         };
         _chapterLbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
-        var dlIcon = new Label
+        _dlIcon = new Label
         {
             Text = "\uF090",
             FontFamily = "MaterialSymbols",
@@ -376,45 +378,72 @@ internal sealed class SearchResultCardView : ContentView
             VerticalOptions = LayoutOptions.Center,
             HorizontalOptions = LayoutOptions.Center,
         };
-        dlIcon.SetDynamicResource(Label.TextColorProperty, "TextOnAccent");
+        _dlIcon.SetDynamicResource(Label.TextColorProperty, "TextOnAccent");
 
-        var dlBtn = new Border
+        _dlBtn = new Border
         {
             StrokeThickness = 0,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 6 },
             WidthRequest = 26,
             HeightRequest = 26,
             Padding = new Thickness(0),
-            Content = dlIcon,
+            Content = _dlIcon,
         };
-        dlBtn.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
-        dlBtn.GestureRecognizers.Add(new TapGestureRecognizer
+        _dlBtn.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
+        _dlBtn.GestureRecognizers.Add(new TapGestureRecognizer
         {
             Command = new Command(async () =>
             {
                 if (_novel is not { } novel) return;
                 _suppressCardTap = true;
-                await dlBtn.ScaleToAsync(0.93, 70, Easing.CubicOut);
-                await dlBtn.ScaleToAsync(1.0, 70, Easing.SpringOut);
+                await _dlBtn.ScaleToAsync(0.93, 70, Easing.CubicOut);
+                await _dlBtn.ScaleToAsync(1.0, 70, Easing.SpringOut);
 
                 bool translate = Preferences.Default.Get("translate_to_english_enabled", true);
                 var existing = DownloadManager.Instance.FindExisting(novel.Url);
+                string bannerTitle;
                 if (existing != null &&
                     existing.Status is DownloadStatus.Downloading
                                     or DownloadStatus.Pending
-                                    or DownloadStatus.Resuming
-                                    or DownloadStatus.Paused)
+                                    or DownloadStatus.Resuming)
                 {
-                    await _onQueuedAsync();
+                    UpdateDownloadButtonVisual(existing);
+                    bannerTitle = $"Already downloading: {novel.Title}";
+                    await _onQueuedAsync(bannerTitle, "Tap to view progress in Downloads");
                     await Task.Delay(80);
                     _suppressCardTap = false;
                     return;
                 }
 
-                DownloadManager.Instance.Enqueue(novel.Url, 0,
-                    string.IsNullOrWhiteSpace(novel.CoverUrl) ? null : novel.CoverUrl, 0, translate);
+                if (existing != null &&
+                    existing.Status is DownloadStatus.Paused
+                                    or DownloadStatus.WaitingForCF)
+                {
+                    DownloadManager.Instance.Resume(existing,
+                        interactiveCf: existing.Status == DownloadStatus.WaitingForCF);
+                    UpdateDownloadButtonVisual(existing);
+                    bannerTitle = $"Download resumed: {novel.Title}";
+                    await _onQueuedAsync(bannerTitle, "Tap to view progress in Downloads");
+                    await Task.Delay(80);
+                    _suppressCardTap = false;
+                    return;
+                }
 
-                await _onQueuedAsync();
+                if (existing != null &&
+                    existing.Status is DownloadStatus.Failed
+                                    or DownloadStatus.Cancelled)
+                {
+                    DownloadManager.Instance.CancelAndDismiss(existing);
+                }
+
+                var enqueued = DownloadManager.Instance.Enqueue(novel.Url, 0,
+                    string.IsNullOrWhiteSpace(novel.CoverUrl) ? null : novel.CoverUrl, 0, translate);
+                UpdateDownloadButtonVisual(enqueued);
+
+                bannerTitle = enqueued.Status == DownloadStatus.Completed
+                    ? $"Already downloaded: {novel.Title}"
+                    : $"Download started: {novel.Title}";
+                await _onQueuedAsync(bannerTitle, "Tap to view in Downloads");
                 await Task.Delay(80);
                 _suppressCardTap = false;
             })
@@ -441,7 +470,7 @@ internal sealed class SearchResultCardView : ContentView
         {
             Spacing = 4,
             HorizontalOptions = LayoutOptions.End,
-            Children = { dlBtn },
+            Children = { _dlBtn },
         }, 1, 0);
 
         _card = new Border
@@ -522,8 +551,59 @@ internal sealed class SearchResultCardView : ContentView
             _chapterLbl.Text = chapterText;
 
         _savedBadge.Opacity = BookmarkService.Instance.IsBookmarked(novel.Url, source.SiteName) ? 1 : 0;
+        UpdateDownloadButtonVisual(FindMatchingDownloadFast(novel.Url));
 
         LoadCover(novel, source.HomeUrl);
+    }
+
+    private static DownloadItem? FindMatchingDownloadFast(string url)
+    {
+        var downloads = DownloadManager.Instance.Downloads;
+        if (downloads.Count == 0) return null;
+
+        bool translate = Preferences.Default.Get("translate_to_english_enabled", true);
+        for (int i = 0; i < downloads.Count; i++)
+        {
+            var d = downloads[i];
+            if (HistoryService.Matches(d.Url, d.ChapterFrom, d.Chapters, d.Translate,
+                                       url, 0, 0, translate))
+            {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private void UpdateDownloadButtonVisual(DownloadItem? item)
+    {
+        if (item != null &&
+            item.Status is DownloadStatus.Pending
+                        or DownloadStatus.Downloading
+                        or DownloadStatus.Resuming
+                        or DownloadStatus.WaitingForCF)
+        {
+            _dlIcon.Text = "\uE2C4";
+            _dlIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            _dlBtn.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+            _dlBtn.StrokeThickness = 1;
+            _dlBtn.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            return;
+        }
+
+        if (item != null && item.Status == DownloadStatus.Completed)
+        {
+            _dlIcon.Text = "\uE876";
+            _dlIcon.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+            _dlBtn.SetDynamicResource(Border.BackgroundColorProperty, "AccentContainer");
+            _dlBtn.StrokeThickness = 1;
+            _dlBtn.SetDynamicResource(Border.StrokeProperty, "AccentLight");
+            return;
+        }
+
+        _dlIcon.Text = "\uF090";
+        _dlIcon.SetDynamicResource(Label.TextColorProperty, "TextOnAccent");
+        _dlBtn.SetDynamicResource(Border.BackgroundColorProperty, "Accent");
+        _dlBtn.StrokeThickness = 0;
     }
 
     private void LoadCover(NovelEntry novel, string? referrerUrl)
