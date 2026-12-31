@@ -33,6 +33,7 @@ internal static class SettingsScreens
         ("xbanxia.cc",          "https://www.xbanxia.cc/books/108684.html",             "[yellow]CF bypass[/]"),
         ("arcis.fun",           "https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a", "[grey]English[/]"),
         ("wtr-lab.com",         "https://wtr-lab.com/en/novel/128561/going-to-the-countryside-in-the-1970-s-after-emptying-the-family-home?tab=about", "[yellow]WebView (JS)[/] [grey]English[/]"),
+        ("mtlverse.com",        "https://mtlverse.com/story/taoru-star-cup/",          "[grey]English[/]"),
     ];
 
     // ── Fix Cloudflare ────────────────────────────────────────────────────────
