@@ -493,11 +493,13 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("OnJjwxcBackBannerTapped", mainCs);
         Assert.Contains("RefreshDiscoverSourcesState", mainCs);
 
-        // Settings toggle placed after Ad Blocker card, default disabled.
-        int adIdx    = settingsXaml.IndexOf("x:Name=\"AdBlockerSwitch\"", StringComparison.Ordinal);
-        int jjwxcIdx = settingsXaml.IndexOf("x:Name=\"JjwxcBrowseSwitch\"", StringComparison.Ordinal);
-        int trIdx    = settingsXaml.IndexOf("x:Name=\"TranslationCard\"", StringComparison.Ordinal);
-        Assert.True(adIdx >= 0 && jjwxcIdx > adIdx && trIdx > jjwxcIdx);
+        // Ad Blocker + JJWXC toggles now live together in the collapsible "Misc" card
+        // (placed after Backup, before Update), default disabled.
+        int adIdx     = settingsXaml.IndexOf("x:Name=\"AdBlockerSwitch\"", StringComparison.Ordinal);
+        int jjwxcIdx  = settingsXaml.IndexOf("x:Name=\"JjwxcBrowseSwitch\"", StringComparison.Ordinal);
+        int miscIdx   = settingsXaml.IndexOf("x:Name=\"MiscCard\"", StringComparison.Ordinal);
+        int updateIdx = settingsXaml.IndexOf("x:Name=\"UpdateCard\"", StringComparison.Ordinal);
+        Assert.True(miscIdx >= 0 && adIdx > miscIdx && jjwxcIdx > adIdx && updateIdx > jjwxcIdx);
         Assert.Contains("OnJjwxcBrowseToggled", settingsCs);
         Assert.Contains("DiscoverSourcesController.IsJjwxcEnabled", settingsCs);
 
