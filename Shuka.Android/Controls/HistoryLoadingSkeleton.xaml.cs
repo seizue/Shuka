@@ -8,13 +8,24 @@ public partial class HistoryLoadingSkeleton : ContentView
     public HistoryLoadingSkeleton()
     {
         InitializeComponent();
+        Loaded += OnSkeletonLoaded;
+        Unloaded += OnSkeletonUnloaded;
     }
+
+    private async void OnSkeletonLoaded(object? sender, EventArgs e)
+    {
+        if (Parent != null && IsVisible && !_isAnimating)
+            await StartShimmerAnimation();
+    }
+
+    private void OnSkeletonUnloaded(object? sender, EventArgs e)
+        => StopAnimation();
 
     protected override async void OnParentSet()
     {
         base.OnParentSet();
 
-        if (Parent != null && IsVisible && !_isAnimating)
+        if (Parent != null && IsLoaded && IsVisible && !_isAnimating)
         {
             await StartShimmerAnimation();
         }

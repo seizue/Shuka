@@ -22,23 +22,272 @@ public partial class SettingsPage : ContentPage
     private bool _isAutoBackupRunning;
     private bool _isInitializingJjwxcToggle;
 
+    // ── Lazy section & modal inflation state ──────────────────────────────────
+    private bool _appearanceLoaded;
+    private Label RadioObsidian = null!;
+    private Label RadioRosewood = null!;
+    private Label RadioSlate = null!;
+    private Label RadioParchment = null!;
+    private Label RadioAmoled = null!;
+    private Label RadioParchment2 = null!;
+    private Label RadioBlossom = null!;
+
+    private bool _downloadsLoaded;
+    private Label DownloadPathLabel = null!;
+
+    private bool _translationLoaded;
+    private Label TranslationStatusLabel = null!;
+    private Label SelectedEngineLabel = null!;
+    private Label KeysChevron = null!;
+    private VerticalStackLayout KeysSection = null!;
+    private Entry DeepLKeyEntry = null!;
+    private Entry AzureKeyEntry = null!;
+    private Entry AzureRegionEntry = null!;
+    private Entry OpenAiKeyEntry = null!;
+    private Entry OpenAiModelEntry = null!;
+    private Entry ClaudeKeyEntry = null!;
+    private Entry ClaudeModelEntry = null!;
+    private Entry GeminiKeyEntry = null!;
+    private Entry GeminiModelEntry = null!;
+
+    private bool _bookmarksLoaded;
+
+    private bool _backupLoaded;
+    private Grid AutoBackupHeaderRow = null!;
+    private Label AutoBackupHeaderSummaryLabel = null!;
+    private Label AutoBackupChevron = null!;
+    private VerticalStackLayout AutoBackupContent = null!;
+    private Switch AutoBackupSwitch = null!;
+    private Label AutoBackupFrequencyLabel = null!;
+    private Entry AutoBackupValueEntry = null!;
+    private Border AutoBackupUnitHoursBorder = null!;
+    private Label AutoBackupUnitHoursLabel = null!;
+    private Border AutoBackupUnitDaysBorder = null!;
+    private Label AutoBackupUnitDaysLabel = null!;
+    private Border AutoBackupUnitMonthsBorder = null!;
+    private Label AutoBackupUnitMonthsLabel = null!;
+    private Label AutoBackupLocationLabel = null!;
+    private Grid AutoBackupResetFolderRow = null!;
+    private Label AutoBackupLastLabel = null!;
+    private Label AutoBackupNextLabel = null!;
+    private Label AutoBackupRunNowLabel = null!;
+    private Grid ManualBackupHeaderRow = null!;
+    private Label ManualBackupChevron = null!;
+    private VerticalStackLayout ManualBackupContent = null!;
+
+    private bool _miscLoaded;
+    private Switch AdBlockerSwitch = null!;
+    private Switch JjwxcBrowseSwitch = null!;
+
+    private bool _updateLoaded;
+    private Label UpdateVersionLabel = null!;
+    private Label UpdateStatusLabel = null!;
+    private Label UpdateActionIcon = null!;
+    private Label UpdateActionLabel = null!;
+    private Label UpdateActionSub = null!;
+    private VerticalStackLayout UpdateProgressStack = null!;
+    private Label UpdateProgressLabel = null!;
+    private ProgressBar UpdateProgressBar = null!;
+    private Label UpdateChevron = null!;
+
+    private bool _supportLoaded;
+
+    private bool _duplicateSheetLoaded;
+    private Grid DuplicateSheetOverlay = null!;
+    private Border DuplicateSheet = null!;
+    private Label DuplicateSheetTitle = null!;
+    private Label DuplicateSheetCurrentChapters = null!;
+    private Label DuplicateSheetBackupChapters = null!;
+
+    private bool _engineSheetLoaded;
+    private Grid EngineSheetOverlay = null!;
+    private Border EngineSheet = null!;
+    private ScrollView EngineSheetScroll = null!;
+    private Label EngineRadioAuto = null!;
+    private Label EngineRadioDeepL = null!;
+    private Label EngineRadioAzure = null!;
+    private Label EngineRadioOpenAI = null!;
+    private Label EngineRadioClaude = null!;
+    private Label EngineRadioGemini = null!;
+    private Label EngineRadioFree = null!;
+
     public SettingsPage()
     {
         InitializeComponent();
         FooterVersionLabel.Text = $"Shuka v{UpdateService.InstalledVersion}  ·  Seizue";
 
-        // Initialize ad blocker switch state and collapsed category summaries
-        AdBlockerSwitch.IsToggled = AdBlockerService.Instance.IsEnabled;
-        _isInitializingJjwxcToggle = true;
-        JjwxcBrowseSwitch.IsToggled = DiscoverSourcesController.IsJjwxcEnabled;
-        _isInitializingJjwxcToggle = false;
         SyncMiscSummary();
         _selectedEngine = TranslationSettings.Engine;
+    }
+
+    private void EnsureSectionContent(string key)
+    {
+        switch (key)
+        {
+            case "Appearance":
+                if (_appearanceLoaded) return;
+                _appearanceLoaded = true;
+                var appView = (VerticalStackLayout)((DataTemplate)Resources["AppearanceContentTemplate"]).CreateContent();
+                RadioObsidian = (Label)appView.FindByName("RadioObsidian");
+                RadioRosewood = (Label)appView.FindByName("RadioRosewood");
+                RadioSlate = (Label)appView.FindByName("RadioSlate");
+                RadioParchment = (Label)appView.FindByName("RadioParchment");
+                RadioAmoled = (Label)appView.FindByName("RadioAmoled");
+                RadioParchment2 = (Label)appView.FindByName("RadioParchment2");
+                RadioBlossom = (Label)appView.FindByName("RadioBlossom");
+                AppearanceContent.Children.Add(appView);
+                RefreshRadios(App.CurrentTheme);
+                break;
+
+            case "Downloads":
+                if (_downloadsLoaded) return;
+                _downloadsLoaded = true;
+                var dlView = (VerticalStackLayout)((DataTemplate)Resources["DownloadsContentTemplate"]).CreateContent();
+                DownloadPathLabel = (Label)dlView.FindByName("DownloadPathLabel");
+                DownloadsContent.Children.Add(dlView);
+                RefreshDownloadPath();
+                break;
+
+            case "Translation":
+                if (_translationLoaded) return;
+                _translationLoaded = true;
+                var trView = (VerticalStackLayout)((DataTemplate)Resources["TranslationContentTemplate"]).CreateContent();
+                TranslationStatusLabel = (Label)trView.FindByName("TranslationStatusLabel");
+                SelectedEngineLabel = (Label)trView.FindByName("SelectedEngineLabel");
+                KeysChevron = (Label)trView.FindByName("KeysChevron");
+                KeysSection = (VerticalStackLayout)trView.FindByName("KeysSection");
+                DeepLKeyEntry = (Entry)trView.FindByName("DeepLKeyEntry");
+                AzureKeyEntry = (Entry)trView.FindByName("AzureKeyEntry");
+                AzureRegionEntry = (Entry)trView.FindByName("AzureRegionEntry");
+                OpenAiKeyEntry = (Entry)trView.FindByName("OpenAiKeyEntry");
+                OpenAiModelEntry = (Entry)trView.FindByName("OpenAiModelEntry");
+                ClaudeKeyEntry = (Entry)trView.FindByName("ClaudeKeyEntry");
+                ClaudeModelEntry = (Entry)trView.FindByName("ClaudeModelEntry");
+                GeminiKeyEntry = (Entry)trView.FindByName("GeminiKeyEntry");
+                GeminiModelEntry = (Entry)trView.FindByName("GeminiModelEntry");
+                TranslationContent.Children.Add(trView);
+                RefreshTranslationSection();
+                break;
+
+            case "Bookmarks":
+                if (_bookmarksLoaded) return;
+                _bookmarksLoaded = true;
+                var bmView = (VerticalStackLayout)((DataTemplate)Resources["BookmarksContentTemplate"]).CreateContent();
+                BookmarksContent.Children.Add(bmView);
+                break;
+
+            case "Backup":
+                if (_backupLoaded) return;
+                _backupLoaded = true;
+                var bkView = (VerticalStackLayout)((DataTemplate)Resources["BackupContentTemplate"]).CreateContent();
+                AutoBackupHeaderRow = (Grid)bkView.FindByName("AutoBackupHeaderRow");
+                AutoBackupHeaderSummaryLabel = (Label)bkView.FindByName("AutoBackupHeaderSummaryLabel");
+                AutoBackupChevron = (Label)bkView.FindByName("AutoBackupChevron");
+                AutoBackupContent = (VerticalStackLayout)bkView.FindByName("AutoBackupContent");
+                AutoBackupSwitch = (Switch)bkView.FindByName("AutoBackupSwitch");
+                AutoBackupFrequencyLabel = (Label)bkView.FindByName("AutoBackupFrequencyLabel");
+                AutoBackupValueEntry = (Entry)bkView.FindByName("AutoBackupValueEntry");
+                AutoBackupUnitHoursBorder = (Border)bkView.FindByName("AutoBackupUnitHoursBorder");
+                AutoBackupUnitHoursLabel = (Label)bkView.FindByName("AutoBackupUnitHoursLabel");
+                AutoBackupUnitDaysBorder = (Border)bkView.FindByName("AutoBackupUnitDaysBorder");
+                AutoBackupUnitDaysLabel = (Label)bkView.FindByName("AutoBackupUnitDaysLabel");
+                AutoBackupUnitMonthsBorder = (Border)bkView.FindByName("AutoBackupUnitMonthsBorder");
+                AutoBackupUnitMonthsLabel = (Label)bkView.FindByName("AutoBackupUnitMonthsLabel");
+                AutoBackupLocationLabel = (Label)bkView.FindByName("AutoBackupLocationLabel");
+                AutoBackupResetFolderRow = (Grid)bkView.FindByName("AutoBackupResetFolderRow");
+                AutoBackupLastLabel = (Label)bkView.FindByName("AutoBackupLastLabel");
+                AutoBackupNextLabel = (Label)bkView.FindByName("AutoBackupNextLabel");
+                AutoBackupRunNowLabel = (Label)bkView.FindByName("AutoBackupRunNowLabel");
+                ManualBackupHeaderRow = (Grid)bkView.FindByName("ManualBackupHeaderRow");
+                ManualBackupChevron = (Label)bkView.FindByName("ManualBackupChevron");
+                ManualBackupContent = (VerticalStackLayout)bkView.FindByName("ManualBackupContent");
+                BackupContent.Children.Add(bkView);
+                RefreshAutoBackupSection();
+                break;
+
+            case "Misc":
+                if (_miscLoaded) return;
+                _miscLoaded = true;
+                var miscView = (VerticalStackLayout)((DataTemplate)MiscCard.Resources["MiscContentTemplate"]).CreateContent();
+                AdBlockerSwitch = (Switch)miscView.FindByName("AdBlockerSwitch");
+                JjwxcBrowseSwitch = (Switch)miscView.FindByName("JjwxcBrowseSwitch");
+                AdBlockerSwitch.IsToggled = AdBlockerService.Instance.IsEnabled;
+                _isInitializingJjwxcToggle = true;
+                JjwxcBrowseSwitch.IsToggled = DiscoverSourcesController.IsJjwxcEnabled;
+                _isInitializingJjwxcToggle = false;
+                MiscContent.Children.Add(miscView);
+                SyncMiscSummary();
+                break;
+
+            case "Update":
+                if (_updateLoaded) return;
+                _updateLoaded = true;
+                var upView = (VerticalStackLayout)((DataTemplate)Resources["UpdateContentTemplate"]).CreateContent();
+                UpdateVersionLabel = (Label)upView.FindByName("UpdateVersionLabel");
+                UpdateStatusLabel = (Label)upView.FindByName("UpdateStatusLabel");
+                UpdateActionIcon = (Label)upView.FindByName("UpdateActionIcon");
+                UpdateActionLabel = (Label)upView.FindByName("UpdateActionLabel");
+                UpdateActionSub = (Label)upView.FindByName("UpdateActionSub");
+                UpdateProgressStack = (VerticalStackLayout)upView.FindByName("UpdateProgressStack");
+                UpdateProgressLabel = (Label)upView.FindByName("UpdateProgressLabel");
+                UpdateProgressBar = (ProgressBar)upView.FindByName("UpdateProgressBar");
+                UpdateChevron = (Label)upView.FindByName("UpdateChevron");
+                UpdateContent.Children.Add(upView);
+                RefreshUpdateSection();
+                break;
+
+            case "Support":
+                if (_supportLoaded) return;
+                _supportLoaded = true;
+                var supView = (VerticalStackLayout)((DataTemplate)Resources["SupportContentTemplate"]).CreateContent();
+                SupportContent.Children.Add(supView);
+                break;
+        }
+    }
+
+    private void EnsureDuplicateSheet()
+    {
+        if (_duplicateSheetLoaded) return;
+        _duplicateSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["DuplicateSheetTemplate"]).CreateContent();
+        DuplicateSheetOverlay = overlay;
+        DuplicateSheet = (Border)overlay.FindByName("DuplicateSheet");
+        DuplicateSheetTitle = (Label)overlay.FindByName("DuplicateSheetTitle");
+        DuplicateSheetCurrentChapters = (Label)overlay.FindByName("DuplicateSheetCurrentChapters");
+        DuplicateSheetBackupChapters = (Label)overlay.FindByName("DuplicateSheetBackupChapters");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureEngineSheet()
+    {
+        if (_engineSheetLoaded) return;
+        _engineSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["EngineSheetTemplate"]).CreateContent();
+        EngineSheetOverlay = overlay;
+        EngineSheet = (Border)overlay.FindByName("EngineSheet");
+        EngineSheetScroll = (ScrollView)overlay.FindByName("EngineSheetScroll");
+        EngineRadioAuto = (Label)overlay.FindByName("EngineRadioAuto");
+        EngineRadioDeepL = (Label)overlay.FindByName("EngineRadioDeepL");
+        EngineRadioAzure = (Label)overlay.FindByName("EngineRadioAzure");
+        EngineRadioOpenAI = (Label)overlay.FindByName("EngineRadioOpenAI");
+        EngineRadioClaude = (Label)overlay.FindByName("EngineRadioClaude");
+        EngineRadioGemini = (Label)overlay.FindByName("EngineRadioGemini");
+        EngineRadioFree = (Label)overlay.FindByName("EngineRadioFree");
+        RootGrid.Children.Add(overlay);
+    }
+
+    internal void PrewarmData()
+    {
+        if (Handler == null)
+            return;
+
         RefreshRadios(App.CurrentTheme);
         RefreshDownloadPath();
         RefreshAutoBackupSection();
         RefreshUpdateSection();
-        UpdateTranslationStatus();
+        RefreshTranslationSection();
     }
 
     // ── Category accordion ────────────────────────────────────────────────────
@@ -74,6 +323,11 @@ public partial class SettingsPage : ContentPage
                 entry.Content.IsVisible = false;
                 entry.Chevron.Text = "\uE313";
             }
+        }
+
+        if (shouldOpen)
+        {
+            EnsureSectionContent(header.ClassId);
         }
 
         target.Content.CancelAnimations();
@@ -152,18 +406,21 @@ public partial class SettingsPage : ContentPage
     {
         _selectedEngine = TranslationSettings.Engine;
 
-        SelectedEngineLabel.Text = EngineDisplayName(_selectedEngine);
+        if (_translationLoaded)
+        {
+            SelectedEngineLabel.Text = EngineDisplayName(_selectedEngine);
 
-        DeepLKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.DeepL);
-        AzureKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.Azure);
-        AzureRegionEntry.Text = TranslationSettings.AzureRegion;
-        OpenAiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.OpenAI);
-        ClaudeKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Claude);
-        GeminiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Gemini);
+            DeepLKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.DeepL);
+            AzureKeyEntry.Text    = TranslationSettings.GetKey(TranslationEngine.Azure);
+            AzureRegionEntry.Text = TranslationSettings.AzureRegion;
+            OpenAiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.OpenAI);
+            ClaudeKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Claude);
+            GeminiKeyEntry.Text   = TranslationSettings.GetKey(TranslationEngine.Gemini);
 
-        OpenAiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.OpenAI);
-        ClaudeModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Claude);
-        GeminiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Gemini);
+            OpenAiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.OpenAI);
+            ClaudeModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Claude);
+            GeminiModelEntry.Text = TranslationSettings.GetModel(TranslationEngine.Gemini);
+        }
 
         RefreshEngineRadios();
         UpdateTranslationStatus();
@@ -185,6 +442,9 @@ public partial class SettingsPage : ContentPage
 
     private void RefreshEngineRadios()
     {
+        if (!_engineSheetLoaded)
+            return;
+
         var on     = (string)Application.Current!.Resources["IconRadioOn"];
         var off    = (string)Application.Current.Resources["IconRadioOff"];
         var accent = (Color)Application.Current.Resources["Accent"];
@@ -232,7 +492,8 @@ public partial class SettingsPage : ContentPage
                 : $"{EngineDisplayName(_selectedEngine)} — no key set, using free engines";
         }
 
-        TranslationStatusLabel.Text = $"Active: {active}";
+        if (_translationLoaded)
+            TranslationStatusLabel.Text = $"Active: {active}";
         TranslationSummaryLabel.Text = active;
     }
 
@@ -243,6 +504,7 @@ public partial class SettingsPage : ContentPage
     private async Task ShowEngineSheetAsync()
     {
         if (_isEngineSheetOpen) return;
+        EnsureEngineSheet();
         _isEngineSheetOpen = true;
 
         RefreshEngineRadios();
@@ -420,9 +682,13 @@ public partial class SettingsPage : ContentPage
         var res = Application.Current!.Resources;
         bool hasUpdate = _pendingRelease?.IsNewerThan(UpdateService.InstalledVersion) == true
                          || UpdateService.HasCachedUpdate();
-        UpdateStatusLabel.TextColor = (Color)res[hasUpdate ? "Success" : "TextMuted"];
-        UpdateActionIcon.TextColor  = (Color)res[hasUpdate ? "Success" : "AccentLight"];
-        SyncUpdateSummary();
+        var statusColor = (Color)res[hasUpdate ? "Success" : "TextMuted"];
+        if (_updateLoaded)
+        {
+            UpdateStatusLabel.TextColor = statusColor;
+            UpdateActionIcon.TextColor  = (Color)res[hasUpdate ? "Success" : "AccentLight"];
+        }
+        UpdateSummaryLabel.TextColor = statusColor;
         RefreshEngineRadios();
         RefreshAutoBackupUnitButtons();
     }
@@ -438,6 +704,10 @@ public partial class SettingsPage : ContentPage
 
     private void RefreshRadios(AppTheme theme)
     {
+        AppearanceSummaryLabel.Text = $"Theme · {theme}";
+        if (!_appearanceLoaded)
+            return;
+
         var on     = (string)Application.Current!.Resources["IconRadioOn"];
         var off    = (string)Application.Current.Resources["IconRadioOff"];
         var accent = (Color)Application.Current.Resources["Accent"];
@@ -458,8 +728,6 @@ public partial class SettingsPage : ContentPage
         RadioAmoled.TextColor    = theme == AppTheme.Amoled     ? accent : muted;
         RadioParchment2.TextColor= theme == AppTheme.Parchment  ? accent : muted;
         RadioBlossom.TextColor   = theme == AppTheme.Blossom    ? accent : muted;
-
-        AppearanceSummaryLabel.Text = $"Theme · {theme}";
     }
 
     // ── Download location ─────────────────────────────────────────────────────
@@ -467,7 +735,8 @@ public partial class SettingsPage : ContentPage
     private void RefreshDownloadPath()
     {
         string path = OutputDirectoryService.GetOutputDirectory();
-        DownloadPathLabel.Text = path;
+        if (_downloadsLoaded)
+            DownloadPathLabel.Text = path;
         DownloadsSummaryLabel.Text = path;
     }
 
@@ -570,12 +839,27 @@ public partial class SettingsPage : ContentPage
 
     private void SyncUpdateSummary()
     {
+        if (!_updateLoaded)
+        {
+            bool hasCached = UpdateService.HasCachedUpdate();
+            string statusText = hasCached ? "⬆ New version available" : "Up to date";
+            UpdateSummaryLabel.Text = $"v{UpdateService.InstalledVersion} · {statusText}";
+            UpdateSummaryLabel.TextColor = (Color)Application.Current!.Resources[hasCached ? "Success" : "TextMuted"];
+            return;
+        }
+
         UpdateSummaryLabel.Text      = $"v{UpdateService.InstalledVersion} · {UpdateStatusLabel.Text}";
         UpdateSummaryLabel.TextColor = UpdateStatusLabel.TextColor;
     }
 
     private void RefreshUpdateSection()
     {
+        if (!_updateLoaded)
+        {
+            SyncUpdateSummary();
+            return;
+        }
+
         var installed = UpdateService.InstalledVersion;
         UpdateVersionLabel.Text = $"Installed: v{installed}";
 
@@ -1050,6 +1334,7 @@ public partial class SettingsPage : ContentPage
         if (_isDuplicateSheetOpen)
             return Task.FromResult<string?>(null);
 
+        EnsureDuplicateSheet();
         _isDuplicateSheetOpen = true;
         _duplicateSheetTcs    = new TaskCompletionSource<string?>();
 
@@ -1156,17 +1441,24 @@ public partial class SettingsPage : ContentPage
 
     private void RefreshAutoBackupSection()
     {
+        bool enabled = BackupService.IsAutoBackupEnabled;
+        int value = BackupService.IntervalValue;
+        var unit = BackupService.IntervalUnit;
+        string intervalText = BackupService.FormatInterval(value, unit);
+
+        BackupSummaryLabel.Text = enabled
+            ? $"Auto · {intervalText}"
+            : "Full app backup & restore (.zip)";
+
+        if (!_backupLoaded)
+            return;
+
         _isInitializingAutoBackup = true;
         try
         {
-            bool enabled = BackupService.IsAutoBackupEnabled;
-            int value = BackupService.IntervalValue;
-            var unit = BackupService.IntervalUnit;
-
             AutoBackupSwitch.IsToggled = enabled;
             AutoBackupValueEntry.Text = value.ToString();
 
-            string intervalText = BackupService.FormatInterval(value, unit);
             AutoBackupFrequencyLabel.Text = intervalText;
             RefreshAutoBackupUnitButtons();
 
@@ -1178,9 +1470,6 @@ public partial class SettingsPage : ContentPage
             AutoBackupHeaderSummaryLabel.Text = enabled
                 ? $"{intervalText} · {folderShort}"
                 : "Off · tap to configure";
-            BackupSummaryLabel.Text = enabled
-                ? $"Auto · {intervalText}"
-                : "Full app backup & restore (.zip)";
 
             var lastUtc = BackupService.LastBackupUtc;
             string lastStatus = BackupService.LastBackupStatus;
@@ -1218,6 +1507,9 @@ public partial class SettingsPage : ContentPage
 
     private void RefreshAutoBackupUnitButtons()
     {
+        if (!_backupLoaded)
+            return;
+
         var res = Application.Current!.Resources;
         var activeBg     = (Color)res["AccentContainer"];
         var activeStroke = (Color)res["AccentLight"];

@@ -34,14 +34,185 @@ public partial class DownloadsPage : ContentPage
     private bool _isVisible;
     private int _summaryAnimGen;
 
+    private bool _optionsSheetLoaded;
+    private Grid OptionsSheetOverlay = null!;
+    private Border OptionsSheet = null!;
+    private Label OptionsSheetSubtitle = null!;
+    private Border OptionsSheetOpenBtn = null!;
+    private Border OptionsSheetShareBtn = null!;
+    private Border OptionsSheetRetranslateBtn = null!;
+    private Label OptionsSheetRetranslateLabel = null!;
+    private Border OptionsSheetRegenerateBtn = null!;
+    private Border OptionsSheetRedownloadBtn = null!;
+    private Border OptionsSheetCopyTitleBtn = null!;
+    private Border OptionsSheetCopyAuthorBtn = null!;
+    private Border OptionsSheetPauseBtn = null!;
+    private Border OptionsSheetOpenInBrowserBtn = null!;
+    private Border OptionsSheetResumeBtn = null!;
+    private Label OptionsSheetResumeIcon = null!;
+    private Label OptionsSheetResumeLabel = null!;
+    private Border OptionsSheetCancelBtn = null!;
+    private Border OptionsSheetMoveToTopBtn = null!;
+    private Border OptionsSheetMoveUpBtn = null!;
+    private Border OptionsSheetMoveDownBtn = null!;
+    private Border OptionsSheetMoveToBottomBtn = null!;
+    private Border OptionsSheetDismissBtn = null!;
+
+    private bool _pageActionsSheetLoaded;
+    private Grid PageActionsSheetOverlay = null!;
+    private Border PageActionsSheet = null!;
+
+    private bool _categoryPickerLoaded;
+    private Grid CategoryPickerOverlay = null!;
+    private Border CategoryPickerSheet = null!;
+    private Border CategoryPickerDownloadingBtn = null!;
+    private Label CategoryPickerDownloadingCount = null!;
+    private Label CategoryPickerDownloadingCheck = null!;
+    private Border CategoryPickerQueuedBtn = null!;
+    private Label CategoryPickerQueuedCount = null!;
+    private Label CategoryPickerQueuedCheck = null!;
+    private Border CategoryPickerPausedBtn = null!;
+    private Label CategoryPickerPausedCount = null!;
+    private Label CategoryPickerPausedCheck = null!;
+    private Border CategoryPickerCompletedBtn = null!;
+    private Label CategoryPickerCompletedCount = null!;
+    private Label CategoryPickerCompletedCheck = null!;
+    private Border CategoryPickerFailedBtn = null!;
+    private Label CategoryPickerFailedCount = null!;
+    private Label CategoryPickerFailedCheck = null!;
+
+    private bool _sortSheetLoaded;
+    private Grid SortSheetOverlay = null!;
+    private Border SortSheet = null!;
+
+    private bool _logSheetLoaded;
+    private Grid LogSheetOverlay = null!;
+    private Border LogSheet = null!;
+    private Label LogSheetNovelTitle = null!;
+    private Border LogFilterAllBtn = null!;
+    private Label LogFilterAllLabel = null!;
+    private Border LogFilterErrorsBtn = null!;
+    private Label LogFilterErrorsIcon = null!;
+    private Label LogFilterErrorsLabel = null!;
+    private ScrollView LogScrollView = null!;
+    private Label LogContentLabel = null!;
+    private Label LogStatsLabel = null!;
+
+    private void EnsureOptionsSheet()
+    {
+        if (_optionsSheetLoaded) return;
+        _optionsSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["OptionsSheetTemplate"]).CreateContent();
+        OptionsSheetOverlay = overlay;
+        OptionsSheet = (Border)overlay.FindByName("OptionsSheet");
+        OptionsSheetSubtitle = (Label)overlay.FindByName("OptionsSheetSubtitle");
+        OptionsSheetOpenBtn = (Border)overlay.FindByName("OptionsSheetOpenBtn");
+        OptionsSheetShareBtn = (Border)overlay.FindByName("OptionsSheetShareBtn");
+        OptionsSheetRetranslateBtn = (Border)overlay.FindByName("OptionsSheetRetranslateBtn");
+        OptionsSheetRetranslateLabel = (Label)overlay.FindByName("OptionsSheetRetranslateLabel");
+        OptionsSheetRegenerateBtn = (Border)overlay.FindByName("OptionsSheetRegenerateBtn");
+        OptionsSheetRedownloadBtn = (Border)overlay.FindByName("OptionsSheetRedownloadBtn");
+        OptionsSheetCopyTitleBtn = (Border)overlay.FindByName("OptionsSheetCopyTitleBtn");
+        OptionsSheetCopyAuthorBtn = (Border)overlay.FindByName("OptionsSheetCopyAuthorBtn");
+        OptionsSheetPauseBtn = (Border)overlay.FindByName("OptionsSheetPauseBtn");
+        OptionsSheetOpenInBrowserBtn = (Border)overlay.FindByName("OptionsSheetOpenInBrowserBtn");
+        OptionsSheetResumeBtn = (Border)overlay.FindByName("OptionsSheetResumeBtn");
+        OptionsSheetResumeIcon = (Label)overlay.FindByName("OptionsSheetResumeIcon");
+        OptionsSheetResumeLabel = (Label)overlay.FindByName("OptionsSheetResumeLabel");
+        OptionsSheetCancelBtn = (Border)overlay.FindByName("OptionsSheetCancelBtn");
+        OptionsSheetMoveToTopBtn = (Border)overlay.FindByName("OptionsSheetMoveToTopBtn");
+        OptionsSheetMoveUpBtn = (Border)overlay.FindByName("OptionsSheetMoveUpBtn");
+        OptionsSheetMoveDownBtn = (Border)overlay.FindByName("OptionsSheetMoveDownBtn");
+        OptionsSheetMoveToBottomBtn = (Border)overlay.FindByName("OptionsSheetMoveToBottomBtn");
+        OptionsSheetDismissBtn = (Border)overlay.FindByName("OptionsSheetDismissBtn");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsurePageActionsSheet()
+    {
+        if (_pageActionsSheetLoaded) return;
+        _pageActionsSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["PageActionsSheetTemplate"]).CreateContent();
+        PageActionsSheetOverlay = overlay;
+        PageActionsSheet = (Border)overlay.FindByName("PageActionsSheet");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureCategoryPicker()
+    {
+        if (_categoryPickerLoaded) return;
+        _categoryPickerLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["CategoryPickerTemplate"]).CreateContent();
+        CategoryPickerOverlay = overlay;
+        CategoryPickerSheet = (Border)overlay.FindByName("CategoryPickerSheet");
+        CategoryPickerDownloadingBtn = (Border)overlay.FindByName("CategoryPickerDownloadingBtn");
+        CategoryPickerDownloadingCount = (Label)overlay.FindByName("CategoryPickerDownloadingCount");
+        CategoryPickerDownloadingCheck = (Label)overlay.FindByName("CategoryPickerDownloadingCheck");
+        CategoryPickerQueuedBtn = (Border)overlay.FindByName("CategoryPickerQueuedBtn");
+        CategoryPickerQueuedCount = (Label)overlay.FindByName("CategoryPickerQueuedCount");
+        CategoryPickerQueuedCheck = (Label)overlay.FindByName("CategoryPickerQueuedCheck");
+        CategoryPickerPausedBtn = (Border)overlay.FindByName("CategoryPickerPausedBtn");
+        CategoryPickerPausedCount = (Label)overlay.FindByName("CategoryPickerPausedCount");
+        CategoryPickerPausedCheck = (Label)overlay.FindByName("CategoryPickerPausedCheck");
+        CategoryPickerCompletedBtn = (Border)overlay.FindByName("CategoryPickerCompletedBtn");
+        CategoryPickerCompletedCount = (Label)overlay.FindByName("CategoryPickerCompletedCount");
+        CategoryPickerCompletedCheck = (Label)overlay.FindByName("CategoryPickerCompletedCheck");
+        CategoryPickerFailedBtn = (Border)overlay.FindByName("CategoryPickerFailedBtn");
+        CategoryPickerFailedCount = (Label)overlay.FindByName("CategoryPickerFailedCount");
+        CategoryPickerFailedCheck = (Label)overlay.FindByName("CategoryPickerFailedCheck");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureSortSheet()
+    {
+        if (_sortSheetLoaded) return;
+        _sortSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["SortSheetTemplate"]).CreateContent();
+        SortSheetOverlay = overlay;
+        SortSheet = (Border)overlay.FindByName("SortSheet");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureLogSheet()
+    {
+        if (_logSheetLoaded) return;
+        _logSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["LogSheetTemplate"]).CreateContent();
+        LogSheetOverlay = overlay;
+        LogSheet = (Border)overlay.FindByName("LogSheet");
+        LogSheetNovelTitle = (Label)overlay.FindByName("LogSheetNovelTitle");
+        LogFilterAllBtn = (Border)overlay.FindByName("LogFilterAllBtn");
+        LogFilterAllLabel = (Label)overlay.FindByName("LogFilterAllLabel");
+        LogFilterErrorsBtn = (Border)overlay.FindByName("LogFilterErrorsBtn");
+        LogFilterErrorsIcon = (Label)overlay.FindByName("LogFilterErrorsIcon");
+        LogFilterErrorsLabel = (Label)overlay.FindByName("LogFilterErrorsLabel");
+        LogScrollView = (ScrollView)overlay.FindByName("LogScrollView");
+        LogContentLabel = (Label)overlay.FindByName("LogContentLabel");
+        LogStatsLabel = (Label)overlay.FindByName("LogStatsLabel");
+        RootGrid.Children.Add(overlay);
+    }
+
     public DownloadsPage()
     {
         InitializeComponent();
 
         _activeCategory = (DownloadCategory)Preferences.Default.Get(PrefKeyLastCategory, (int)DownloadCategory.Queued);
 
-        // Apply initial selector UI
+        // Apply lightweight selector state; list filtering runs either during background
+        // prewarm or in OnAppearing after the tab slide completes.
         UpdateCategorySelectorUI(_activeCategory);
+    }
+
+    internal void PrewarmData()
+    {
+        if (Handler == null || _isVisible)
+            return;
+
         RefreshUI(immediate: true);
     }
 
@@ -254,12 +425,15 @@ public partial class DownloadsPage : ContentPage
         int completed   = all.Count(d => d.Status == DownloadStatus.Completed);
         int failed      = all.Count(d => d.Status is DownloadStatus.Failed or DownloadStatus.Cancelled);
 
-        // Update picker sheet counts
-        CategoryPickerDownloadingCount.Text = downloading.ToString();
-        CategoryPickerQueuedCount.Text      = queued.ToString();
-        CategoryPickerPausedCount.Text      = paused.ToString();
-        CategoryPickerCompletedCount.Text   = completed.ToString();
-        CategoryPickerFailedCount.Text      = failed.ToString();
+        // Update picker sheet counts when inflated
+        if (_categoryPickerLoaded)
+        {
+            CategoryPickerDownloadingCount.Text = downloading.ToString();
+            CategoryPickerQueuedCount.Text      = queued.ToString();
+            CategoryPickerPausedCount.Text      = paused.ToString();
+            CategoryPickerCompletedCount.Text   = completed.ToString();
+            CategoryPickerFailedCount.Text      = failed.ToString();
+        }
 
         // Update selector badge with the active category's count
         int activeCount = _activeCategory switch
@@ -372,6 +546,9 @@ public partial class DownloadsPage : ContentPage
         };
         CategorySelectorIcon.Text = icon;
         CategorySelectorText.Text = label;
+
+        if (!_categoryPickerLoaded)
+            return;
 
         Color accentContainer = (Color)(Application.Current!.Resources["AccentContainer"]);
         Color accentLight     = (Color)(Application.Current!.Resources["AccentLight"]);
@@ -538,6 +715,7 @@ public partial class DownloadsPage : ContentPage
         if (_isOptionsSheetOpen || item == null)
             return;
 
+        EnsureOptionsSheet();
         _isOptionsSheetOpen = true;
         _activeOptionsItem = item;
         OptionsSheetSubtitle.Text = item.Title;
@@ -810,6 +988,7 @@ public partial class DownloadsPage : ContentPage
         if (_isPageActionsSheetOpen)
             return;
 
+        EnsurePageActionsSheet();
         _isPageActionsSheetOpen = true;
 
         PageActionsSheetOverlay.IsVisible = true;
@@ -899,6 +1078,7 @@ public partial class DownloadsPage : ContentPage
     private async Task ShowSortSheetAsync()
     {
         if (_isSortSheetOpen) return;
+        EnsureSortSheet();
         _isSortSheetOpen = true;
 
         double bottomInset = 16;
@@ -975,6 +1155,9 @@ public partial class DownloadsPage : ContentPage
     private async Task ShowCategoryPickerAsync()
     {
         if (_isCategoryPickerOpen) return;
+        EnsureCategoryPicker();
+        UpdateCategoryCounts();
+        UpdateCategorySelectorUI(_activeCategory);
         _isCategoryPickerOpen = true;
 
         double bottomInset = 16;
@@ -1049,15 +1232,19 @@ public partial class DownloadsPage : ContentPage
         if (MainActivity.Instance is { } activity)
             bottomInset = Math.Max(bottomInset, activity.GetOverlayBottomInsetDip(14));
 #endif
-        OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        if (SortSheet != null)
+        if (_optionsSheetLoaded)
+            OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_sortSheetLoaded)
             SortSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        if (LogSheet != null)
+        if (_logSheetLoaded)
             LogSheet.Margin = new Thickness(10, 0, 10, bottomInset);
     }
 
     private void UpdatePageSheetBottomMargins()
     {
+        if (!_pageActionsSheetLoaded)
+            return;
+
         double bottomInset = 16;
 #if ANDROID
         if (MainActivity.Instance is { } activity)
@@ -1080,6 +1267,7 @@ public partial class DownloadsPage : ContentPage
         if (_isLogSheetOpen || item == null)
             return;
 
+        EnsureLogSheet();
         _isLogSheetOpen = true;
         _activeLogItem = item;
         _logFilterErrorsOnly = false;

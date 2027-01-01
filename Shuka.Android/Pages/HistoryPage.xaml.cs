@@ -65,6 +65,228 @@ public partial class HistoryPage : ContentPage
     private DateTime _lastReconcileTime = DateTime.MinValue;
     private const int ReconcileCooldownSeconds = 30;
 
+    private bool _pageActionsSheetLoaded;
+    private Grid PageActionsSheetOverlay = null!;
+    private Border PageActionsSheet = null!;
+
+    private bool _optionsSheetLoaded;
+    private Grid OptionsSheetOverlay = null!;
+    private Border OptionsSheet = null!;
+    private Label OptionsSheetSubtitle = null!;
+    private Grid OptionsSheetCheckingRow = null!;
+    private Border OptionsSheetMissingBanner = null!;
+    private Label OptionsSheetProgressValueLabel = null!;
+    private Border OptionsSheetShareBtn = null!;
+    private Label OptionsSheetBookmarkIcon = null!;
+    private Label OptionsSheetBookmarkLabel = null!;
+    private Border OptionsSheetLocateBtn = null!;
+    private Border OptionsSheetScanBtn = null!;
+    private Border OptionsSheetRedownloadBtn = null!;
+
+    private bool _removeSheetLoaded;
+    private Grid RemoveSheetOverlay = null!;
+    private Border RemoveSheet = null!;
+    private Label RemoveSheetTitle = null!;
+    private Label RemoveSheetNovelLabel = null!;
+    private Label RemoveSheetInfoLabel = null!;
+    private Border RemoveSheetHistoryOnlyBtn = null!;
+    private Label RemoveSheetHistoryOnlyIcon = null!;
+    private Label RemoveSheetHistoryOnlyLabel = null!;
+    private Label RemoveSheetHistoryOnlyChevron = null!;
+    private Border RemoveSheetDeleteEpubBtn = null!;
+    private Label RemoveSheetDeleteEpubLabel = null!;
+
+    private bool _progressSheetLoaded;
+    private Grid ProgressSheetOverlay = null!;
+    private Border ProgressSheet = null!;
+    private Label ProgressSheetSubtitle = null!;
+    private Label ProgressSheetPercentLabel = null!;
+    private Label ProgressSheetStatusLabel = null!;
+    private Slider ProgressSlider = null!;
+    private Grid ProgressChapterRow = null!;
+    private Entry ProgressChapterEntry = null!;
+    private Label ProgressChapterTotalLabel = null!;
+
+    private bool _rebuildCoverSheetLoaded;
+    private Grid RebuildCoverSheetOverlay = null!;
+    private Border RebuildCoverSheet = null!;
+    private Label RebuildCoverSheetSubtitle = null!;
+    private Grid RebuildCoverFileRow = null!;
+    private Label RebuildCoverSelectedFileLabel = null!;
+    private Image RebuildCoverPreviewImg = null!;
+    private Label RebuildCoverStatusTitle = null!;
+    private Label RebuildCoverStatusSub = null!;
+    private Entry RebuildCoverUrlEntry = null!;
+    private Label RebuildCoverClearUrlBtn = null!;
+    private Label RebuildCoverApplyLabel = null!;
+
+    private bool _sortFilterSheetLoaded;
+    private Grid SortFilterSheetOverlay = null!;
+    private Border SortFilterSheet = null!;
+    private Border SortOptionDateRow = null!;
+    private Label SortOptionDateLabel = null!;
+    private Label SortOptionDateDir = null!;
+    private Label SortOptionDateArrow = null!;
+    private Border SortOptionTitleRow = null!;
+    private Label SortOptionTitleLabel = null!;
+    private Label SortOptionTitleDir = null!;
+    private Label SortOptionTitleArrow = null!;
+    private Border SortOptionAuthorRow = null!;
+    private Label SortOptionAuthorLabel = null!;
+    private Label SortOptionAuthorDir = null!;
+    private Label SortOptionAuthorArrow = null!;
+
+    private bool _tagFilterPickerLoaded;
+    private Grid TagFilterPickerOverlay = null!;
+    private Border TagFilterPickerSheet = null!;
+    private VerticalStackLayout TagFilterOptionsList = null!;
+
+    private bool _tagSheetLoaded;
+    private Grid TagSheetOverlay = null!;
+    private Border TagSheet = null!;
+    private Label TagSheetSubtitle = null!;
+    private VerticalStackLayout TagSheetOptionsList = null!;
+    private Border TagSheetClearAllBtn = null!;
+
+    private void EnsurePageActionsSheet()
+    {
+        if (_pageActionsSheetLoaded) return;
+        _pageActionsSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["PageActionsSheetTemplate"]).CreateContent();
+        PageActionsSheetOverlay = overlay;
+        PageActionsSheet = (Border)overlay.FindByName("PageActionsSheet");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureOptionsSheet()
+    {
+        if (_optionsSheetLoaded) return;
+        _optionsSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["OptionsSheetTemplate"]).CreateContent();
+        OptionsSheetOverlay = overlay;
+        OptionsSheet = (Border)overlay.FindByName("OptionsSheet");
+        OptionsSheetSubtitle = (Label)overlay.FindByName("OptionsSheetSubtitle");
+        OptionsSheetCheckingRow = (Grid)overlay.FindByName("OptionsSheetCheckingRow");
+        OptionsSheetMissingBanner = (Border)overlay.FindByName("OptionsSheetMissingBanner");
+        OptionsSheetProgressValueLabel = (Label)overlay.FindByName("OptionsSheetProgressValueLabel");
+        OptionsSheetShareBtn = (Border)overlay.FindByName("OptionsSheetShareBtn");
+        OptionsSheetBookmarkIcon = (Label)overlay.FindByName("OptionsSheetBookmarkIcon");
+        OptionsSheetBookmarkLabel = (Label)overlay.FindByName("OptionsSheetBookmarkLabel");
+        OptionsSheetLocateBtn = (Border)overlay.FindByName("OptionsSheetLocateBtn");
+        OptionsSheetScanBtn = (Border)overlay.FindByName("OptionsSheetScanBtn");
+        OptionsSheetRedownloadBtn = (Border)overlay.FindByName("OptionsSheetRedownloadBtn");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureRemoveSheet()
+    {
+        if (_removeSheetLoaded) return;
+        _removeSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["RemoveSheetTemplate"]).CreateContent();
+        RemoveSheetOverlay = overlay;
+        RemoveSheet = (Border)overlay.FindByName("RemoveSheet");
+        RemoveSheetTitle = (Label)overlay.FindByName("RemoveSheetTitle");
+        RemoveSheetNovelLabel = (Label)overlay.FindByName("RemoveSheetNovelLabel");
+        RemoveSheetInfoLabel = (Label)overlay.FindByName("RemoveSheetInfoLabel");
+        RemoveSheetHistoryOnlyBtn = (Border)overlay.FindByName("RemoveSheetHistoryOnlyBtn");
+        RemoveSheetHistoryOnlyIcon = (Label)overlay.FindByName("RemoveSheetHistoryOnlyIcon");
+        RemoveSheetHistoryOnlyLabel = (Label)overlay.FindByName("RemoveSheetHistoryOnlyLabel");
+        RemoveSheetHistoryOnlyChevron = (Label)overlay.FindByName("RemoveSheetHistoryOnlyChevron");
+        RemoveSheetDeleteEpubBtn = (Border)overlay.FindByName("RemoveSheetDeleteEpubBtn");
+        RemoveSheetDeleteEpubLabel = (Label)overlay.FindByName("RemoveSheetDeleteEpubLabel");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureProgressSheet()
+    {
+        if (_progressSheetLoaded) return;
+        _progressSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["ProgressSheetTemplate"]).CreateContent();
+        ProgressSheetOverlay = overlay;
+        ProgressSheet = (Border)overlay.FindByName("ProgressSheet");
+        ProgressSheetSubtitle = (Label)overlay.FindByName("ProgressSheetSubtitle");
+        ProgressSheetPercentLabel = (Label)overlay.FindByName("ProgressSheetPercentLabel");
+        ProgressSheetStatusLabel = (Label)overlay.FindByName("ProgressSheetStatusLabel");
+        ProgressSlider = (Slider)overlay.FindByName("ProgressSlider");
+        ProgressChapterRow = (Grid)overlay.FindByName("ProgressChapterRow");
+        ProgressChapterEntry = (Entry)overlay.FindByName("ProgressChapterEntry");
+        ProgressChapterTotalLabel = (Label)overlay.FindByName("ProgressChapterTotalLabel");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureRebuildCoverSheet()
+    {
+        if (_rebuildCoverSheetLoaded) return;
+        _rebuildCoverSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["RebuildCoverSheetTemplate"]).CreateContent();
+        RebuildCoverSheetOverlay = overlay;
+        RebuildCoverSheet = (Border)overlay.FindByName("RebuildCoverSheet");
+        RebuildCoverSheetSubtitle = (Label)overlay.FindByName("RebuildCoverSheetSubtitle");
+        RebuildCoverFileRow = (Grid)overlay.FindByName("RebuildCoverFileRow");
+        RebuildCoverSelectedFileLabel = (Label)overlay.FindByName("RebuildCoverSelectedFileLabel");
+        RebuildCoverPreviewImg = (Image)overlay.FindByName("RebuildCoverPreviewImg");
+        RebuildCoverStatusTitle = (Label)overlay.FindByName("RebuildCoverStatusTitle");
+        RebuildCoverStatusSub = (Label)overlay.FindByName("RebuildCoverStatusSub");
+        RebuildCoverUrlEntry = (Entry)overlay.FindByName("RebuildCoverUrlEntry");
+        RebuildCoverClearUrlBtn = (Label)overlay.FindByName("RebuildCoverClearUrlBtn");
+        RebuildCoverApplyLabel = (Label)overlay.FindByName("RebuildCoverApplyLabel");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureSortFilterSheet()
+    {
+        if (_sortFilterSheetLoaded) return;
+        _sortFilterSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["SortFilterSheetTemplate"]).CreateContent();
+        SortFilterSheetOverlay = overlay;
+        SortFilterSheet = (Border)overlay.FindByName("SortFilterSheet");
+        SortOptionDateRow = (Border)overlay.FindByName("SortOptionDateRow");
+        SortOptionDateLabel = (Label)overlay.FindByName("SortOptionDateLabel");
+        SortOptionDateDir = (Label)overlay.FindByName("SortOptionDateDir");
+        SortOptionDateArrow = (Label)overlay.FindByName("SortOptionDateArrow");
+        SortOptionTitleRow = (Border)overlay.FindByName("SortOptionTitleRow");
+        SortOptionTitleLabel = (Label)overlay.FindByName("SortOptionTitleLabel");
+        SortOptionTitleDir = (Label)overlay.FindByName("SortOptionTitleDir");
+        SortOptionTitleArrow = (Label)overlay.FindByName("SortOptionTitleArrow");
+        SortOptionAuthorRow = (Border)overlay.FindByName("SortOptionAuthorRow");
+        SortOptionAuthorLabel = (Label)overlay.FindByName("SortOptionAuthorLabel");
+        SortOptionAuthorDir = (Label)overlay.FindByName("SortOptionAuthorDir");
+        SortOptionAuthorArrow = (Label)overlay.FindByName("SortOptionAuthorArrow");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureTagFilterPicker()
+    {
+        if (_tagFilterPickerLoaded) return;
+        _tagFilterPickerLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["TagFilterPickerTemplate"]).CreateContent();
+        TagFilterPickerOverlay = overlay;
+        TagFilterPickerSheet = (Border)overlay.FindByName("TagFilterPickerSheet");
+        TagFilterOptionsList = (VerticalStackLayout)overlay.FindByName("TagFilterOptionsList");
+        RootGrid.Children.Add(overlay);
+    }
+
+    private void EnsureTagSheet()
+    {
+        if (_tagSheetLoaded) return;
+        _tagSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["TagSheetTemplate"]).CreateContent();
+        TagSheetOverlay = overlay;
+        TagSheet = (Border)overlay.FindByName("TagSheet");
+        TagSheetSubtitle = (Label)overlay.FindByName("TagSheetSubtitle");
+        TagSheetOptionsList = (VerticalStackLayout)overlay.FindByName("TagSheetOptionsList");
+        TagSheetClearAllBtn = (Border)overlay.FindByName("TagSheetClearAllBtn");
+        RootGrid.Children.Add(overlay);
+    }
+
     public HistoryPage()
     {
         InitializeComponent();
@@ -83,15 +305,30 @@ public partial class HistoryPage : ContentPage
         RefreshSortPills();
         UpdateTagsFilterPillUI();
 
-        // Show loading skeleton initially
+        // Show loading skeleton initially; defer data loading to background prewarm or OnAppearing
+        // (after SlideInAsync) so constructing HistoryPage never stalls an incoming slide.
         ShowLoadingSkeleton();
+    }
 
-        // Load initial batch
-        MainThread.BeginInvokeOnMainThread(async () =>
+    internal async Task PrewarmDataAsync()
+    {
+        try
         {
-            await Task.Delay(100); // Brief delay for smooth animation
-            await LoadInitialBatch();
-        });
+            await HistoryService.Instance.LoadedTask;
+            if (Handler == null || _isVisible || !_needsReload)
+                return;
+
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                if (Handler == null || _isVisible || !_needsReload)
+                    return;
+                await LoadInitialBatch();
+            });
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[HistoryPage] PrewarmDataAsync error: {ex.Message}");
+        }
     }
 
     protected override async void OnAppearing()
@@ -132,7 +369,8 @@ public partial class HistoryPage : ContentPage
         if (_isRemoveSheetOpen || _removeSheetTcs != null)
         {
             _isRemoveSheetOpen = false;
-            RemoveSheetOverlay.IsVisible = false;
+            if (_removeSheetLoaded)
+                RemoveSheetOverlay.IsVisible = false;
             _removeSheetTcs?.TrySetResult(RemoveSheetChoice.Cancel);
             _removeSheetTcs = null;
         }
@@ -140,40 +378,46 @@ public partial class HistoryPage : ContentPage
         if (_isPageActionsSheetOpen)
         {
             _isPageActionsSheetOpen = false;
-            PageActionsSheetOverlay.IsVisible = false;
+            if (_pageActionsSheetLoaded)
+                PageActionsSheetOverlay.IsVisible = false;
         }
 
         if (_isProgressSheetOpen)
         {
             _isProgressSheetOpen = false;
-            ProgressSheetOverlay.IsVisible = false;
+            if (_progressSheetLoaded)
+                ProgressSheetOverlay.IsVisible = false;
             _activeProgressEntry = null;
         }
 
         if (_isSortFilterSheetOpen)
         {
             _isSortFilterSheetOpen = false;
-            SortFilterSheetOverlay.IsVisible = false;
+            if (_sortFilterSheetLoaded)
+                SortFilterSheetOverlay.IsVisible = false;
         }
 
         if (_isTagFilterPickerOpen)
         {
             _isTagFilterPickerOpen = false;
-            TagFilterPickerOverlay.IsVisible = false;
+            if (_tagFilterPickerLoaded)
+                TagFilterPickerOverlay.IsVisible = false;
         }
 
         if (_isTagSheetOpen)
         {
             _isTagSheetOpen = false;
             _isGlobalTagManagerMode = false;
-            TagSheetOverlay.IsVisible = false;
+            if (_tagSheetLoaded)
+                TagSheetOverlay.IsVisible = false;
             _tagSheetEntries.Clear();
         }
 
         if (_isRebuildCoverSheetOpen)
         {
             _isRebuildCoverSheetOpen = false;
-            RebuildCoverSheetOverlay.IsVisible = false;
+            if (_rebuildCoverSheetLoaded)
+                RebuildCoverSheetOverlay.IsVisible = false;
             _activeCoverEntry = null;
             _activeCoverFilePath = null;
             _activeCoverFileName = null;
@@ -303,6 +547,13 @@ public partial class HistoryPage : ContentPage
         {
             if (LoadingSkeletonView != null && LoadingSkeletonView.IsVisible)
             {
+                if (!_isVisible)
+                {
+                    LoadingSkeletonView.StopAnimation();
+                    LoadingSkeletonView.IsVisible = false;
+                    return;
+                }
+
                 await LoadingSkeletonView.FadeOut();
             }
         }
@@ -600,6 +851,7 @@ public partial class HistoryPage : ContentPage
     private async Task ShowSortFilterSheetAsync()
     {
         if (_isSortFilterSheetOpen) return;
+        EnsureSortFilterSheet();
         _isSortFilterSheetOpen = true;
 
         RefreshSortPills();
@@ -695,6 +947,9 @@ public partial class HistoryPage : ContentPage
 
         SortFilterIcon.Text  = current.Icon;
         SortFilterLabel.Text = $"{current.Label} {current.DirArrow}";
+
+        if (!_sortFilterSheetLoaded)
+            return;
 
         StyleSortRow(SortOptionDateRow,   SortOptionDateLabel,   SortOptionDateDir,   SortOptionDateArrow,   SortField.Date,
             _sortField == SortField.Date ? (_sortAscending ? "Oldest first" : "Newest first") : "Newest first");
@@ -845,6 +1100,7 @@ public partial class HistoryPage : ContentPage
     private async Task ShowTagFilterPickerAsync()
     {
         if (_isTagFilterPickerOpen) return;
+        EnsureTagFilterPicker();
         _isTagFilterPickerOpen = true;
 
         BuildTagFilterOptions();
@@ -1149,6 +1405,7 @@ public partial class HistoryPage : ContentPage
         if (_isTagSheetOpen || (!_isGlobalTagManagerMode && _tagSheetEntries.Count == 0))
             return;
 
+        EnsureTagSheet();
         _isTagSheetOpen = true;
         BuildTagSheetOptions();
         UpdateSheetBottomMargins();
@@ -1509,6 +1766,7 @@ public partial class HistoryPage : ContentPage
         if (_isPageActionsSheetOpen)
             return;
 
+        EnsurePageActionsSheet();
         _isPageActionsSheetOpen = true;
 
         PageActionsSheetOverlay.IsVisible = true;
@@ -1995,6 +2253,7 @@ public partial class HistoryPage : ContentPage
         if (_isRemoveSheetOpen)
             return RemoveSheetChoice.Cancel;
 
+        EnsureRemoveSheet();
         _isRemoveSheetOpen = true;
         var tcs = new TaskCompletionSource<RemoveSheetChoice>(TaskCreationOptions.RunContinuationsAsynchronously);
         _removeSheetTcs = tcs;
@@ -2181,6 +2440,7 @@ public partial class HistoryPage : ContentPage
         if (_isOptionsSheetOpen || entry == null)
             return;
 
+        EnsureOptionsSheet();
         _isOptionsSheetOpen = true;
         _activeOptionsEntry = entry;
         OptionsSheetSubtitle.Text = entry.Title;
@@ -2307,6 +2567,7 @@ public partial class HistoryPage : ContentPage
     {
         if (_isRebuildCoverSheetOpen) return;
 
+        EnsureRebuildCoverSheet();
         _isRebuildCoverSheetOpen = true;
         _activeCoverEntry = entry;
         _activeCoverFilePath = null;
@@ -2348,6 +2609,7 @@ public partial class HistoryPage : ContentPage
     {
         if (_isRebuildCoverSheetOpen) return;
 
+        EnsureRebuildCoverSheet();
         _isRebuildCoverSheetOpen = true;
         _activeCoverEntry = null;
         _activeCoverFilePath = epubUriOrPath;
@@ -2808,6 +3070,7 @@ public partial class HistoryPage : ContentPage
         if (_isProgressSheetOpen || entry == null)
             return;
 
+        EnsureProgressSheet();
         _isProgressSheetOpen = true;
         _activeProgressEntry = entry;
 
@@ -3227,14 +3490,22 @@ public partial class HistoryPage : ContentPage
             bottomInset = Math.Max(bottomInset, activity.GetOverlayBottomInsetDip(14));
 #endif
 
-        OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        ProgressSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        RebuildCoverSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        SortFilterSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        TagFilterPickerSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        TagSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
-        PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_optionsSheetLoaded)
+            OptionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_progressSheetLoaded)
+            ProgressSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_rebuildCoverSheetLoaded)
+            RebuildCoverSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_sortFilterSheetLoaded)
+            SortFilterSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_tagFilterPickerLoaded)
+            TagFilterPickerSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_tagSheetLoaded)
+            TagSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_removeSheetLoaded)
+            RemoveSheet.Margin = new Thickness(12, 0, 12, bottomInset);
+        if (_pageActionsSheetLoaded)
+            PageActionsSheet.Margin = new Thickness(12, 0, 12, bottomInset);
         SelectionActionBar.Margin = new Thickness(12, 0, 12, bottomInset);
     }
 

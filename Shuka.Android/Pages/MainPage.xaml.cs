@@ -26,11 +26,51 @@ public partial class MainPage : ContentPage
     private readonly DiscoverSourcesController _sourcesController;
     private readonly DiscoverSearchController _searchController;
     private bool _discoverBuilt;
+    private bool _discoverPanelLoaded;
+    private bool _fileAccessSheetLoaded;
+    private bool _sourceSelectModalLoaded;
     private bool _sourcesDirty = true;
     private bool _tabInitialized;
+    private bool _firstFrameSignaled;
     private bool _suppressDraftWrites;
     private int _panelAnimGeneration;
     private double _lastDiscoverBottomInset = -1;
+
+    // Lazy-inflated DiscoverPanel controls
+    private Grid DiscoverPanel = null!;
+    private Entry GlobalSearchEntry = null!;
+    private Label GlobalSearchClearBtn = null!;
+    private Border ChipGlobal = null!;
+    private Border ChipSelected = null!;
+    private Label ChipSelectedLabel = null!;
+    private Border ChipPinned = null!;
+    private ScrollView DiscoverSourceScrollView = null!;
+    private VerticalStackLayout DiscoverSourceList = null!;
+    private Grid SearchResultsView = null!;
+    private Border JjwxcBackBanner = null!;
+    private Label JjwxcBackBannerLabel = null!;
+    private Label SearchResultsLabel = null!;
+    private CollectionView SearchResultsCollectionView = null!;
+    private BoxView SearchResultsFooterSpacer = null!;
+    private ScrollView SearchProgressScrollView = null!;
+    private Label SearchProgressHeader = null!;
+    private ActivityIndicator SearchProgressSpinner = null!;
+    private VerticalStackLayout SearchProgressList = null!;
+    private Border DiscoverQueuedBanner = null!;
+    private Label DiscoverQueuedBannerTitle = null!;
+    private Label DiscoverQueuedBannerSub = null!;
+
+    // Lazy-inflated FileAccessSheetOverlay controls
+    private Grid FileAccessSheetOverlay = null!;
+    private Border FileAccessSheet = null!;
+
+    // Lazy-inflated SourceSelectModal controls
+    private Grid SourceSelectModal = null!;
+    private Border SourceSelectBottomSheet = null!;
+    private VerticalStackLayout SourceSelectOptionsContainer = null!;
+    private Label SourceSelectAllLabel = null!;
+    private Border SourceSelectApplyBtn = null!;
+    private Label SourceSelectApplyLabel = null!;
 
     private CancellationTokenSource? _discoverQueuedCts;
 
@@ -76,8 +116,70 @@ public partial class MainPage : ContentPage
         UpdateBookmarksBadge();
 
         WireEntryHandlers();
-        _searchController.UpdateScopeUi();
         SetActiveTab(download: true);
+    }
+
+    private void EnsureDiscoverPanel()
+    {
+        if (_discoverPanelLoaded) return;
+        _discoverPanelLoaded = true;
+
+        var panel = (Grid)((DataTemplate)Resources["DiscoverPanelTemplate"]).CreateContent();
+        DiscoverPanel = panel;
+        GlobalSearchEntry = (Entry)panel.FindByName("GlobalSearchEntry");
+        GlobalSearchClearBtn = (Label)panel.FindByName("GlobalSearchClearBtn");
+        ChipGlobal = (Border)panel.FindByName("ChipGlobal");
+        ChipSelected = (Border)panel.FindByName("ChipSelected");
+        ChipSelectedLabel = (Label)panel.FindByName("ChipSelectedLabel");
+        ChipPinned = (Border)panel.FindByName("ChipPinned");
+        DiscoverSourceScrollView = (ScrollView)panel.FindByName("DiscoverSourceScrollView");
+        DiscoverSourceList = (VerticalStackLayout)panel.FindByName("DiscoverSourceList");
+        SearchResultsView = (Grid)panel.FindByName("SearchResultsView");
+        JjwxcBackBanner = (Border)panel.FindByName("JjwxcBackBanner");
+        JjwxcBackBannerLabel = (Label)panel.FindByName("JjwxcBackBannerLabel");
+        SearchResultsLabel = (Label)panel.FindByName("SearchResultsLabel");
+        SearchResultsCollectionView = (CollectionView)panel.FindByName("SearchResultsCollectionView");
+        SearchResultsFooterSpacer = (BoxView)panel.FindByName("SearchResultsFooterSpacer");
+        SearchProgressScrollView = (ScrollView)panel.FindByName("SearchProgressScrollView");
+        SearchProgressHeader = (Label)panel.FindByName("SearchProgressHeader");
+        SearchProgressSpinner = (ActivityIndicator)panel.FindByName("SearchProgressSpinner");
+        SearchProgressList = (VerticalStackLayout)panel.FindByName("SearchProgressList");
+        DiscoverQueuedBanner = (Border)panel.FindByName("DiscoverQueuedBanner");
+        DiscoverQueuedBannerTitle = (Label)panel.FindByName("DiscoverQueuedBannerTitle");
+        DiscoverQueuedBannerSub = (Label)panel.FindByName("DiscoverQueuedBannerSub");
+
+        GlobalSearchEntry.TextChanged += (_, e) =>
+            GlobalSearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
+
+        BodyGrid.Children.Add(panel);
+        _searchController.AttachDiscoverPanel();
+        UpdateDiscoverBottomInset();
+    }
+
+    private void EnsureFileAccessSheet()
+    {
+        if (_fileAccessSheetLoaded) return;
+        _fileAccessSheetLoaded = true;
+
+        var overlay = (Grid)((DataTemplate)Resources["FileAccessSheetTemplate"]).CreateContent();
+        FileAccessSheetOverlay = overlay;
+        FileAccessSheet = (Border)overlay.FindByName("FileAccessSheet");
+        RootGrid.Children.Add(overlay);
+    }
+
+    internal void EnsureSourceSelectModal()
+    {
+        if (_sourceSelectModalLoaded) return;
+        _sourceSelectModalLoaded = true;
+
+        var modal = (Grid)((DataTemplate)Resources["SourceSelectModalTemplate"]).CreateContent();
+        SourceSelectModal = modal;
+        SourceSelectBottomSheet = (Border)modal.FindByName("SourceSelectBottomSheet");
+        SourceSelectOptionsContainer = (VerticalStackLayout)modal.FindByName("SourceSelectOptionsContainer");
+        SourceSelectAllLabel = (Label)modal.FindByName("SourceSelectAllLabel");
+        SourceSelectApplyBtn = (Border)modal.FindByName("SourceSelectApplyBtn");
+        SourceSelectApplyLabel = (Label)modal.FindByName("SourceSelectApplyLabel");
+        RootGrid.Children.Add(modal);
     }
 
     private void WireEntryHandlers()
@@ -111,9 +213,6 @@ public partial class MainPage : ContentPage
             if (!_suppressDraftWrites)
                 Preferences.Default.Set("draft_chapters", e.NewTextValue ?? "0");
         };
-
-        GlobalSearchEntry.TextChanged += (_, e) =>
-            GlobalSearchClearBtn.IsVisible = !string.IsNullOrEmpty(e.NewTextValue);
     }
 
     private void OnBookmarksChanged(object? sender, EventArgs e)
@@ -129,7 +228,7 @@ public partial class MainPage : ContentPage
 
     private void OnSourceStatusUpdated(object? sender, EventArgs e)
     {
-        if (_discoverBuilt && DiscoverPanel.IsVisible)
+        if (_discoverPanelLoaded && _discoverBuilt && DiscoverPanel.IsVisible)
             _sourcesController.RebuildSourceList();
         else
             _sourcesDirty = true;
@@ -169,7 +268,8 @@ public partial class MainPage : ContentPage
 
             SetActiveTab(DownloadPanel.IsVisible);
             UpdateBookmarksBadge();
-            UpdateDiscoverBottomInset();
+            if (_discoverPanelLoaded)
+                UpdateDiscoverBottomInset();
             RefreshDiscoverSourcesState();
         }
         catch (Exception ex)
@@ -183,16 +283,17 @@ public partial class MainPage : ContentPage
 
         await TabTransition.SlideInAsync(RootGrid);
 
-        // Pre-warm the hidden Discover source list once the initial Download view has settled,
-        // so tapping Discover after launch slides an already-populated list with no mid-slide bump.
-        if (!_discoverBuilt || _sourcesDirty)
+        if (!_firstFrameSignaled)
         {
-            Dispatcher.Dispatch(async () =>
-            {
-                await Task.Delay(80);
-                if (Handler != null && (!_discoverBuilt || _sourcesDirty) && DownloadPanel.IsVisible)
-                    EnsureDiscoverBuilt();
-            });
+            _firstFrameSignaled = true;
+#if ANDROID
+            if (RootGrid.Handler?.PlatformView is global::Android.Views.View rootPv)
+                rootPv.PostOnAnimation(new Java.Lang.Runnable(AppShell.NotifyMainPageFirstFrame));
+            else
+                AppShell.NotifyMainPageFirstFrame();
+#else
+            AppShell.NotifyMainPageFirstFrame();
+#endif
         }
 
         _ = Task.Run(async () =>
@@ -200,6 +301,15 @@ public partial class MainPage : ContentPage
             await Task.Delay(300);
             SourceStatusService.Instance.RefreshChecks();
         });
+    }
+
+    internal void PrewarmDiscover()
+    {
+        if (Handler == null || !DownloadPanel.IsVisible)
+            return;
+
+        if (!_discoverBuilt || _sourcesDirty)
+            EnsureDiscoverBuilt();
     }
 
     protected override void OnSizeAllocated(double width, double height)
@@ -230,6 +340,7 @@ public partial class MainPage : ContentPage
 
     private void EnsureDiscoverBuilt()
     {
+        EnsureDiscoverPanel();
         if (_discoverBuilt && !_sourcesDirty)
             return;
 
@@ -281,11 +392,15 @@ public partial class MainPage : ContentPage
 
     private void SetActiveTab(bool download)
     {
+        if (!download)
+            EnsureDiscoverPanel();
+
         bool wasOnDownload = DownloadPanel.IsVisible;
         bool switched = _tabInitialized && wasOnDownload != download;
 
         DownloadPanel.IsVisible = download;
-        DiscoverPanel.IsVisible = !download;
+        if (_discoverPanelLoaded)
+            DiscoverPanel.IsVisible = !download;
         if (!download)
             UpdateDiscoverBottomInset();
 
@@ -420,6 +535,9 @@ public partial class MainPage : ContentPage
 
     private void UpdateDiscoverBottomInset()
     {
+        if (!_discoverPanelLoaded)
+            return;
+
         double bottomInset = 40;
 #if ANDROID
         if (MainActivity.Instance is { } activity)
@@ -450,9 +568,10 @@ public partial class MainPage : ContentPage
     internal void RefreshDiscoverSourcesState()
     {
         _sourcesController.EnsureValidSelectedSource();
-        _searchController.UpdateScopeUi();
+        if (_discoverPanelLoaded)
+            _searchController.UpdateScopeUi();
 
-        if (_discoverBuilt && DiscoverPanel.IsVisible)
+        if (_discoverPanelLoaded && _discoverBuilt && DiscoverPanel.IsVisible)
             _sourcesController.RebuildSourceList();
         else
             _sourcesDirty = true;
@@ -462,13 +581,8 @@ public partial class MainPage : ContentPage
     {
         if (string.IsNullOrWhiteSpace(query)) return;
 
+        EnsureDiscoverBuilt();
         SetActiveTab(download: false);
-        if (!_discoverBuilt || _sourcesDirty)
-        {
-            _discoverBuilt = true;
-            _sourcesDirty = false;
-            _sourcesController.RebuildSourceList();
-        }
 
         await _searchController.SearchFromExternalAsync(query, scope);
     }
@@ -677,7 +791,7 @@ public partial class MainPage : ContentPage
 
     internal Task ShowQueuedBannerPublic(string? title = null, string? subtitle = null)
     {
-        if (DiscoverPanel.IsVisible)
+        if (_discoverPanelLoaded && DiscoverPanel.IsVisible)
             return ShowDiscoverQueuedBannerAsync(title, subtitle);
 
         return ShowQueuedBanner();
@@ -845,6 +959,7 @@ public partial class MainPage : ContentPage
 
     public async Task<FileAccessChoice> ShowFileAccessRequiredSheetAsync()
     {
+        EnsureFileAccessSheet();
         _fileAccessSheetTcs = new TaskCompletionSource<FileAccessChoice>();
 
 #if ANDROID

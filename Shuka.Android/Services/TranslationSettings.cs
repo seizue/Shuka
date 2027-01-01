@@ -85,7 +85,7 @@ public static class TranslationSettings
         if (Interlocked.CompareExchange(ref _loadTask, tcs.Task, null) != null)
             return _loadTask!;
 
-        _ = RunLoadAsync(tcs);
+        _ = Task.Run(() => RunLoadAsync(tcs));
         return tcs.Task;
     }
 

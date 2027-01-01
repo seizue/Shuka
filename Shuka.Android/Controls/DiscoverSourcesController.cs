@@ -394,6 +394,7 @@ internal sealed class DiscoverSourcesController
 
     public async Task OpenSourceSelectModalAsync(Action onSourceSelected)
     {
+        _page.EnsureSourceSelectModal();
         _page.UiSourceSelectOptionsContainer.Children.Clear();
         _modalRowRefreshers.Clear();
         _pendingSelection.Clear();

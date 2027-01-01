@@ -51,6 +51,8 @@ internal sealed class DiscoverSearchController
     private bool _isShowingJjwxcResults;
     private bool _cameFromJjwxcResults;
 
+    private bool _discoverPanelAttached;
+
     public DiscoverSearchScope CurrentScope => _currentScope;
 
     public DiscoverSearchController(
@@ -62,6 +64,12 @@ internal sealed class DiscoverSearchController
         _discoverService = discoverService;
         _searchService = new GlobalSearchService(discoverService);
         _sourcesController = sourcesController;
+    }
+
+    public void AttachDiscoverPanel()
+    {
+        if (_discoverPanelAttached) return;
+        _discoverPanelAttached = true;
 
         _page.UiSearchResultsCollectionView.ItemTemplate = new SearchResultTemplateSelector(
             onQueuedAsync: (title, subtitle) => _page.ShowQueuedBannerPublic(title, subtitle),
@@ -71,6 +79,7 @@ internal sealed class DiscoverSearchController
             onLoadMoreAsync: HandleLoadMoreAsync);
         _page.UiSearchResultsCollectionView.ItemsSource = _displayedItems;
         _page.UiSearchResultsCollectionView.HandlerChanged += OnSearchResultsHandlerChanged;
+        UpdateScopeUi();
     }
 
 #if ANDROID

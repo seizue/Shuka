@@ -1,3 +1,4 @@
+using Microsoft.Maui.Platform;
 using Shuka.Android.Pages;
 using Shuka.Android.Behaviors;
 
@@ -10,6 +11,9 @@ public partial class AppShell : Shell
 
     public static int LastTabIndex   { get; private set; } = 0;
     public static int ActiveTabIndex { get; private set; } = 0;
+
+    private readonly TaskCompletionSource _mainPageFirstFrameTcs =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public AppShell()
     {
@@ -28,22 +32,57 @@ public partial class AppShell : Shell
         Navigating += OnShellNavigating;
         Navigated  += (_, _) => SyncTabBarToCurrentPage();
 
-        // Pre-warm background tabs after the initial launch frame settles so inflating
-        // Downloads/History/Settings does not compete with MainPage's first render.
+        // Pre-warm background tabs (C# page, native Android views, layout, and data) right
+        // after MainPage renders its first frame so immediate tab switches are smooth.
         _ = PrewarmTabsAsync();
+    }
+
+    public static void NotifyMainPageFirstFrame()
+    {
+        if (Shell.Current is AppShell shell)
+            shell._mainPageFirstFrameTcs.TrySetResult();
     }
 
     private async Task PrewarmTabsAsync()
     {
         try
         {
-            await Task.Delay(450);
+            // Wait for MainPage's first frame (with a tight fallback) and one extra frame
+            // so initial paint completes cleanly before pre-inflating background tabs.
+            await Task.WhenAny(_mainPageFirstFrameTcs.Task, Task.Delay(250));
+            await Task.Delay(16);
 
-            await PrewarmTabAsync(DownloadsContent, () => new DownloadsPage());
-            await Task.Delay(60);
-            await PrewarmTabAsync(HistoryContent, () => new HistoryPage());
-            await Task.Delay(60);
-            await PrewarmTabAsync(SettingsContent, () => new SettingsPage());
+            // Phase 1: Realize all three lightweight tab pages & their native Android views
+            // first so an immediate swipe/tap to any tab hits an already-inflated view.
+            var downloadsPage = await PrewarmTabAsync(DownloadsContent, () => new DownloadsPage());
+            await Task.Delay(16);
+            await TabTransition.WaitForIdleAsync();
+
+            var historyPage = await PrewarmTabAsync(HistoryContent, () => new HistoryPage());
+            await Task.Delay(16);
+            await TabTransition.WaitForIdleAsync();
+
+            var settingsPage = await PrewarmTabAsync(SettingsContent, () => new SettingsPage());
+            await Task.Delay(16);
+            await TabTransition.WaitForIdleAsync();
+
+            if (Handler == null)
+                return;
+
+            // Phase 2: Populate lightweight tab data and Discover panel without blocking
+            // Settings/Downloads behind HistoryService disk loading.
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                if (Handler == null) return;
+                MainPage.Instance?.PrewarmDiscover();
+                if (downloadsPage is DownloadsPage dp)
+                    dp.PrewarmData();
+                if (settingsPage is SettingsPage sp)
+                    sp.PrewarmData();
+            });
+
+            if (historyPage is HistoryPage hp)
+                _ = hp.PrewarmDataAsync();
         }
         catch (Exception ex)
         {
@@ -51,22 +90,59 @@ public partial class AppShell : Shell
         }
     }
 
-    private async Task PrewarmTabAsync(ShellContent slot, Func<Page> factory)
+    private async Task<Page?> PrewarmTabAsync(ShellContent slot, Func<Page> factory)
     {
-        await MainThread.InvokeOnMainThreadAsync(() =>
+        await TabTransition.WaitForIdleAsync();
+
+        return await MainThread.InvokeOnMainThreadAsync<Page?>(() =>
         {
             // Bail out if this Shell was torn down (e.g. Activity recreation).
             if (Handler == null)
-                return;
+                return null;
 
             // Skip if already materialized (either pre-warmed or visited early by the user).
             if (slot.Content != null || (slot as IShellContentController)?.Page != null)
-                return;
+                return slot.Content as Page ?? (slot as IShellContentController)?.Page;
 
+            var page = factory();
             slot.ContentTemplate = null;
-            slot.Content = factory();
+            slot.Content = page;
+
+#if ANDROID
+            PrewarmPlatformView(page);
+#endif
+            return page;
         });
     }
+
+#if ANDROID
+    private void PrewarmPlatformView(Page page)
+    {
+        if (Handler?.MauiContext is not { } mauiContext)
+            return;
+
+        try
+        {
+            // Realize all native Android views & handlers ahead of time so the first tab
+            // switch doesn't inflate hundreds of Views mid-transition.
+            var pv = page.ToPlatform(mauiContext);
+            if (Handler?.PlatformView is global::Android.Views.View shellPv &&
+                shellPv.Width > 0 && shellPv.Height > 0)
+            {
+                int wSpec = global::Android.Views.View.MeasureSpec.MakeMeasureSpec(
+                    shellPv.Width, global::Android.Views.MeasureSpecMode.Exactly);
+                int hSpec = global::Android.Views.View.MeasureSpec.MakeMeasureSpec(
+                    shellPv.Height, global::Android.Views.MeasureSpecMode.Exactly);
+                pv.Measure(wSpec, hSpec);
+                pv.Layout(0, 0, shellPv.Width, shellPv.Height);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[AppShell] Platform prewarm error for {page.GetType().Name}: {ex.Message}");
+        }
+    }
+#endif
 
     /// <summary>
     /// Keeps the persistent tab bar highlight aligned with the Shell's current tab page.

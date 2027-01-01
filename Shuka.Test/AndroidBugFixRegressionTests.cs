@@ -214,7 +214,7 @@ public class AndroidBugFixRegressionTests
         string xaml = Read("Shuka.Android/Pages/HistoryPage.xaml").Replace("\r\n", "\n");
 
         int barStart = xaml.IndexOf("x:Name=\"SelectionActionBar\"", StringComparison.Ordinal);
-        int barEnd   = xaml.IndexOf("x:Name=\"PageActionsSheetOverlay\"", StringComparison.Ordinal);
+        int barEnd   = xaml.IndexOf("<!-- Modal overlays are lazy-inflated", StringComparison.Ordinal);
         Assert.True(barStart >= 0 && barEnd > barStart);
 
         string bar = xaml[barStart..barEnd];
@@ -364,7 +364,7 @@ public class AndroidBugFixRegressionTests
         string backup  = Read("Shuka.Android/Services/BackupService.cs").Replace("\r\n", "\n");
 
         Assert.Contains("_ = PrewarmTabsAsync();", shell);
-        Assert.Contains("await Task.Delay(450);", shell);
+        Assert.Contains("_mainPageFirstFrameTcs.Task", shell);
         Assert.DoesNotContain("Dispatcher.Dispatch(() =>", shell);
 
         Assert.Contains("_ = LoadBookmarksAsync();", service);
@@ -634,7 +634,7 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("x:Name=\"DiscoverQueuedBannerTitle\"", mainXaml);
         Assert.Contains("OnDiscoverQueuedBannerTapped", mainXaml);
 
-        Assert.Contains("if (DiscoverPanel.IsVisible)", mainCs);
+        Assert.Contains("if (_discoverPanelLoaded && DiscoverPanel.IsVisible)", mainCs);
         Assert.Contains("ShowDiscoverQueuedBannerAsync", mainCs);
         Assert.Contains("DiscoverQueuedBanner.Margin", mainCs);
 
@@ -804,5 +804,91 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("_source.RequiresCfBypass ? 65 : 90", sourceBrowse);
         Assert.Contains("browseTimeoutCts.IsCancellationRequested && !activeCts.IsCancellationRequested", sourceBrowse);
         Assert.Contains("timedOut && _source.RequiresCfBypass", sourceBrowse);
+    }
+
+    [Fact]
+    public void Startup_tab_transitions_prewarm_native_views_sync_after_layout_and_keep_constructors_light()
+    {
+        string shell         = Read("Shuka.Android/AppShell.xaml.cs").Replace("\r\n", "\n");
+        string mainPage      = Read("Shuka.Android/Pages/MainPage.xaml.cs").Replace("\r\n", "\n");
+        string tabTransition = Read("Shuka.Android/Behaviors/TabTransition.cs").Replace("\r\n", "\n");
+        string downloads     = Read("Shuka.Android/Pages/DownloadsPage.xaml.cs").Replace("\r\n", "\n");
+        string history       = Read("Shuka.Android/Pages/HistoryPage.xaml.cs").Replace("\r\n", "\n");
+        string settings      = Read("Shuka.Android/Pages/SettingsPage.xaml.cs").Replace("\r\n", "\n");
+        string skeleton      = Read("Shuka.Android/Controls/HistoryLoadingSkeleton.xaml.cs").Replace("\r\n", "\n");
+
+        // AppShell waits for MainPage's first frame, yields during active slides, and pre-realizes
+        // native Android views + initial Measure/Layout before prewarming page data.
+        Assert.Contains("NotifyMainPageFirstFrame", mainPage);
+        Assert.Contains("PrewarmPlatformView", shell);
+        Assert.Contains("page.ToPlatform(mauiContext)", shell);
+        Assert.Contains("pv.Measure(", shell);
+        Assert.Contains("pv.Layout(", shell);
+        Assert.Contains("TabTransition.WaitForIdleAsync()", shell);
+
+        // TabTransition waits for attach + PreDraw/layout completion and uses a hardware layer.
+        Assert.Contains("ScheduleSlideAfterLayout", tabTransition);
+        Assert.Contains("OneShotPreDrawListener", tabTransition);
+        Assert.Contains("OneShotAttachListener", tabTransition);
+        Assert.Contains(".WithLayer()", tabTransition);
+        Assert.Contains("IsAnimating", tabTransition);
+        Assert.Contains("WaitForIdleAsync", tabTransition);
+
+        // Tab constructors stay light; background data population runs via PrewarmData* or OnAppearing.
+        int dlCtorStart = downloads.IndexOf("public DownloadsPage()", StringComparison.Ordinal);
+        int dlPrewarm   = downloads.IndexOf("internal void PrewarmData()", StringComparison.Ordinal);
+        Assert.True(dlCtorStart >= 0 && dlPrewarm > dlCtorStart);
+        Assert.DoesNotContain("RefreshUI(", downloads[dlCtorStart..dlPrewarm]);
+
+        int histCtorStart = history.IndexOf("public HistoryPage()", StringComparison.Ordinal);
+        int histPrewarm   = history.IndexOf("internal async Task PrewarmDataAsync()", StringComparison.Ordinal);
+        Assert.True(histCtorStart >= 0 && histPrewarm > histCtorStart);
+        Assert.DoesNotContain("LoadInitialBatch(", history[histCtorStart..histPrewarm]);
+
+        int setCtorStart = settings.IndexOf("public SettingsPage()", StringComparison.Ordinal);
+        int setEnsure    = settings.IndexOf("private void EnsureSectionContent(", StringComparison.Ordinal);
+        Assert.True(setCtorStart >= 0 && setEnsure > setCtorStart);
+        string settingsCtor = settings[setCtorStart..setEnsure];
+        Assert.DoesNotContain("RefreshRadios(", settingsCtor);
+        Assert.DoesNotContain("RefreshDownloadPath(", settingsCtor);
+        Assert.DoesNotContain("RefreshAutoBackupSection(", settingsCtor);
+        Assert.DoesNotContain("RefreshUpdateSection(", settingsCtor);
+        Assert.DoesNotContain("UpdateTranslationStatus(", settingsCtor);
+
+        // Skeleton shimmer waits until the control is loaded in the visual tree.
+        Assert.Contains("OnSkeletonLoaded", skeleton);
+        Assert.Contains("OnSkeletonUnloaded", skeleton);
+        Assert.Contains("IsLoaded", skeleton);
+
+        // Heavy modal sheets, DiscoverPanel, and collapsed Settings sections are lazy-inflated
+        // from DataTemplates rather than instantiated during startup / initial tab prewarm.
+        string appCs         = Read("Shuka.Android/App.xaml.cs").Replace("\r\n", "\n");
+        string transSettings = Read("Shuka.Android/Services/TranslationSettings.cs").Replace("\r\n", "\n");
+        string mainXaml      = Read("Shuka.Android/Pages/MainPage.xaml").Replace("\r\n", "\n");
+        string dlXaml        = Read("Shuka.Android/Pages/DownloadsPage.xaml").Replace("\r\n", "\n");
+        string histXaml      = Read("Shuka.Android/Pages/HistoryPage.xaml").Replace("\r\n", "\n");
+        string setXaml       = Read("Shuka.Android/Pages/SettingsPage.xaml").Replace("\r\n", "\n");
+
+        Assert.Contains("Task.Run(() =>", appCs);
+        Assert.Contains("Task.Run(() => RunLoadAsync(tcs))", transSettings);
+        Assert.Contains("PrewarmDiscover()", shell);
+
+        Assert.Contains("x:Key=\"DiscoverPanelTemplate\"", mainXaml);
+        Assert.Contains("x:Key=\"FileAccessSheetTemplate\"", mainXaml);
+        Assert.Contains("x:Key=\"SourceSelectModalTemplate\"", mainXaml);
+        Assert.Contains("EnsureDiscoverPanel()", mainPage);
+
+        Assert.Contains("x:Key=\"OptionsSheetTemplate\"", dlXaml);
+        Assert.Contains("x:Key=\"LogSheetTemplate\"", dlXaml);
+        Assert.Contains("EnsureOptionsSheet()", downloads);
+
+        Assert.Contains("x:Key=\"OptionsSheetTemplate\"", histXaml);
+        Assert.Contains("x:Key=\"RebuildCoverSheetTemplate\"", histXaml);
+        Assert.Contains("EnsureOptionsSheet()", history);
+
+        Assert.Contains("x:Key=\"AppearanceContentTemplate\"", setXaml);
+        Assert.Contains("x:Key=\"BackupContentTemplate\"", setXaml);
+        Assert.Contains("x:Key=\"EngineSheetTemplate\"", setXaml);
+        Assert.Contains("EnsureSectionContent(", settings);
     }
 }

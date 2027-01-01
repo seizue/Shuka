@@ -5,6 +5,489 @@
              x:Class="Shuka.Android.Pages.MainPage"
              BackgroundColor="{DynamicResource BgPage}">
 
+    <ContentPage.Resources>
+        <ResourceDictionary>
+            <DataTemplate x:Key="DiscoverPanelTemplate">
+                <!-- ══ DISCOVER PANEL ════════════════════════════ -->
+                <Grid x:Name="DiscoverPanel" IsVisible="False" RowDefinitions="Auto,*">
+
+                    <!-- Global search bar -->
+                    <Border Grid.Row="0"
+                            BackgroundColor="{DynamicResource BgPage}"
+                            StrokeThickness="0"
+                            Padding="16,12,16,8">
+                        <VerticalStackLayout Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <!-- Search textbox -->
+                                <Border Grid.Column="0"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1.5"
+                                        StrokeShape="RoundRectangle 14"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Padding="12,0">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <Entry Grid.Column="0"
+                                               x:Name="GlobalSearchEntry"
+                                               Placeholder="Search all sources..."
+                                               Keyboard="Text"
+                                               HeightRequest="44"
+                                               ReturnType="Search"
+                                               Completed="OnGlobalSearchCompleted" />
+                                        <Label Grid.Column="1"
+                                               x:Name="GlobalSearchClearBtn"
+                                               Text="&#xE5CD;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               VerticalOptions="Center"
+                                               IsVisible="False">
+                                            <Label.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnGlobalSearchClearTapped" />
+                                            </Label.GestureRecognizers>
+                                        </Label>
+                                    </Grid>
+                                </Border>
+                                <!-- Browser icon — separate container, opens Shuka Quest Mini Browser -->
+                                <Border Grid.Column="1"
+                                        x:Name="BrowserIconBtn"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        BackgroundColor="{DynamicResource Accent}"
+                                        WidthRequest="44"
+                                        HeightRequest="44"
+                                        VerticalOptions="Center">
+                                    <Label Text="&#xE80B;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource TextOnAccent}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnBrowserIconTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </Grid>
+
+                            <!-- Scope Filter Chips -->
+                            <HorizontalStackLayout Spacing="8">
+                                <!-- Global Chip -->
+                                <Border x:Name="ChipGlobal"
+                                        StrokeThickness="1.5"
+                                        StrokeShape="RoundRectangle 10"
+                                        Padding="12,6"
+                                        BackgroundColor="{DynamicResource BgInput}">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnChipGlobalTapped" />
+                                    </Border.GestureRecognizers>
+                                    <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                                        <Label Text="&#xE894;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
+                                        <Label Text="Global" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
+                                    </HorizontalStackLayout>
+                                </Border>
+
+                                <!-- Selected Source Chip -->
+                                <Border x:Name="ChipSelected"
+                                        StrokeThickness="1.5"
+                                        StrokeShape="RoundRectangle 10"
+                                        Padding="12,6"
+                                        BackgroundColor="{DynamicResource BgInput}">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnChipSelectedTapped" />
+                                    </Border.GestureRecognizers>
+                                    <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                                        <Label Text="&#xE8B0;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
+                                        <Label x:Name="ChipSelectedLabel" Text="Selected: ..." FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
+                                        <Label Text="&#xE5C5;" FontFamily="{DynamicResource IconFont}" FontSize="11" VerticalOptions="Center"/>
+                                    </HorizontalStackLayout>
+                                </Border>
+
+                                <!-- Pinned Chip -->
+                                <Border x:Name="ChipPinned"
+                                        StrokeThickness="1.5"
+                                        StrokeShape="RoundRectangle 10"
+                                        Padding="12,6"
+                                        BackgroundColor="{DynamicResource BgInput}">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnChipPinnedTapped" />
+                                    </Border.GestureRecognizers>
+                                    <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                                        <Label Text="&#xE9C9;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
+                                        <Label Text="Pinned Only" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
+                                    </HorizontalStackLayout>
+                                </Border>
+                            </HorizontalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+
+                    <!-- Source list -->
+                    <ScrollView Grid.Row="1" x:Name="DiscoverSourceScrollView">
+                        <VerticalStackLayout Padding="16,12,16,40" Spacing="8"
+                                             x:Name="DiscoverSourceList" />
+                    </ScrollView>
+
+                    <!-- Global search results -->
+                    <Grid Grid.Row="1" x:Name="SearchResultsView" IsVisible="False" RowDefinitions="Auto,Auto,*">
+                        <Border Grid.Row="0"
+                                x:Name="JjwxcBackBanner"
+                                IsVisible="False"
+                                Margin="16,10,16,0"
+                                Padding="12,8"
+                                Stroke="{DynamicResource AccentLight}"
+                                StrokeThickness="1"
+                                StrokeShape="RoundRectangle 10"
+                                BackgroundColor="{DynamicResource AccentContainer}">
+                            <Border.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnJjwxcBackBannerTapped" />
+                            </Border.GestureRecognizers>
+                            <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
+                                <Label Text="&#xE5C4;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="15"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="JjwxcBackBannerLabel"
+                                       Text="Back to JJWXC 主攻 results"
+                                       FontSize="12"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                        </Border>
+                        <Label Grid.Row="1"
+                               x:Name="SearchResultsLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextMuted}"
+                               Margin="20,12,20,4" />
+                        <CollectionView Grid.Row="2"
+                                        x:Name="SearchResultsCollectionView"
+                                        SelectionMode="None"
+                                        Margin="16,4,16,0">
+                            <CollectionView.ItemsLayout>
+                                <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
+                            </CollectionView.ItemsLayout>
+                            <CollectionView.Footer>
+                                <BoxView x:Name="SearchResultsFooterSpacer" HeightRequest="40" Color="Transparent" />
+                            </CollectionView.Footer>
+                        </CollectionView>
+                    </Grid>
+
+                    <!-- Loading/Progress state for global search -->
+                    <ScrollView Grid.Row="1" x:Name="SearchProgressScrollView" IsVisible="False">
+                        <VerticalStackLayout Padding="20,16,20,40" Spacing="16">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                                <Label Grid.Column="0"
+                                       x:Name="SearchProgressHeader"
+                                       Text="Searching sources..."
+                                       FontSize="16" FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <ActivityIndicator Grid.Column="1"
+                                                   x:Name="SearchProgressSpinner"
+                                                   IsRunning="True"
+                                                   Color="{DynamicResource AccentLight}"
+                                                   WidthRequest="24" HeightRequest="24"
+                                                   VerticalOptions="Center" />
+                            </Grid>
+                            <VerticalStackLayout x:Name="SearchProgressList" Spacing="12" />
+                        </VerticalStackLayout>
+                    </ScrollView>
+
+                    <!-- Floating download queued toast banner for Discover -->
+                    <Border Grid.Row="1"
+                            x:Name="DiscoverQueuedBanner"
+                            IsVisible="False"
+                            Opacity="0"
+                            Margin="16,0,16,40"
+                            VerticalOptions="End"
+                            BackgroundColor="{DynamicResource AccentContainer}"
+                            Stroke="{DynamicResource AccentLight}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 14"
+                            Padding="14,12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnDiscoverQueuedBannerTapped" />
+                        </Border.GestureRecognizers>
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Label Grid.Column="0"
+                                   Text="&#xE2C4;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="20"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <Label x:Name="DiscoverQueuedBannerTitle"
+                                       Text="Download started!"
+                                       FontSize="13"
+                                       FontAttributes="Bold"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1"
+                                       TextColor="{DynamicResource AccentLight}" />
+                                <Label x:Name="DiscoverQueuedBannerSub"
+                                       Text="Tap to track progress in Downloads"
+                                       FontSize="11"
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1"
+                                       TextColor="{DynamicResource TextSecondary}" />
+                            </VerticalStackLayout>
+                            <Label Grid.Column="2"
+                                   Text="View"
+                                   FontSize="12"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   VerticalOptions="Center" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="FileAccessSheetTemplate">
+                <!-- File Access Required Bottom Sheet -->
+                <Grid x:Name="FileAccessSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.Row="0"
+                      Grid.RowSpan="3">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnFileAccessSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="FileAccessSheet"
+                            Margin="12,0,12,16"
+                            Padding="16,14,16,20"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="300"
+                            Opacity="0">
+
+                        <VerticalStackLayout Spacing="14">
+                            <!-- Drag handle pill -->
+                            <BoxView WidthRequest="36"
+                                     HeightRequest="4"
+                                     CornerRadius="2"
+                                     HorizontalOptions="Center"
+                                     Color="{DynamicResource Stroke}" />
+
+                            <!-- Header row -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Grid.Column="0"
+                                       Text="File Access Required"
+                                       FontSize="17"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       x:Name="FileAccessSheetCloseBtn"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextSecondary}"
+                                       VerticalOptions="Center">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnFileAccessSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Lock icon -->
+                            <Label Text="&#xE897;"
+                                   FontFamily="{DynamicResource IconFont}"
+                                   FontSize="40"
+                                   TextColor="{DynamicResource AccentLight}"
+                                   HorizontalOptions="Center" />
+
+                            <!-- Body text -->
+                            <Label Text="Pick a folder for your EPUBs. Choosing a folder needs no extra permission — Shuka saves there directly. Or grant All Files Access to use Downloads/Shuka."
+                                   FontSize="13"
+                                   TextColor="{DynamicResource TextSecondary}"
+                                   LineBreakMode="WordWrap"
+                                   HorizontalTextAlignment="Center" />
+
+                            <!-- Buttons -->
+                            <VerticalStackLayout Spacing="10">
+                                <!-- Choose Folder button (SAF — no permission required) -->
+                                <Border x:Name="FileAccessChooseFolderBtn"
+                                        BackgroundColor="{DynamicResource AccentContainer}"
+                                        Stroke="{DynamicResource AccentLight}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,14">
+                                    <Label Text="Choose Folder"
+                                           FontSize="14"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnFileAccessChooseFolderTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Open Settings button -->
+                                <Border x:Name="FileAccessOpenSettingsBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,14">
+                                    <Label Text="Open Settings"
+                                           FontSize="14"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnFileAccessOpenSettingsTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Skip button -->
+                                <Border x:Name="FileAccessSkipBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,14">
+                                    <Label Text="Skip"
+                                           FontSize="14"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextSecondary}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnFileAccessSkipTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="SourceSelectModalTemplate">
+                <!-- Custom Source Selection Modal Overlay -->
+                <Grid x:Name="SourceSelectModal"
+                      Grid.Row="0"
+                      Grid.RowSpan="3"
+                      IsVisible="False"
+                      Opacity="0">
+                    <!-- Background Dimmer (handles click to close) -->
+                    <BoxView BackgroundColor="#80000000"
+                             HorizontalOptions="Fill"
+                             VerticalOptions="Fill">
+                        <BoxView.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSourceSelectModalBackgroundTapped" />
+                        </BoxView.GestureRecognizers>
+                    </BoxView>
+
+                    <!-- Bottom Sheet -->
+                    <Border x:Name="SourceSelectBottomSheet"
+                            VerticalOptions="End"
+                            Margin="0,0,0,0"
+                            Padding="20,24,20,32"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 24,24,0,0"
+                            BackgroundColor="{DynamicResource BgPage}"
+                            Stroke="{DynamicResource Stroke}"
+                            TranslationY="400">
+                        <VerticalStackLayout Spacing="16">
+                            <!-- Header -->
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="Select Search Sources"
+                                           FontSize="18"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="SourceSelectSubtitleLabel"
+                                           Text="Tap to toggle one or more sources"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Border Grid.Column="1"
+                                        x:Name="SourceSelectAllBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10"
+                                        Padding="10,6"
+                                        VerticalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSourceSelectAllTapped" />
+                                    </Border.GestureRecognizers>
+                                    <Label x:Name="SourceSelectAllLabel"
+                                           Text="Select All"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <Border Grid.Column="2"
+                                        BackgroundColor="Transparent"
+                                        StrokeThickness="0"
+                                        WidthRequest="36"
+                                        HeightRequest="36"
+                                        VerticalOptions="Center">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnCloseSourceSelectModalTapped" />
+                                    </Border.GestureRecognizers>
+                                    <Label Text="&#xE5CD;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="20"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Scrollable source options -->
+                            <ScrollView MaximumHeightRequest="360">
+                                <VerticalStackLayout x:Name="SourceSelectOptionsContainer" Spacing="10" />
+                            </ScrollView>
+
+                            <!-- Footer Actions -->
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                <Border Grid.Column="0"
+                                        x:Name="SourceSelectClearBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="16,12">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSourceSelectClearTapped" />
+                                    </Border.GestureRecognizers>
+                                    <Label Text="Clear"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextSecondary}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                                <Border Grid.Column="1"
+                                        x:Name="SourceSelectApplyBtn"
+                                        BackgroundColor="{DynamicResource Accent}"
+                                        StrokeThickness="0"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="16,12">
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSourceSelectApplyTapped" />
+                                    </Border.GestureRecognizers>
+                                    <Label x:Name="SourceSelectApplyLabel"
+                                           Text="Apply"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextOnAccent}"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
+                            </Grid>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
+    </ContentPage.Resources>
+
     <Grid x:Name="RootGrid" RowDefinitions="110,48,*" Padding="{DynamicResource StatusBarTopPadding}" Opacity="1" SafeAreaEdges="None, None, None, SoftInput">
 
         <!-- ── Top App Bar ──────────────────────────────────── -->
@@ -440,513 +923,7 @@
                 </VerticalStackLayout>
             </ScrollView>
 
-            <!-- ══ DISCOVER PANEL ════════════════════════════ -->
-            <Grid x:Name="DiscoverPanel" IsVisible="False" RowDefinitions="Auto,*">
-
-                <!-- Global search bar -->
-                <Border Grid.Row="0"
-                        BackgroundColor="{DynamicResource BgPage}"
-                        StrokeThickness="0"
-                        Padding="16,12,16,8">
-                    <VerticalStackLayout Spacing="8">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                            <!-- Search textbox -->
-                            <Border Grid.Column="0"
-                                    Stroke="{DynamicResource Stroke}"
-                                    StrokeThickness="1.5"
-                                    StrokeShape="RoundRectangle 14"
-                                    BackgroundColor="{DynamicResource BgInput}"
-                                    Padding="12,0">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <Entry Grid.Column="0"
-                                           x:Name="GlobalSearchEntry"
-                                           Placeholder="Search all sources..."
-                                           Keyboard="Text"
-                                           HeightRequest="44"
-                                           ReturnType="Search"
-                                           Completed="OnGlobalSearchCompleted" />
-                                    <Label Grid.Column="1"
-                                           x:Name="GlobalSearchClearBtn"
-                                           Text="&#xE5CD;"
-                                           FontFamily="{DynamicResource IconFont}"
-                                           FontSize="18"
-                                           TextColor="{DynamicResource TextMuted}"
-                                           VerticalOptions="Center"
-                                           IsVisible="False">
-                                        <Label.GestureRecognizers>
-                                            <TapGestureRecognizer Tapped="OnGlobalSearchClearTapped" />
-                                        </Label.GestureRecognizers>
-                                    </Label>
-                                </Grid>
-                            </Border>
-                            <!-- Browser icon — separate container, opens Shuka Quest Mini Browser -->
-                            <Border Grid.Column="1"
-                                    x:Name="BrowserIconBtn"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 12"
-                                    BackgroundColor="{DynamicResource Accent}"
-                                    WidthRequest="44"
-                                    HeightRequest="44"
-                                    VerticalOptions="Center">
-                                <Label Text="&#xE80B;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="20"
-                                       TextColor="{DynamicResource TextOnAccent}"
-                                       HorizontalOptions="Center"
-                                       VerticalOptions="Center" />
-                                <Border.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnBrowserIconTapped" />
-                                </Border.GestureRecognizers>
-                            </Border>
-                        </Grid>
-
-                        <!-- Scope Filter Chips -->
-                        <HorizontalStackLayout Spacing="8">
-                            <!-- Global Chip -->
-                            <Border x:Name="ChipGlobal"
-                                    StrokeThickness="1.5"
-                                    StrokeShape="RoundRectangle 10"
-                                    Padding="12,6"
-                                    BackgroundColor="{DynamicResource BgInput}">
-                                <Border.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnChipGlobalTapped" />
-                                </Border.GestureRecognizers>
-                                <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
-                                    <Label Text="&#xE894;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
-                                    <Label Text="Global" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
-                                </HorizontalStackLayout>
-                            </Border>
-
-                            <!-- Selected Source Chip -->
-                            <Border x:Name="ChipSelected"
-                                    StrokeThickness="1.5"
-                                    StrokeShape="RoundRectangle 10"
-                                    Padding="12,6"
-                                    BackgroundColor="{DynamicResource BgInput}">
-                                <Border.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnChipSelectedTapped" />
-                                </Border.GestureRecognizers>
-                                <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
-                                    <Label Text="&#xE8B0;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
-                                    <Label x:Name="ChipSelectedLabel" Text="Selected: ..." FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
-                                    <Label Text="&#xE5C5;" FontFamily="{DynamicResource IconFont}" FontSize="11" VerticalOptions="Center"/>
-                                </HorizontalStackLayout>
-                            </Border>
-
-                            <!-- Pinned Chip -->
-                            <Border x:Name="ChipPinned"
-                                    StrokeThickness="1.5"
-                                    StrokeShape="RoundRectangle 10"
-                                    Padding="12,6"
-                                    BackgroundColor="{DynamicResource BgInput}">
-                                <Border.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnChipPinnedTapped" />
-                                </Border.GestureRecognizers>
-                                <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
-                                    <Label Text="&#xE9C9;" FontFamily="{DynamicResource IconFont}" FontSize="13" VerticalOptions="Center"/>
-                                    <Label Text="Pinned Only" FontSize="11" FontAttributes="Bold" VerticalOptions="Center"/>
-                                </HorizontalStackLayout>
-                            </Border>
-                        </HorizontalStackLayout>
-                    </VerticalStackLayout>
-                </Border>
-
-                <!-- Source list -->
-                <ScrollView Grid.Row="1" x:Name="DiscoverSourceScrollView">
-                    <VerticalStackLayout Padding="16,12,16,40" Spacing="8"
-                                         x:Name="DiscoverSourceList" />
-                </ScrollView>
-
-                <!-- Global search results -->
-                <Grid Grid.Row="1" x:Name="SearchResultsView" IsVisible="False" RowDefinitions="Auto,Auto,*">
-                    <Border Grid.Row="0"
-                            x:Name="JjwxcBackBanner"
-                            IsVisible="False"
-                            Margin="16,10,16,0"
-                            Padding="12,8"
-                            Stroke="{DynamicResource AccentLight}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 10"
-                            BackgroundColor="{DynamicResource AccentContainer}">
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnJjwxcBackBannerTapped" />
-                        </Border.GestureRecognizers>
-                        <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
-                            <Label Text="&#xE5C4;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="15"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                            <Label x:Name="JjwxcBackBannerLabel"
-                                   Text="Back to JJWXC 主攻 results"
-                                   FontSize="12"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                        </HorizontalStackLayout>
-                    </Border>
-                    <Label Grid.Row="1"
-                           x:Name="SearchResultsLabel"
-                           FontSize="13"
-                           FontAttributes="Bold"
-                           TextColor="{DynamicResource TextMuted}"
-                           Margin="20,12,20,4" />
-                    <CollectionView Grid.Row="2"
-                                    x:Name="SearchResultsCollectionView"
-                                    SelectionMode="None"
-                                    Margin="16,4,16,0">
-                        <CollectionView.ItemsLayout>
-                            <LinearItemsLayout Orientation="Vertical" ItemSpacing="8" />
-                        </CollectionView.ItemsLayout>
-                        <CollectionView.Footer>
-                            <BoxView x:Name="SearchResultsFooterSpacer" HeightRequest="40" Color="Transparent" />
-                        </CollectionView.Footer>
-                    </CollectionView>
-                </Grid>
-
-                <!-- Loading/Progress state for global search -->
-                <ScrollView Grid.Row="1" x:Name="SearchProgressScrollView" IsVisible="False">
-                    <VerticalStackLayout Padding="20,16,20,40" Spacing="16">
-                        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                            <Label Grid.Column="0"
-                                   x:Name="SearchProgressHeader"
-                                   Text="Searching sources..."
-                                   FontSize="16" FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   VerticalOptions="Center" />
-                            <ActivityIndicator Grid.Column="1"
-                                               x:Name="SearchProgressSpinner"
-                                               IsRunning="True"
-                                               Color="{DynamicResource AccentLight}"
-                                               WidthRequest="24" HeightRequest="24"
-                                               VerticalOptions="Center" />
-                        </Grid>
-                        
-                        <VerticalStackLayout x:Name="SearchProgressList" Spacing="12" />
-                    </VerticalStackLayout>
-                </ScrollView>
-
-                <!-- Bookmark toast banner for Discover -->
-                <Border Grid.Row="1"
-                        x:Name="DiscoverBookmarkBanner"
-                        IsVisible="False"
-                        Opacity="0"
-                        Margin="16,0,16,10"
-                        VerticalOptions="End"
-                        BackgroundColor="{DynamicResource AccentContainer}"
-                        Stroke="{DynamicResource AccentLight}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 12"
-                        Padding="12,10">
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                        <Label Grid.Column="0"
-                               Text="&#xE866;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="16"
-                               TextColor="{DynamicResource AccentLight}"
-                               VerticalOptions="Center" />
-                        <Label Grid.Column="1"
-                               x:Name="DiscoverBookmarkBannerLabel"
-                               FontSize="12"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource AccentLight}"
-                               VerticalOptions="Center" />
-                    </Grid>
-                </Border>
-
-                <!-- Floating download queued toast banner for Discover -->
-                <Border Grid.Row="1"
-                        x:Name="DiscoverQueuedBanner"
-                        IsVisible="False"
-                        Opacity="0"
-                        Margin="16,0,16,40"
-                        VerticalOptions="End"
-                        BackgroundColor="{DynamicResource AccentContainer}"
-                        Stroke="{DynamicResource AccentLight}"
-                        StrokeThickness="1"
-                        StrokeShape="RoundRectangle 14"
-                        Padding="14,12">
-                    <Border.GestureRecognizers>
-                        <TapGestureRecognizer Tapped="OnDiscoverQueuedBannerTapped" />
-                    </Border.GestureRecognizers>
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                        <Label Grid.Column="0"
-                               Text="&#xE2C4;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource AccentLight}"
-                               VerticalOptions="Center" />
-                        <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                            <Label x:Name="DiscoverQueuedBannerTitle"
-                                   Text="Download started!"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1"
-                                   TextColor="{DynamicResource AccentLight}" />
-                            <Label x:Name="DiscoverQueuedBannerSub"
-                                   Text="Tap to track progress in Downloads"
-                                   FontSize="11"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1"
-                                   TextColor="{DynamicResource TextSecondary}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="2"
-                               Text="View"
-                               FontSize="12"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource AccentLight}"
-                               VerticalOptions="Center" />
-                    </Grid>
-                </Border>
-
-            </Grid>
-        </Grid>
-
-        <!-- File Access Required Bottom Sheet -->
-        <Grid x:Name="FileAccessSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.Row="0"
-              Grid.RowSpan="3">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnFileAccessSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="FileAccessSheet"
-                    Margin="12,0,12,16"
-                    Padding="16,14,16,20"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="300"
-                    Opacity="0">
-
-                <VerticalStackLayout Spacing="14">
-
-                    <!-- Drag handle pill -->
-                    <BoxView WidthRequest="36"
-                             HeightRequest="4"
-                             CornerRadius="2"
-                             HorizontalOptions="Center"
-                             Color="{DynamicResource Stroke}" />
-
-                    <!-- Header row -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <Label Grid.Column="0"
-                               Text="File Access Required"
-                               FontSize="17"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}"
-                               VerticalOptions="Center" />
-                        <Label Grid.Column="1"
-                               x:Name="FileAccessSheetCloseBtn"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextSecondary}"
-                               VerticalOptions="Center">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnFileAccessSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Lock icon -->
-                    <Label Text="&#xE897;"
-                           FontFamily="{DynamicResource IconFont}"
-                           FontSize="40"
-                           TextColor="{DynamicResource AccentLight}"
-                           HorizontalOptions="Center" />
-
-                    <!-- Body text -->
-                    <Label Text="Pick a folder for your EPUBs. Choosing a folder needs no extra permission — Shuka saves there directly. Or grant All Files Access to use Downloads/Shuka."
-                           FontSize="13"
-                           TextColor="{DynamicResource TextSecondary}"
-                           LineBreakMode="WordWrap"
-                           HorizontalTextAlignment="Center" />
-
-                    <!-- Buttons -->
-                    <VerticalStackLayout Spacing="10">
-
-                        <!-- Choose Folder button (SAF — no permission required) -->
-                        <Border x:Name="FileAccessChooseFolderBtn"
-                                BackgroundColor="{DynamicResource AccentContainer}"
-                                Stroke="{DynamicResource AccentLight}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,14">
-                            <Label Text="Choose Folder"
-                                   FontSize="14"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnFileAccessChooseFolderTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Open Settings button -->
-                        <Border x:Name="FileAccessOpenSettingsBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,14">
-                            <Label Text="Open Settings"
-                                   FontSize="14"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnFileAccessOpenSettingsTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Skip button -->
-                        <Border x:Name="FileAccessSkipBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,14">
-                            <Label Text="Skip"
-                                   FontSize="14"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextSecondary}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnFileAccessSkipTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                    </VerticalStackLayout>
-
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- Custom Source Selection Modal Overlay -->
-        <Grid x:Name="SourceSelectModal"
-              Grid.Row="0"
-              Grid.RowSpan="3"
-              IsVisible="False"
-              Opacity="0">
-            
-            <!-- Background Dimmer (handles click to close) -->
-            <BoxView BackgroundColor="#80000000"
-                     HorizontalOptions="Fill"
-                     VerticalOptions="Fill">
-                <BoxView.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnSourceSelectModalBackgroundTapped" />
-                </BoxView.GestureRecognizers>
-            </BoxView>
-            
-            <!-- Bottom Sheet -->
-            <Border x:Name="SourceSelectBottomSheet"
-                    VerticalOptions="End"
-                    Margin="0,0,0,0"
-                    Padding="20,24,20,32"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 24,24,0,0"
-                    BackgroundColor="{DynamicResource BgPage}"
-                    Stroke="{DynamicResource Stroke}"
-                    TranslationY="400">
-                <VerticalStackLayout Spacing="16">
-                    <!-- Header -->
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                        <VerticalStackLayout Grid.Column="0" Spacing="2" VerticalOptions="Center">
-                            <Label Text="Select Search Sources"
-                                   FontSize="18"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="SourceSelectSubtitleLabel"
-                                   Text="Tap to toggle one or more sources"
-                                   FontSize="11"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Border Grid.Column="1"
-                                x:Name="SourceSelectAllBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10"
-                                Padding="10,6"
-                                VerticalOptions="Center">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSourceSelectAllTapped" />
-                            </Border.GestureRecognizers>
-                            <Label x:Name="SourceSelectAllLabel"
-                                   Text="Select All"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                        </Border>
-                        <Border Grid.Column="2"
-                                BackgroundColor="Transparent"
-                                StrokeThickness="0"
-                                WidthRequest="36"
-                                HeightRequest="36"
-                                VerticalOptions="Center">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnCloseSourceSelectModalTapped" />
-                            </Border.GestureRecognizers>
-                            <Label Text="&#xE5CD;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="20"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
-                        </Border>
-                    </Grid>
-                    
-                    <!-- Scrollable source options -->
-                    <ScrollView MaximumHeightRequest="360">
-                        <VerticalStackLayout x:Name="SourceSelectOptionsContainer" Spacing="10" />
-                    </ScrollView>
-
-                    <!-- Footer Actions -->
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                        <Border Grid.Column="0"
-                                x:Name="SourceSelectClearBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="16,12">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSourceSelectClearTapped" />
-                            </Border.GestureRecognizers>
-                            <Label Text="Clear"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextSecondary}"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
-                        </Border>
-                        <Border Grid.Column="1"
-                                x:Name="SourceSelectApplyBtn"
-                                BackgroundColor="{DynamicResource Accent}"
-                                StrokeThickness="0"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="16,12">
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSourceSelectApplyTapped" />
-                            </Border.GestureRecognizers>
-                            <Label x:Name="SourceSelectApplyLabel"
-                                   Text="Apply"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextOnAccent}"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
-                        </Border>
-                    </Grid>
-                </VerticalStackLayout>
-            </Border>
+            <!-- DiscoverPanel and modal overlays are lazy-inflated from ContentPage.Resources -->
         </Grid>
 
     </Grid>

@@ -3,7 +3,1401 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:Shuka.Android.Controls"
              x:Class="Shuka.Android.Pages.HistoryPage"
-             BackgroundColor="{DynamicResource BgPage}">
+             BackgroundColor="{DynamicResource BgPage}">
+
+    <ContentPage.Resources>
+        <ResourceDictionary>
+            <DataTemplate x:Key="PageActionsSheetTemplate">
+                <!-- History page actions bottom sheet (three-dot) -->
+                <Grid x:Name="PageActionsSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnPageActionsSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="PageActionsSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnPageActionsSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+                            <!-- Title & Close -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="History Menu"
+                                       FontSize="16"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnPageActionsSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Option Buttons -->
+                            <VerticalStackLayout Spacing="8">
+                                <!-- Scan for moved files -->
+                                <Border x:Name="PageActionScanBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE5D5;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Scan for Moved Files"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnPageActionScanTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Rebuild cover from standalone EPUB file -->
+                                <Border x:Name="PageActionRebuildCoverFromFileBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="{DynamicResource IconImage}"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Rebuild Cover from File"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnPageActionRebuildCoverFromFileTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Share all -->
+                                <Border x:Name="PageActionShareAllBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE6B8;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Share All Novels"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnPageActionShareAllTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Delete all -->
+                                <Border x:Name="PageActionDeleteAllBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE872;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource Danger}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Delete All Novels"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource Danger}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnPageActionDeleteAllTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="OptionsSheetTemplate">
+                <!-- Options bottom sheet overlay -->
+                <Grid x:Name="OptionsSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnOptionsSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="OptionsSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnOptionsSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+                            <!-- Title & Subtitle -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="Options"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="OptionsSheetSubtitle"
+                                           FontSize="11"
+                                           LineBreakMode="TailTruncation"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Option Buttons -->
+                            <VerticalStackLayout Spacing="8">
+
+                                <!-- Checking file availability indicator -->
+                                <Grid x:Name="OptionsSheetCheckingRow"
+                                      IsVisible="False"
+                                      ColumnDefinitions="Auto,*"
+                                      ColumnSpacing="8"
+                                      Padding="4,2">
+                                    <ActivityIndicator Grid.Column="0"
+                                                       IsRunning="True"
+                                                       Color="{DynamicResource TextMuted}"
+                                                       WidthRequest="16"
+                                                       HeightRequest="16"
+                                                       VerticalOptions="Center" />
+                                    <Label Grid.Column="1"
+                                           Text="Checking file…"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           VerticalOptions="Center" />
+                                </Grid>
+
+                                <!-- Missing file status banner (shown when dot is orange) -->
+                                <Border x:Name="OptionsSheetMissingBanner"
+                                        IsVisible="False"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="#FB923C"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="12,10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Border WidthRequest="10"
+                                                HeightRequest="10"
+                                                StrokeThickness="0"
+                                                StrokeShape="Ellipse"
+                                                BackgroundColor="#FB923C"
+                                                VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="File not available — select location or scan folders below"
+                                               FontSize="12"
+                                               FontAttributes="Bold"
+                                               TextColor="#FB923C"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                </Border>
+
+                                <!-- Reading Progress Option -->
+                                <Border x:Name="OptionsSheetProgressBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <Label Text="{DynamicResource IconBook}"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Reading Progress"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="OptionsSheetProgressValueLabel"
+                                               Grid.Column="2"
+                                               FontSize="12"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetProgressTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Rebuild Cover Option -->
+                                <Border x:Name="OptionsSheetRebuildCoverBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="{DynamicResource IconImage}"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Rebuild Cover"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetRebuildCoverTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Manage Tags Option -->
+                                <Border x:Name="OptionsSheetTagsBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE893;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Manage Tags"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetTagsTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Share Option -->
+                                <Border x:Name="OptionsSheetShareBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE6B8;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Share EPUB"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetShareTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Add to Bookmarks Option -->
+                                <Border x:Name="OptionsSheetBookmarkBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label x:Name="OptionsSheetBookmarkIcon"
+                                               Text="&#xE867;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="OptionsSheetBookmarkLabel"
+                                               Grid.Column="1"
+                                               Text="Add to Bookmarks"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetBookmarkTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Locate / Select File Location Option -->
+                                <Border x:Name="OptionsSheetLocateBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE2C8;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="#FB923C"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Select File Location"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetLocateTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Scan Location Option -->
+                                <Border x:Name="OptionsSheetScanBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE5D5;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="#FB923C"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Scan Location"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetScanTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Re-download Option -->
+                                <Border x:Name="OptionsSheetRedownloadBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xF090;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Re-download Novel"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetRedownloadTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Remove Option -->
+                                <Border x:Name="OptionsSheetRemoveBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Label Text="&#xE872;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource Warning}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Column="1"
+                                               Text="Remove from History"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource Warning}"
+                                               VerticalOptions="Center" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnOptionsSheetRemoveTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="RemoveSheetTemplate">
+                <!-- Remove / Delete bottom sheet (matches SourceBrowsePage Card Options style) -->
+                <Grid x:Name="RemoveSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnRemoveSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="RemoveSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="30"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRemoveSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="6">
+
+                            <!-- Header -->
+                            <Grid ColumnDefinitions="*,Auto"
+                                  Padding="2,0,2,8">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label x:Name="RemoveSheetTitle"
+                                           Text="Remove from History"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="RemoveSheetNovelLabel"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="1" />
+                                    <Label x:Name="RemoveSheetInfoLabel"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           LineBreakMode="MiddleTruncation"
+                                           MaxLines="1" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnRemoveSheetCancelTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Remove from history only -->
+                            <Border x:Name="RemoveSheetHistoryOnlyBtn"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    Padding="12,10">
+                                <Grid ColumnDefinitions="24,*,Auto"
+                                      ColumnSpacing="10">
+                                    <Label x:Name="RemoveSheetHistoryOnlyIcon"
+                                           Text="&#xE889;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="1"
+                                           x:Name="RemoveSheetHistoryOnlyLabel"
+                                           Text="Remove from history only"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="2"
+                                           x:Name="RemoveSheetHistoryOnlyChevron"
+                                           Text="&#xE5CC;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           VerticalOptions="Center" />
+                                </Grid>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRemoveSheetHistoryOnlyTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+
+                            <!-- Also delete EPUB file -->
+                            <Border x:Name="RemoveSheetDeleteEpubBtn"
+                                    Stroke="{DynamicResource Danger}"
+                                    StrokeThickness="1.5"
+                                    StrokeShape="RoundRectangle 14"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    Padding="12,10">
+                                <Grid ColumnDefinitions="24,*,Auto"
+                                      ColumnSpacing="10">
+                                    <Label Text="&#xE872;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource Danger}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="1"
+                                           x:Name="RemoveSheetDeleteEpubLabel"
+                                           Text="Also delete EPUB file"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource Danger}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="2"
+                                           Text="&#xE5CC;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource Danger}"
+                                           VerticalOptions="Center" />
+                                </Grid>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRemoveSheetDeleteEpubTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="ProgressSheetTemplate">
+                <!-- Reading Progress bottom sheet -->
+                <Grid x:Name="ProgressSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnProgressSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="ProgressSheet"
+                            Margin="12,0,12,16"
+                            Padding="16,14,16,14"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnProgressSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+
+                            <!-- Header -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="Reading Progress"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="ProgressSheetSubtitle"
+                                           FontSize="11"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="1"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Current percentage display -->
+                            <Grid ColumnDefinitions="*,Auto" Padding="4,2">
+                                <Label x:Name="ProgressSheetPercentLabel"
+                                       Text="0%"
+                                       FontSize="28"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       VerticalOptions="Center" />
+                                <Border Grid.Column="1"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="10,4"
+                                        VerticalOptions="Center">
+                                    <Label x:Name="ProgressSheetStatusLabel"
+                                           Text="Unread"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Slider -->
+                            <Slider x:Name="ProgressSlider"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    MinimumTrackColor="{DynamicResource AccentLight}"
+                                    MaximumTrackColor="{DynamicResource ProgressTrack}"
+                                    ThumbColor="{DynamicResource AccentLight}"
+                                    ValueChanged="OnProgressSliderChanged" />
+
+                            <!-- Quick preset chips -->
+                            <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
+                                <Border Grid.Column="0" ClassId="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10" Padding="0,8">
+                                    <Label Text="0%" FontSize="11" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                                <Border Grid.Column="1" ClassId="25"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10" Padding="0,8">
+                                    <Label Text="25%" FontSize="11" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                                <Border Grid.Column="2" ClassId="50"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10" Padding="0,8">
+                                    <Label Text="50%" FontSize="11" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                                <Border Grid.Column="3" ClassId="75"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10" Padding="0,8">
+                                    <Label Text="75%" FontSize="11" FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                                <Border Grid.Column="4" ClassId="100"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}" StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 10" Padding="0,8">
+                                    <Label Text="100%" FontSize="11" FontAttributes="Bold"
+                                           TextColor="{DynamicResource Success}"
+                                           HorizontalOptions="Center" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </Grid>
+
+                            <!-- Optional jump by chapter -->
+                            <Border x:Name="ProgressChapterRow"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 12"
+                                    Padding="12,4">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                    <Label Text="Chapter"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextSecondary}"
+                                           VerticalOptions="Center" />
+                                    <Entry Grid.Column="1"
+                                           x:Name="ProgressChapterEntry"
+                                           Keyboard="Numeric"
+                                           Placeholder="0"
+                                           WidthRequest="72"
+                                           HeightRequest="38"
+                                           FontSize="13"
+                                           HorizontalTextAlignment="End"
+                                           TextChanged="OnProgressChapterTextChanged" />
+                                    <Label Grid.Column="2"
+                                           x:Name="ProgressChapterTotalLabel"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           VerticalOptions="Center" />
+                                </Grid>
+                            </Border>
+
+                            <!-- Save button -->
+                            <Border BackgroundColor="{DynamicResource AccentContainer}"
+                                    Stroke="{DynamicResource AccentLight}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14"
+                                    Padding="14,12">
+                                <Label Text="Save Progress"
+                                       FontSize="14"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center" />
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnProgressSaveTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="RebuildCoverSheetTemplate">
+                <!-- Rebuild Cover bottom sheet -->
+                <Grid x:Name="RebuildCoverSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnRebuildCoverSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="RebuildCoverSheet"
+                            Margin="12,0,12,16"
+                            Padding="16,14,16,14"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnRebuildCoverSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+
+                            <!-- Header -->
+                            <Grid ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="Rebuild Cover"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="RebuildCoverSheetSubtitle"
+                                           FontSize="11"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="1"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnRebuildCoverSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <!-- Selected EPUB file row (standalone file mode only) -->
+                            <Border x:Name="RebuildCoverFileRow"
+                                    IsVisible="False"
+                                    BackgroundColor="{DynamicResource BgInput}"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 12"
+                                    Padding="12,10">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <Label Grid.Column="0"
+                                           Text="&#xE873;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                    <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                                        <Label Text="Selected EPUB"
+                                               FontSize="10"
+                                               TextColor="{DynamicResource TextMuted}" />
+                                        <Label x:Name="RebuildCoverSelectedFileLabel"
+                                               FontSize="12"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               LineBreakMode="TailTruncation"
+                                               MaxLines="1" />
+                                    </VerticalStackLayout>
+                                    <Border Grid.Column="2"
+                                            BackgroundColor="{DynamicResource AccentContainer}"
+                                            Stroke="{DynamicResource AccentLight}"
+                                            StrokeThickness="1"
+                                            StrokeShape="RoundRectangle 10"
+                                            Padding="10,6"
+                                            VerticalOptions="Center">
+                                        <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
+                                            <Label Text="&#xE2C7;"
+                                                   FontFamily="{DynamicResource IconFont}"
+                                                   FontSize="14"
+                                                   TextColor="{DynamicResource AccentLight}"
+                                                   VerticalOptions="Center" />
+                                            <Label Text="Change"
+                                                   FontSize="12"
+                                                   FontAttributes="Bold"
+                                                   TextColor="{DynamicResource AccentLight}"
+                                                   VerticalOptions="Center" />
+                                        </HorizontalStackLayout>
+                                    </Border>
+                                </Grid>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRebuildCoverChangeFileTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+
+                            <!-- Preview row -->
+                            <Border BackgroundColor="{DynamicResource BgInput}"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 12"
+                                    Padding="10">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                    <Border Grid.Column="0"
+                                            WidthRequest="52"
+                                            HeightRequest="76"
+                                            StrokeThickness="0"
+                                            StrokeShape="RoundRectangle 8"
+                                            BackgroundColor="{DynamicResource AccentContainer}">
+                                        <Grid>
+                                            <Image Source="lily.png"
+                                                   Aspect="AspectFit"
+                                                   WidthRequest="24"
+                                                   HeightRequest="24"
+                                                   Opacity="0.45"
+                                                   HorizontalOptions="Center"
+                                                   VerticalOptions="Center" />
+                                            <Image x:Name="RebuildCoverPreviewImg"
+                                                   Aspect="AspectFill"
+                                                   HorizontalOptions="Fill"
+                                                   VerticalOptions="Fill" />
+                                        </Grid>
+                                    </Border>
+                                    <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                        <Label x:Name="RebuildCoverStatusTitle"
+                                               Text="Current Cover"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}" />
+                                        <Label x:Name="RebuildCoverStatusSub"
+                                               Text="Enter a URL, pick a photo, or leave empty for the default cover."
+                                               FontSize="11"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               MaxLines="3"
+                                               LineBreakMode="WordWrap" />
+                                    </VerticalStackLayout>
+                                </Grid>
+                            </Border>
+
+                            <!-- Cover URL input -->
+                            <Border BackgroundColor="{DynamicResource BgInput}"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 12"
+                                    Padding="12,0">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <Label Grid.Column="0"
+                                           Text="{DynamicResource IconLink}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                    <Entry Grid.Column="1"
+                                           x:Name="RebuildCoverUrlEntry"
+                                           Placeholder="Cover image URL (optional)"
+                                           Keyboard="Url"
+                                           HeightRequest="44"
+                                           FontSize="13"
+                                           TextChanged="OnRebuildCoverUrlTextChanged" />
+                                    <Label Grid.Column="2"
+                                           x:Name="RebuildCoverClearUrlBtn"
+                                           Text="&#xE5CD;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           VerticalOptions="Center"
+                                           IsVisible="False">
+                                        <Label.GestureRecognizers>
+                                            <TapGestureRecognizer Tapped="OnRebuildCoverClearUrlTapped" />
+                                        </Label.GestureRecognizers>
+                                    </Label>
+                                </Grid>
+                            </Border>
+
+                            <!-- Quick source buttons: From Photos / Use Default -->
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <Border Grid.Column="0"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="12,11">
+                                    <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
+                                        <Label Text="{DynamicResource IconImage}"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="17"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Text="From Photos"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </HorizontalStackLayout>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnRebuildCoverPickPhotoTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <Border Grid.Column="1"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 12"
+                                        Padding="12,11">
+                                    <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
+                                        <Label Text="&#xE042;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="17"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label Text="Use Default"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                    </HorizontalStackLayout>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnRebuildCoverUseDefaultTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </Grid>
+
+                            <!-- Apply button -->
+                            <Border BackgroundColor="{DynamicResource AccentContainer}"
+                                    Stroke="{DynamicResource AccentLight}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14"
+                                    Padding="14,12">
+                                <Label x:Name="RebuildCoverApplyLabel"
+                                       Text="Rebuild Cover"
+                                       FontSize="14"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentLight}"
+                                       HorizontalOptions="Center" />
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnRebuildCoverApplyTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="SortFilterSheetTemplate">
+                <!-- ── Sort / Filter dropdown sheet ───────────────────────────────── -->
+                <Grid x:Name="SortFilterSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnSortFilterSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="SortFilterSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSortFilterSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="Sort &amp; Filter"
+                                       FontSize="16"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSortFilterSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <VerticalStackLayout Spacing="8">
+                                <!-- Date -->
+                                <Border x:Name="SortOptionDateRow"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                        <Label x:Name="SortOptionDateIcon"
+                                               Text="&#xE8B6;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionDateLabel"
+                                               Grid.Column="1"
+                                               Text="Date"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionDateDir"
+                                               Grid.Column="2"
+                                               FontSize="11"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionDateArrow"
+                                               Grid.Column="3"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center"
+                                               IsVisible="False" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSortDateTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Title -->
+                                <Border x:Name="SortOptionTitleRow"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                        <Label x:Name="SortOptionTitleIcon"
+                                               Text="&#xE264;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionTitleLabel"
+                                               Grid.Column="1"
+                                               Text="Title"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionTitleDir"
+                                               Grid.Column="2"
+                                               FontSize="11"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionTitleArrow"
+                                               Grid.Column="3"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center"
+                                               IsVisible="False" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSortTitleTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <!-- Author -->
+                                <Border x:Name="SortOptionAuthorRow"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeThickness="1"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,12">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                        <Label x:Name="SortOptionAuthorIcon"
+                                               Text="&#xE7FD;"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionAuthorLabel"
+                                               Grid.Column="1"
+                                               Text="Author"
+                                               FontSize="13"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource TextPrimary}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionAuthorDir"
+                                               Grid.Column="2"
+                                               FontSize="11"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               VerticalOptions="Center" />
+                                        <Label x:Name="SortOptionAuthorArrow"
+                                               Grid.Column="3"
+                                               FontFamily="{DynamicResource IconFont}"
+                                               FontSize="18"
+                                               TextColor="{DynamicResource AccentLight}"
+                                               VerticalOptions="Center"
+                                               IsVisible="False" />
+                                    </Grid>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnSortAuthorTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </VerticalStackLayout>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="TagFilterPickerTemplate">
+                <!-- ── Tag Filter dropdown sheet (tags + Manage Tags) ─────────────── -->
+                <Grid x:Name="TagFilterPickerOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnTagFilterPickerOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="TagFilterPickerSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnTagFilterPickerSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <VerticalStackLayout Spacing="12">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <Label Text="Tags"
+                                       FontSize="16"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}" />
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnTagFilterPickerCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <ScrollView MaximumHeightRequest="340">
+                                <VerticalStackLayout x:Name="TagFilterOptionsList"
+                                                     Spacing="8" />
+                            </ScrollView>
+
+                            <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="2,0" />
+
+                            <Border BackgroundColor="{DynamicResource BgInput}"
+                                    Stroke="{DynamicResource Stroke}"
+                                    StrokeThickness="1"
+                                    StrokeShape="RoundRectangle 14"
+                                    Padding="14,12">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <Label Text="&#xE893;"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentLight}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="1"
+                                           Text="Manage Tags"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           VerticalOptions="Center" />
+                                    <Label Grid.Column="2"
+                                           Text="{DynamicResource IconChevronRight}"
+                                           FontFamily="{DynamicResource IconFont}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           VerticalOptions="Center" />
+                                </Grid>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnManageTagsFromDropdownTapped" />
+                                </Border.GestureRecognizers>
+                            </Border>
+                        </VerticalStackLayout>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+
+            <DataTemplate x:Key="TagSheetTemplate">
+                <!-- ── Tag Assign / Manager Sheet ─────────────────────────────────── -->
+                <Grid x:Name="TagSheetOverlay"
+                      IsVisible="False"
+                      BackgroundColor="#88000000"
+                      Grid.RowSpan="4">
+                    <Grid.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnTagSheetOverlayTapped" />
+                    </Grid.GestureRecognizers>
+
+                    <Border x:Name="TagSheet"
+                            Margin="12,0,12,16"
+                            Padding="14,14,14,10"
+                            VerticalOptions="End"
+                            Stroke="{DynamicResource Stroke}"
+                            StrokeThickness="1"
+                            StrokeShape="RoundRectangle 18"
+                            BackgroundColor="{DynamicResource BgCard}"
+                            TranslationY="28"
+                            Opacity="0">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnTagSheetTapped" />
+                        </Border.GestureRecognizers>
+
+                        <Grid RowDefinitions="Auto,*,Auto"
+                              RowSpacing="10">
+                            <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="Manage Tags"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}" />
+                                    <Label x:Name="TagSheetSubtitle"
+                                           FontSize="11"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="1"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                </VerticalStackLayout>
+                                <Label Grid.Column="1"
+                                       Text="&#xE5CD;"
+                                       FontFamily="{DynamicResource IconFont}"
+                                       FontSize="20"
+                                       TextColor="{DynamicResource TextMuted}">
+                                    <Label.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
+                                    </Label.GestureRecognizers>
+                                </Label>
+                            </Grid>
+
+                            <ScrollView Grid.Row="1"
+                                        HeightRequest="300">
+                                <VerticalStackLayout x:Name="TagSheetOptionsList"
+                                                     Spacing="8" />
+                            </ScrollView>
+
+                            <HorizontalStackLayout Grid.Row="2"
+                                                   HorizontalOptions="End"
+                                                   Spacing="8">
+                                <Border x:Name="TagSheetClearAllBtn"
+                                        BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="12,8"
+                                        IsVisible="False">
+                                    <Label Text="Clear All"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource Warning}" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnTagSheetClearAllTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <Border BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="12,8">
+                                    <Label Text="+ Custom Tag"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource AccentLight}" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnTagSheetAddCustomTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+
+                                <Border BackgroundColor="{DynamicResource BgInput}"
+                                        Stroke="{DynamicResource Stroke}"
+                                        StrokeShape="RoundRectangle 14"
+                                        Padding="14,8">
+                                    <Label Text="Done"
+                                           FontSize="11"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextSecondary}" />
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
+                                    </Border.GestureRecognizers>
+                                </Border>
+                            </HorizontalStackLayout>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </DataTemplate>
+        </ResourceDictionary>
+    </ContentPage.Resources>
 
     <Grid x:Name="RootGrid" RowDefinitions="110,Auto,Auto,*" Padding="{DynamicResource StatusBarTopPadding}" Opacity="0" SafeAreaEdges="None, None, None, SoftInput">
 
@@ -387,1380 +1781,7 @@
             </Grid>
         </Border>
 
-        <!-- History page actions bottom sheet (three-dot) -->
-        <Grid x:Name="PageActionsSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnPageActionsSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="PageActionsSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnPageActionsSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-                    <!-- Title & Close -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <Label Text="History Menu"
-                               FontSize="16"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}" />
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPageActionsSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Option Buttons -->
-                    <VerticalStackLayout Spacing="8">
-                        <!-- Scan for moved files -->
-                        <Border x:Name="PageActionScanBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE5D5;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Scan for Moved Files"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPageActionScanTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Rebuild cover from standalone EPUB file -->
-                        <Border x:Name="PageActionRebuildCoverFromFileBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="{DynamicResource IconImage}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Rebuild Cover from File"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPageActionRebuildCoverFromFileTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Share all -->
-                        <Border x:Name="PageActionShareAllBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE6B8;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Share All Novels"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPageActionShareAllTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Delete all -->
-                        <Border x:Name="PageActionDeleteAllBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE872;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource Danger}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Delete All Novels"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource Danger}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnPageActionDeleteAllTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- Options bottom sheet overlay -->
-        <Grid x:Name="OptionsSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnOptionsSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="OptionsSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnOptionsSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-                    <!-- Title & Subtitle -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="Options"
-                                   FontSize="16"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="OptionsSheetSubtitle"
-                                   FontSize="11"
-                                   LineBreakMode="TailTruncation"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Option Buttons -->
-                    <VerticalStackLayout Spacing="8">
-
-                        <!-- Checking file availability indicator -->
-                        <Grid x:Name="OptionsSheetCheckingRow"
-                              IsVisible="False"
-                              ColumnDefinitions="Auto,*"
-                              ColumnSpacing="8"
-                              Padding="4,2">
-                            <ActivityIndicator Grid.Column="0"
-                                               IsRunning="True"
-                                               Color="{DynamicResource TextMuted}"
-                                               WidthRequest="16"
-                                               HeightRequest="16"
-                                               VerticalOptions="Center" />
-                            <Label Grid.Column="1"
-                                   Text="Checking file…"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                        </Grid>
-
-                        <!-- Missing file status banner (shown when dot is orange) -->
-                        <Border x:Name="OptionsSheetMissingBanner"
-                                IsVisible="False"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="#FB923C"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="12,10">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Border WidthRequest="10"
-                                        HeightRequest="10"
-                                        StrokeThickness="0"
-                                        StrokeShape="Ellipse"
-                                        BackgroundColor="#FB923C"
-                                        VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="File not available — select location or scan folders below"
-                                       FontSize="12"
-                                       FontAttributes="Bold"
-                                       TextColor="#FB923C"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                        </Border>
-
-                        <!-- Reading Progress Option -->
-                        <Border x:Name="OptionsSheetProgressBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                                <Label Text="{DynamicResource IconBook}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Reading Progress"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="OptionsSheetProgressValueLabel"
-                                       Grid.Column="2"
-                                       FontSize="12"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetProgressTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Rebuild Cover Option -->
-                        <Border x:Name="OptionsSheetRebuildCoverBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="{DynamicResource IconImage}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Rebuild Cover"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetRebuildCoverTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Manage Tags Option -->
-                        <Border x:Name="OptionsSheetTagsBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE893;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Manage Tags"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetTagsTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Share Option -->
-                        <Border x:Name="OptionsSheetShareBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE6B8;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Share EPUB"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetShareTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Add to Bookmarks Option -->
-                        <Border x:Name="OptionsSheetBookmarkBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label x:Name="OptionsSheetBookmarkIcon"
-                                       Text="&#xE867;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="OptionsSheetBookmarkLabel"
-                                       Grid.Column="1"
-                                       Text="Add to Bookmarks"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetBookmarkTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Locate / Select File Location Option -->
-                        <Border x:Name="OptionsSheetLocateBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE2C8;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="#FB923C"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Select File Location"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetLocateTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Scan Location Option -->
-                        <Border x:Name="OptionsSheetScanBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE5D5;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="#FB923C"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Scan Location"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetScanTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Re-download Option -->
-                        <Border x:Name="OptionsSheetRedownloadBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xF090;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Re-download Novel"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetRedownloadTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Remove Option -->
-                        <Border x:Name="OptionsSheetRemoveBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Text="&#xE872;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource Warning}"
-                                       VerticalOptions="Center" />
-                                <Label Grid.Column="1"
-                                       Text="Remove from History"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource Warning}"
-                                       VerticalOptions="Center" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnOptionsSheetRemoveTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- Remove / Delete bottom sheet (matches SourceBrowsePage Card Options style) -->
-        <Grid x:Name="RemoveSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnRemoveSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="RemoveSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="30"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnRemoveSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="6">
-
-                    <!-- Header -->
-                    <Grid ColumnDefinitions="*,Auto"
-                          Padding="2,0,2,8">
-                        <VerticalStackLayout Spacing="2">
-                            <Label x:Name="RemoveSheetTitle"
-                                   Text="Remove from History"
-                                   FontSize="16"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="RemoveSheetNovelLabel"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1" />
-                            <Label x:Name="RemoveSheetInfoLabel"
-                                   FontSize="10"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   LineBreakMode="MiddleTruncation"
-                                   MaxLines="1" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRemoveSheetCancelTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Remove from history only -->
-                    <Border x:Name="RemoveSheetHistoryOnlyBtn"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 14"
-                            BackgroundColor="{DynamicResource BgInput}"
-                            Padding="12,10">
-                        <Grid ColumnDefinitions="24,*,Auto"
-                              ColumnSpacing="10">
-                            <Label x:Name="RemoveSheetHistoryOnlyIcon"
-                                   Text="&#xE889;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="1"
-                                   x:Name="RemoveSheetHistoryOnlyLabel"
-                                   Text="Remove from history only"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="2"
-                                   x:Name="RemoveSheetHistoryOnlyChevron"
-                                   Text="&#xE5CC;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                        </Grid>
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnRemoveSheetHistoryOnlyTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                    <!-- Also delete EPUB file -->
-                    <Border x:Name="RemoveSheetDeleteEpubBtn"
-                            Stroke="{DynamicResource Danger}"
-                            StrokeThickness="1.5"
-                            StrokeShape="RoundRectangle 14"
-                            BackgroundColor="{DynamicResource BgInput}"
-                            Padding="12,10">
-                        <Grid ColumnDefinitions="24,*,Auto"
-                              ColumnSpacing="10">
-                            <Label Text="&#xE872;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource Danger}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="1"
-                                   x:Name="RemoveSheetDeleteEpubLabel"
-                                   Text="Also delete EPUB file"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource Danger}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="2"
-                                   Text="&#xE5CC;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource Danger}"
-                                   VerticalOptions="Center" />
-                        </Grid>
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnRemoveSheetDeleteEpubTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- Reading Progress bottom sheet -->
-        <Grid x:Name="ProgressSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnProgressSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="ProgressSheet"
-                    Margin="12,0,12,16"
-                    Padding="16,14,16,14"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnProgressSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-
-                    <!-- Header -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="Reading Progress"
-                                   FontSize="16"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="ProgressSheetSubtitle"
-                                   FontSize="11"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Current percentage display -->
-                    <Grid ColumnDefinitions="*,Auto" Padding="4,2">
-                        <Label x:Name="ProgressSheetPercentLabel"
-                               Text="0%"
-                               FontSize="28"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource AccentLight}"
-                               VerticalOptions="Center" />
-                        <Border Grid.Column="1"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="10,4"
-                                VerticalOptions="Center">
-                            <Label x:Name="ProgressSheetStatusLabel"
-                                   Text="Unread"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextSecondary}" />
-                        </Border>
-                    </Grid>
-
-                    <!-- Slider -->
-                    <Slider x:Name="ProgressSlider"
-                            Minimum="0"
-                            Maximum="100"
-                            MinimumTrackColor="{DynamicResource AccentLight}"
-                            MaximumTrackColor="{DynamicResource ProgressTrack}"
-                            ThumbColor="{DynamicResource AccentLight}"
-                            ValueChanged="OnProgressSliderChanged" />
-
-                    <!-- Quick preset chips -->
-                    <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="6">
-                        <Border Grid.Column="0" ClassId="0"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10" Padding="0,8">
-                            <Label Text="0%" FontSize="11" FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                        <Border Grid.Column="1" ClassId="25"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10" Padding="0,8">
-                            <Label Text="25%" FontSize="11" FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                        <Border Grid.Column="2" ClassId="50"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10" Padding="0,8">
-                            <Label Text="50%" FontSize="11" FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                        <Border Grid.Column="3" ClassId="75"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10" Padding="0,8">
-                            <Label Text="75%" FontSize="11" FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                        <Border Grid.Column="4" ClassId="100"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}" StrokeThickness="1"
-                                StrokeShape="RoundRectangle 10" Padding="0,8">
-                            <Label Text="100%" FontSize="11" FontAttributes="Bold"
-                                   TextColor="{DynamicResource Success}"
-                                   HorizontalOptions="Center" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnProgressPresetTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </Grid>
-
-                    <!-- Optional jump by chapter -->
-                    <Border x:Name="ProgressChapterRow"
-                            BackgroundColor="{DynamicResource BgInput}"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 12"
-                            Padding="12,4">
-                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                            <Label Text="Chapter"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextSecondary}"
-                                   VerticalOptions="Center" />
-                            <Entry Grid.Column="1"
-                                   x:Name="ProgressChapterEntry"
-                                   Keyboard="Numeric"
-                                   Placeholder="0"
-                                   WidthRequest="72"
-                                   HeightRequest="38"
-                                   FontSize="13"
-                                   HorizontalTextAlignment="End"
-                                   TextChanged="OnProgressChapterTextChanged" />
-                            <Label Grid.Column="2"
-                                   x:Name="ProgressChapterTotalLabel"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                        </Grid>
-                    </Border>
-
-                    <!-- Save button -->
-                    <Border BackgroundColor="{DynamicResource AccentContainer}"
-                            Stroke="{DynamicResource AccentLight}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 14"
-                            Padding="14,12">
-                        <Label Text="Save Progress"
-                               FontSize="14"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource AccentLight}"
-                               HorizontalOptions="Center" />
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnProgressSaveTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- Rebuild Cover bottom sheet -->
-        <Grid x:Name="RebuildCoverSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnRebuildCoverSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="RebuildCoverSheet"
-                    Margin="12,0,12,16"
-                    Padding="16,14,16,14"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnRebuildCoverSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-
-                    <!-- Header -->
-                    <Grid ColumnDefinitions="*,Auto">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="Rebuild Cover"
-                                   FontSize="16"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="RebuildCoverSheetSubtitle"
-                                   FontSize="11"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRebuildCoverSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <!-- Selected EPUB file row (standalone file mode only) -->
-                    <Border x:Name="RebuildCoverFileRow"
-                            IsVisible="False"
-                            BackgroundColor="{DynamicResource BgInput}"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 12"
-                            Padding="12,10">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                            <Label Grid.Column="0"
-                                   Text="&#xE873;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
-                                <Label Text="Selected EPUB"
-                                       FontSize="10"
-                                       TextColor="{DynamicResource TextMuted}" />
-                                <Label x:Name="RebuildCoverSelectedFileLabel"
-                                       FontSize="12"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       LineBreakMode="TailTruncation"
-                                       MaxLines="1" />
-                            </VerticalStackLayout>
-                            <Border Grid.Column="2"
-                                    BackgroundColor="{DynamicResource AccentContainer}"
-                                    Stroke="{DynamicResource AccentLight}"
-                                    StrokeThickness="1"
-                                    StrokeShape="RoundRectangle 10"
-                                    Padding="10,6"
-                                    VerticalOptions="Center">
-                                <HorizontalStackLayout Spacing="4" VerticalOptions="Center">
-                                    <Label Text="&#xE2C7;"
-                                           FontFamily="{DynamicResource IconFont}"
-                                           FontSize="14"
-                                           TextColor="{DynamicResource AccentLight}"
-                                           VerticalOptions="Center" />
-                                    <Label Text="Change"
-                                           FontSize="12"
-                                           FontAttributes="Bold"
-                                           TextColor="{DynamicResource AccentLight}"
-                                           VerticalOptions="Center" />
-                                </HorizontalStackLayout>
-                            </Border>
-                        </Grid>
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnRebuildCoverChangeFileTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                    <!-- Preview row -->
-                    <Border BackgroundColor="{DynamicResource BgInput}"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 12"
-                            Padding="10">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                            <Border Grid.Column="0"
-                                    WidthRequest="52"
-                                    HeightRequest="76"
-                                    StrokeThickness="0"
-                                    StrokeShape="RoundRectangle 8"
-                                    BackgroundColor="{DynamicResource AccentContainer}">
-                                <Grid>
-                                    <Image Source="lily.png"
-                                           Aspect="AspectFit"
-                                           WidthRequest="24"
-                                           HeightRequest="24"
-                                           Opacity="0.45"
-                                           HorizontalOptions="Center"
-                                           VerticalOptions="Center" />
-                                    <Image x:Name="RebuildCoverPreviewImg"
-                                           Aspect="AspectFill"
-                                           HorizontalOptions="Fill"
-                                           VerticalOptions="Fill" />
-                                </Grid>
-                            </Border>
-                            <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
-                                <Label x:Name="RebuildCoverStatusTitle"
-                                       Text="Current Cover"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label x:Name="RebuildCoverStatusSub"
-                                       Text="Enter a URL, pick a photo, or leave empty for the default cover."
-                                       FontSize="11"
-                                       TextColor="{DynamicResource TextMuted}"
-                                       MaxLines="3"
-                                       LineBreakMode="WordWrap" />
-                            </VerticalStackLayout>
-                        </Grid>
-                    </Border>
-
-                    <!-- Cover URL input -->
-                    <Border BackgroundColor="{DynamicResource BgInput}"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 12"
-                            Padding="12,0">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                            <Label Grid.Column="0"
-                                   Text="{DynamicResource IconLink}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                            <Entry Grid.Column="1"
-                                   x:Name="RebuildCoverUrlEntry"
-                                   Placeholder="Cover image URL (optional)"
-                                   Keyboard="Url"
-                                   HeightRequest="44"
-                                   FontSize="13"
-                                   TextChanged="OnRebuildCoverUrlTextChanged" />
-                            <Label Grid.Column="2"
-                                   x:Name="RebuildCoverClearUrlBtn"
-                                   Text="&#xE5CD;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center"
-                                   IsVisible="False">
-                                <Label.GestureRecognizers>
-                                    <TapGestureRecognizer Tapped="OnRebuildCoverClearUrlTapped" />
-                                </Label.GestureRecognizers>
-                            </Label>
-                        </Grid>
-                    </Border>
-
-                    <!-- Quick source buttons: From Photos / Use Default -->
-                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                        <Border Grid.Column="0"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="12,11">
-                            <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
-                                <Label Text="{DynamicResource IconImage}"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="17"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Text="From Photos"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRebuildCoverPickPhotoTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <Border Grid.Column="1"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 12"
-                                Padding="12,11">
-                            <HorizontalStackLayout Spacing="6" HorizontalOptions="Center" VerticalOptions="Center">
-                                <Label Text="&#xE042;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="17"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label Text="Use Default"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnRebuildCoverUseDefaultTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </Grid>
-
-                    <!-- Apply button -->
-                    <Border BackgroundColor="{DynamicResource AccentContainer}"
-                            Stroke="{DynamicResource AccentLight}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 14"
-                            Padding="14,12">
-                        <Label x:Name="RebuildCoverApplyLabel"
-                               Text="Rebuild Cover"
-                               FontSize="14"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource AccentLight}"
-                               HorizontalOptions="Center" />
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnRebuildCoverApplyTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- ── Sort / Filter dropdown sheet ───────────────────────────────── -->
-        <Grid x:Name="SortFilterSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnSortFilterSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="SortFilterSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnSortFilterSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <Label Text="Sort &amp; Filter"
-                               FontSize="16"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}" />
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSortFilterSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <VerticalStackLayout Spacing="8">
-                        <!-- Date -->
-                        <Border x:Name="SortOptionDateRow"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label x:Name="SortOptionDateIcon"
-                                       Text="&#xE8B6;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionDateLabel"
-                                       Grid.Column="1"
-                                       Text="Date"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionDateDir"
-                                       Grid.Column="2"
-                                       FontSize="11"
-                                       TextColor="{DynamicResource TextMuted}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionDateArrow"
-                                       Grid.Column="3"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center"
-                                       IsVisible="False" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSortDateTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Title -->
-                        <Border x:Name="SortOptionTitleRow"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label x:Name="SortOptionTitleIcon"
-                                       Text="&#xE264;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionTitleLabel"
-                                       Grid.Column="1"
-                                       Text="Title"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionTitleDir"
-                                       Grid.Column="2"
-                                       FontSize="11"
-                                       TextColor="{DynamicResource TextMuted}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionTitleArrow"
-                                       Grid.Column="3"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center"
-                                       IsVisible="False" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSortTitleTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <!-- Author -->
-                        <Border x:Name="SortOptionAuthorRow"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeThickness="1"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,12">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                                <Label x:Name="SortOptionAuthorIcon"
-                                       Text="&#xE7FD;"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionAuthorLabel"
-                                       Grid.Column="1"
-                                       Text="Author"
-                                       FontSize="13"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionAuthorDir"
-                                       Grid.Column="2"
-                                       FontSize="11"
-                                       TextColor="{DynamicResource TextMuted}"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="SortOptionAuthorArrow"
-                                       Grid.Column="3"
-                                       FontFamily="{DynamicResource IconFont}"
-                                       FontSize="18"
-                                       TextColor="{DynamicResource AccentLight}"
-                                       VerticalOptions="Center"
-                                       IsVisible="False" />
-                            </Grid>
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnSortAuthorTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </VerticalStackLayout>
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- ── Tag Filter dropdown sheet (tags + Manage Tags) ─────────────── -->
-        <Grid x:Name="TagFilterPickerOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnTagFilterPickerOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="TagFilterPickerSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnTagFilterPickerSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <VerticalStackLayout Spacing="12">
-                    <Grid ColumnDefinitions="*,Auto">
-                        <Label Text="Tags"
-                               FontSize="16"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}" />
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnTagFilterPickerCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <ScrollView MaximumHeightRequest="340">
-                        <VerticalStackLayout x:Name="TagFilterOptionsList"
-                                             Spacing="8" />
-                    </ScrollView>
-
-                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource Divider}" Margin="2,0" />
-
-                    <Border BackgroundColor="{DynamicResource BgInput}"
-                            Stroke="{DynamicResource Stroke}"
-                            StrokeThickness="1"
-                            StrokeShape="RoundRectangle 14"
-                            Padding="14,12">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                            <Label Text="&#xE893;"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource AccentLight}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="1"
-                                   Text="Manage Tags"
-                                   FontSize="13"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}"
-                                   VerticalOptions="Center" />
-                            <Label Grid.Column="2"
-                                   Text="{DynamicResource IconChevronRight}"
-                                   FontFamily="{DynamicResource IconFont}"
-                                   FontSize="18"
-                                   TextColor="{DynamicResource TextMuted}"
-                                   VerticalOptions="Center" />
-                        </Grid>
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnManageTagsFromDropdownTapped" />
-                        </Border.GestureRecognizers>
-                    </Border>
-                </VerticalStackLayout>
-            </Border>
-        </Grid>
-
-        <!-- ── Tag Assign / Manager Sheet ─────────────────────────────────── -->
-        <Grid x:Name="TagSheetOverlay"
-              IsVisible="False"
-              BackgroundColor="#88000000"
-              Grid.RowSpan="4">
-            <Grid.GestureRecognizers>
-                <TapGestureRecognizer Tapped="OnTagSheetOverlayTapped" />
-            </Grid.GestureRecognizers>
-
-            <Border x:Name="TagSheet"
-                    Margin="12,0,12,16"
-                    Padding="14,14,14,10"
-                    VerticalOptions="End"
-                    Stroke="{DynamicResource Stroke}"
-                    StrokeThickness="1"
-                    StrokeShape="RoundRectangle 18"
-                    BackgroundColor="{DynamicResource BgCard}"
-                    TranslationY="28"
-                    Opacity="0">
-                <Border.GestureRecognizers>
-                    <TapGestureRecognizer Tapped="OnTagSheetTapped" />
-                </Border.GestureRecognizers>
-
-                <Grid RowDefinitions="Auto,*,Auto"
-                      RowSpacing="10">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                        <VerticalStackLayout Spacing="2">
-                            <Label Text="Manage Tags"
-                                   FontSize="16"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="TagSheetSubtitle"
-                                   FontSize="11"
-                                   LineBreakMode="TailTruncation"
-                                   MaxLines="1"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                        <Label Grid.Column="1"
-                               Text="&#xE5CD;"
-                               FontFamily="{DynamicResource IconFont}"
-                               FontSize="20"
-                               TextColor="{DynamicResource TextMuted}">
-                            <Label.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
-                            </Label.GestureRecognizers>
-                        </Label>
-                    </Grid>
-
-                    <ScrollView Grid.Row="1"
-                                HeightRequest="300">
-                        <VerticalStackLayout x:Name="TagSheetOptionsList"
-                                             Spacing="8" />
-                    </ScrollView>
-
-                    <HorizontalStackLayout Grid.Row="2"
-                                           HorizontalOptions="End"
-                                           Spacing="8">
-                        <Border x:Name="TagSheetClearAllBtn"
-                                BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="12,8"
-                                IsVisible="False">
-                            <Label Text="Clear All"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource Warning}" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnTagSheetClearAllTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <Border BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="12,8">
-                            <Label Text="+ Custom Tag"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource AccentLight}" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnTagSheetAddCustomTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-
-                        <Border BackgroundColor="{DynamicResource BgInput}"
-                                Stroke="{DynamicResource Stroke}"
-                                StrokeShape="RoundRectangle 14"
-                                Padding="14,8">
-                            <Label Text="Done"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextSecondary}" />
-                            <Border.GestureRecognizers>
-                                <TapGestureRecognizer Tapped="OnTagSheetCloseTapped" />
-                            </Border.GestureRecognizers>
-                        </Border>
-                    </HorizontalStackLayout>
-                </Grid>
-            </Border>
-        </Grid>
-
+        <!-- Modal overlays are lazy-inflated from ContentPage.Resources -->
     </Grid>
 
 </ContentPage>

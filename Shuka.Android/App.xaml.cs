@@ -16,27 +16,28 @@ public partial class App : Application
     {
         InitializeComponent();
         ApplyStatusBarTopPadding();
-        
-        // Eagerly load reading history in the background so it is ready when navigated to
-        _ = HistoryService.Instance;
 
-        // Load the user-configured translation API keys (BYOK) from encrypted storage and
-        // apply them to the shared translator.
-        _ = TranslationSettings.LoadKeysAsync();
-        
         // Set up global exception handlers
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
-        
+
         var saved = Preferences.Default.Get("app_theme", nameof(AppTheme.Slate));
         var theme = Enum.TryParse<AppTheme>(saved, out var t) ? t : AppTheme.Slate;
         ApplyTheme(theme);
+
+        // Defer non-critical startup services off the App() constructor so CreateWindow
+        // and MainPage's first frame render without waiting on disk/keystore/JobScheduler.
+        _ = Task.Run(() =>
+        {
+            _ = HistoryService.Instance;
+            _ = TranslationSettings.LoadKeysAsync();
+            BackupService.SyncPlatformScheduler();
+        });
 
         // Background update checks — run in a low-frequency loop while app is alive.
         _ = RunBackgroundUpdateLoopAsync();
 
         // Keep scheduled automatic backups armed and catch up if a backup is due.
-        BackupService.SyncPlatformScheduler();
         _ = RunBackgroundAutoBackupLoopAsync();
 
         // After an in-app APK update, Android revokes SAF tree URI permissions.
