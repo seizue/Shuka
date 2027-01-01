@@ -328,6 +328,9 @@ internal sealed class PlaywrightTranslator : IAsyncDisposable
             }
 
             // ── Method 2: In-page POST fetch (fallback) ─────────────────────────
+            if (_page is { IsClosed: true })
+                await ResetPageAsync(ct);
+
             string? inPageResult = null;
             for (int attempt = 0; attempt < 3; attempt++)
             {

@@ -208,6 +208,10 @@ internal static class SettingsScreens
     private const string EngineLabelPw     = "Use Browser Translate (Playwright — immune to rate limits)";
     private const string EngineLabelLlama  = "Use Local AI (on-device translation, no API key)";
 
+    /// <summary>Optional callback invoked before deleting a local model file so any
+    /// loaded native LLamaWeights/context holding the GGUF file handle can be disposed first.</summary>
+    internal static Func<Task>? UnloadLocalModelAsync { get; set; }
+
     public static async Task RunTranslationEngineAsync(TranslatorSettings settings)
     {
         while (true)
@@ -318,7 +322,7 @@ internal static class SettingsScreens
 
             if (choice == Manage)
             {
-                RunLocalModelDiskMenu();
+                await RunLocalModelDiskMenuAsync();
                 continue;
             }
 
@@ -340,7 +344,7 @@ internal static class SettingsScreens
     }
 
     /// <summary>Lists the offline models already on disk and lets the user delete one to reclaim space.</summary>
-    private static void RunLocalModelDiskMenu()
+    private static async Task RunLocalModelDiskMenuAsync()
     {
         const string Back = "__back__";
 
@@ -397,6 +401,9 @@ internal static class SettingsScreens
 
             try
             {
+                if (UnloadLocalModelAsync != null)
+                    await UnloadLocalModelAsync();
+
                 string path = Path.Combine(LocalLlamaTranslator.ModelDir, target.FileName);
                 if (File.Exists(path)) File.Delete(path);
                 AnsiConsole.MarkupLine($"\n[green]✓ Deleted {label}.[/]");

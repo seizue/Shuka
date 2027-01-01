@@ -15,6 +15,7 @@ internal static class Tui
         TranslatorSettings? translatorSettings = null)
     {
         var settings = translatorSettings ?? TranslatorSettings.Load();
+        SettingsScreens.UnloadLocalModelAsync = downloader.Translator.ReloadEnginesAsync;
 
         try
         {
@@ -80,6 +81,10 @@ internal static class Tui
         catch (AppExitException)
         {
             return;
+        }
+        finally
+        {
+            SettingsScreens.UnloadLocalModelAsync = null;
         }
     }
 }

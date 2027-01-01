@@ -197,4 +197,28 @@ public class WindowsBugFixRegressionTests
         Assert.Contains("Markup.Escape(siteOrigin)", single);
         Assert.Contains("AtomicFile.WriteAllText(StateFile, json);", updater);
     }
+
+    [Fact]
+    public void ShukaWindows_disposes_resources_and_guards_lifecycle_bugs()
+    {
+        string fetcher    = Read("Shuka.Windows/PlaywrightFetcher.cs");
+        string winTrans   = Read("Shuka.Windows/WindowsTranslator.cs");
+        string pwTrans    = Read("Shuka.Windows/PlaywrightTranslator.cs");
+        string runner     = Read("Shuka.Windows/Screens/DownloadProgressRunner.cs");
+        string settings   = Read("Shuka.Windows/Screens/SettingsScreens.cs");
+        string tui        = Read("Shuka.Windows/Tui.cs");
+
+        Assert.Contains("await using var resp = await ctx.APIRequest.GetAsync", fetcher);
+        Assert.Contains("var ctx = _noveldexContext ?? _context;", fetcher);
+        Assert.Contains("Interlocked.Exchange(ref _disposed, 1) != 0", fetcher);
+
+        Assert.Contains("try { await oldPw.DisposeAsync(); } catch { }", winTrans);
+        Assert.Contains("if (_page is { IsClosed: true })", pwTrans);
+
+        Assert.Contains("Volatile.Write(ref pauseRequested, true)", runner);
+        Assert.Contains("Volatile.Read(ref pauseRequested)", runner);
+
+        Assert.Contains("UnloadLocalModelAsync", settings);
+        Assert.Contains("UnloadLocalModelAsync = downloader.Translator.ReloadEnginesAsync", tui);
+    }
 }

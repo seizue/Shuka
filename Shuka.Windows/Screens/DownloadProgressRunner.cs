@@ -93,8 +93,8 @@ internal static class DownloadProgressRunner
 
         var keyTask = StartPauseKeyListener(pauseCts, isExport =>
         {
-            pauseRequested = true;
-            exportRequested = isExport;
+            Volatile.Write(ref exportRequested, isExport);
+            Volatile.Write(ref pauseRequested, true);
         });
 
         bool downloadComplete = false;
@@ -130,7 +130,7 @@ internal static class DownloadProgressRunner
                     downloadComplete = true;
                 });
         }
-        catch (OperationCanceledException) when (pauseRequested)
+        catch (OperationCanceledException) when (Volatile.Read(ref pauseRequested))
         {
             // Paused by the user — not an error
         }
@@ -143,7 +143,11 @@ internal static class DownloadProgressRunner
             pauseCts.Cancel();
         await keyTask.ConfigureAwait(false);
 
-        return new ProgressAttemptResult(downloadComplete, downloadError, lastProgress, exportRequested);
+        return new ProgressAttemptResult(
+            downloadComplete,
+            downloadError,
+            lastProgress,
+            Volatile.Read(ref exportRequested));
     }
 
     public static async Task<PausedAction> PromptPausedSummaryAndActionAsync(

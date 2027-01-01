@@ -38,6 +38,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     private int _sharedPageUses;
     private IBrowserContext? _noveldexContext;  // visible (non-headless) context for noveldex
     private IPage? _noveldexWarmPage;           // kept open to maintain session activity
+    private int _disposed;
 
     // Set once a headless fetch is stuck on a Cloudflare challenge that only clears in a visible
     // browser (e.g. xbanxia.cc's managed challenge). From then on the shared context is launched
@@ -210,9 +211,14 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
         await _sem.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await EnsureBrowserAsync(log ?? _defaultLog);
+            var ctx = _noveldexContext ?? _context;
+            if (ctx == null)
+            {
+                await EnsureBrowserAsync(log ?? _defaultLog);
+                ctx = _noveldexContext ?? _context;
+            }
 
-            var ctx = _context;
+
             if (ctx == null) return null;
 
             // BrowserContext.APIRequest shares the context's cookie jar, so a CF-protected cover
@@ -223,7 +229,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
-            var resp = await ctx.APIRequest.GetAsync(url, new APIRequestContextOptions
+            await using var resp = await ctx.APIRequest.GetAsync(url, new APIRequestContextOptions
             {
                 Headers = headers,
                 Timeout = 30000,
@@ -1579,6 +1585,9 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            return;
+
         await ResetBrowserContextAsync();
         _sem.Dispose();
     }

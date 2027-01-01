@@ -466,6 +466,8 @@ internal sealed class WindowsTranslator : ITextTranslator, IAsyncDisposable
         if (oldLlama != null)
             await Task.Run(oldLlama.Dispose);
         if (oldPw != null)
-            await oldPw.DisposeAsync();
+        {
+            try { await oldPw.DisposeAsync(); } catch { }
+        }
     }
 }
