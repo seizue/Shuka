@@ -639,4 +639,29 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("FindMatchingDownloadFast", searchCells);
         Assert.Contains("Download started:", searchCells);
     }
+
+    [Fact]
+    public void DiscoverSearch_streams_completed_sources_immediately_with_pending_sources_at_bottom()
+    {
+        string discoverCore   = Read("Shuka.Core/DiscoverService.cs");
+        string globalSearch   = Read("Shuka.Android/Services/GlobalSearchService.cs");
+        string searchCells    = Read("Shuka.Android/Controls/SearchResultCells.cs");
+        string searchCtrl     = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+
+        Assert.Contains("SearchSourcesStreamingAsync(", discoverCore);
+        Assert.Contains("onSourceCompleted?.Invoke(result)", discoverCore);
+        Assert.Contains("SearchSourcesStreamingAsync(", globalSearch);
+        Assert.Contains("Action<SourceSearchResult>? onSourceCompleted = null", globalSearch);
+
+        Assert.Contains("SearchPendingHeaderItem", searchCells);
+        Assert.Contains("SearchPendingSourceItem", searchCells);
+        Assert.Contains("SearchPendingHeaderView", searchCells);
+        Assert.Contains("SearchPendingSourceView", searchCells);
+        Assert.Contains("HasSameCards(", searchCells);
+
+        Assert.Contains("useStreaming", searchCtrl);
+        Assert.Contains("OnStreamingSourceCompleted", searchCtrl);
+        Assert.Contains("SyncNovelRowsInDisplayItems", searchCtrl);
+        Assert.Contains("_pendingSourceItems", searchCtrl);
+    }
 }

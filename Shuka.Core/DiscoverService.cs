@@ -117,100 +117,245 @@ public class DiscoverService : IDisposable
     /// Non-CF sources are searched in parallel; CF-protected sources are searched
     /// sequentially to avoid WebView contention and improve success rate.
     /// </summary>
-    public async Task<List<SourceSearchResult>> SearchAllWithStatusAsync(
+    public Task<List<SourceSearchResult>> SearchAllWithStatusAsync(
         string query, Action<string>? log = null, CancellationToken ct = default)
+        => SearchSourcesStreamingAsync(Sources, query, page: 1, log: log, ct: ct);
+
+    /// <summary>
+    /// Searches <paramref name="sourcesToSearch"/>, invoking <paramref name="onSourceCompleted"/>
+    /// as each individual source finishes rather than waiting for all sources to complete.
+    /// Non-CF sources run in parallel; CF-protected sources run sequentially (concurrently
+    /// with the non-CF batch) to avoid WebView contention.
+    /// </summary>
+    public Task<List<SourceSearchResult>> SearchSourcesStreamingAsync(
+        IReadOnlyList<IBrowsableAdapter> sourcesToSearch,
+        string query,
+        int page = 1,
+        Action<IBrowsableAdapter, string, bool, bool>? onProgress = null,
+        Action<SourceSearchResult>? onSourceCompleted = null,
+        Action<string>? log = null,
+        CancellationToken ct = default)
+        => SearchSourcesStreamingAsync(
+            sourcesToSearch,
+            query,
+            page,
+            (source, q, p, token) => SearchAsync(source, q, p, log, token),
+            onProgress,
+            onSourceCompleted,
+            log,
+            ct);
+
+    /// <summary>
+    /// Testable streaming multi-source search orchestrator.
+    /// </summary>
+    public static async Task<List<SourceSearchResult>> SearchSourcesStreamingAsync(
+        IReadOnlyList<IBrowsableAdapter> sourcesToSearch,
+        string query,
+        int page,
+        Func<IBrowsableAdapter, string, int, CancellationToken, Task<ListingPage>> searchFunc,
+        Action<IBrowsableAdapter, string, bool, bool>? onProgress = null,
+        Action<SourceSearchResult>? onSourceCompleted = null,
+        Action<string>? log = null,
+        CancellationToken ct = default)
     {
-        // Separate CF and non-CF sources to optimize search strategy
-        var cfSources = Sources.Where(s => s.RequiresCfBypass).ToList();
-        var normalSources = Sources.Where(s => !s.RequiresCfBypass).ToList();
+        var cfSources = sourcesToSearch.Where(s => s.RequiresCfBypass).ToList();
+        var normalSources = sourcesToSearch.Where(s => !s.RequiresCfBypass).ToList();
 
-        var results = new List<SourceSearchResult>();
+        var results = new List<SourceSearchResult>(sourcesToSearch.Count);
+        var resultsLock = new object();
 
-        // Search non-CF sources in parallel (fast)
+        void PublishResult(SourceSearchResult result)
+        {
+            lock (resultsLock)
+                results.Add(result);
+            onSourceCompleted?.Invoke(result);
+        }
+
+        Task normalBatchTask = Task.CompletedTask;
         if (normalSources.Count > 0)
         {
             var normalTasks = normalSources.Select(async source =>
             {
+                onProgress?.Invoke(source, "Searching...", true, false);
                 try
                 {
-                    var page = await SearchAsync(source, query, 1, log, ct);
-                    return new SourceSearchResult(source, page, true, null);
+                    var listing = await searchFunc(source, query, page, ct);
+                    listing = ApplySearchPostFilter(source, listing, query);
+                    onProgress?.Invoke(source, FormatResultCount(listing.Novels.Count), false, true);
+                    PublishResult(new SourceSearchResult(source, listing, true, null));
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     throw;
                 }
                 catch (Exception ex)
                 {
-                    return new SourceSearchResult(
+                    onProgress?.Invoke(source, "Failed", false, false);
+                    PublishResult(new SourceSearchResult(
                         source,
-                        new ListingPage(new List<NovelEntry>(), false, 1),
+                        new ListingPage(new List<NovelEntry>(), false, page),
                         false,
-                        ex.Message);
+                        ex.Message));
                 }
-            });
+            }).ToList();
 
-            results.AddRange(await Task.WhenAll(normalTasks));
+            normalBatchTask = Task.WhenAll(normalTasks);
         }
 
-        // Search CF sources sequentially to avoid WebView contention
-        // This dramatically improves success rate for Cloudflare-protected sites
-        foreach (var source in cfSources)
+        Task cfBatchTask = Task.CompletedTask;
+        if (cfSources.Count > 0)
         {
-            SourceSearchResult? result = null;
-
-            // Try up to 2 times for CF sources (they can be flaky)
-            for (int attempt = 1; attempt <= 2; attempt++)
+            cfBatchTask = Task.Run(async () =>
             {
-                try
+                for (int i = 0; i < cfSources.Count; i++)
                 {
-                    if (attempt > 1)
+                    ct.ThrowIfCancellationRequested();
+                    var source = cfSources[i];
+                    onProgress?.Invoke(source, "Searching...", true, false);
+                    SourceSearchResult? sourceResult = null;
+
+                    // Try up to 2 times for CF sources (they can be flaky)
+                    for (int attempt = 1; attempt <= 2; attempt++)
                     {
-                        log?.Invoke($"[Discover] Retrying CF source: {source.SiteName} (attempt {attempt})");
-                        await Task.Delay(1000, ct); // Brief delay before retry
-                    }
-                    else
-                    {
-                        log?.Invoke($"[Discover] Searching CF source: {source.SiteName}");
+                        try
+                        {
+                            if (attempt > 1)
+                            {
+                                log?.Invoke($"[Discover] Retrying CF source: {source.SiteName} (attempt {attempt})");
+                                await Task.Delay(1000, ct);
+                            }
+                            else
+                            {
+                                log?.Invoke($"[Discover] Searching CF source: {source.SiteName}");
+                            }
+
+                            var listing = await searchFunc(source, query, page, ct);
+                            listing = ApplySearchPostFilter(source, listing, query);
+                            onProgress?.Invoke(source, FormatResultCount(listing.Novels.Count), false, true);
+                            sourceResult = new SourceSearchResult(source, listing, true, null);
+                            log?.Invoke($"[Discover] CF source succeeded: {source.SiteName} ({listing.Novels.Count} results)");
+                            break;
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                        {
+                            throw;
+                        }
+                        catch (Exception ex)
+                        {
+                            if (attempt == 2)
+                            {
+                                log?.Invoke($"[Discover] CF source failed after retries: {source.SiteName} - {ex.Message}");
+                                onProgress?.Invoke(source, "Failed", false, false);
+                                sourceResult = new SourceSearchResult(
+                                    source,
+                                    new ListingPage(new List<NovelEntry>(), false, page),
+                                    false,
+                                    ex.Message);
+                            }
+                            else
+                            {
+                                log?.Invoke($"[Discover] CF source attempt {attempt} failed: {source.SiteName} - {ex.Message}");
+                            }
+                        }
                     }
 
-                    var page = await SearchAsync(source, query, 1, log, ct);
-                    result = new SourceSearchResult(source, page, true, null);
-                    log?.Invoke($"[Discover] CF source succeeded: {source.SiteName} ({page.Novels.Count} results)");
-                    break; // Success, exit retry loop
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    if (attempt == 2) // Last attempt failed
-                    {
-                        log?.Invoke($"[Discover] CF source failed after retries: {source.SiteName} - {ex.Message}");
-                        result = new SourceSearchResult(
-                            source,
-                            new ListingPage(new List<NovelEntry>(), false, 1),
-                            false,
-                            ex.Message);
-                    }
-                    else
-                    {
-                        log?.Invoke($"[Discover] CF source attempt {attempt} failed: {source.SiteName} - {ex.Message}");
-                    }
-                }
-            }
+                    if (sourceResult != null)
+                        PublishResult(sourceResult);
 
-            if (result != null)
-                results.Add(result);
-
-            // Small delay between CF sources to let WebView cleanup and avoid rate limiting
-            if (cfSources.IndexOf(source) < cfSources.Count - 1)
-                await Task.Delay(500, ct);
+                    // Small delay between CF sources to let WebView cleanup and avoid rate limiting
+                    if (i < cfSources.Count - 1)
+                        await Task.Delay(500, ct);
+                }
+            }, ct);
         }
 
+        await Task.WhenAll(normalBatchTask, cfBatchTask);
         return results;
     }
+
+    /// <summary>
+    /// Post-filters sources (such as Shuku) whose server-side search ignores the query or returns noisy matches.
+    /// </summary>
+    public static ListingPage ApplySearchPostFilter(IBrowsableAdapter source, ListingPage page, string query)
+    {
+        if (source is not ShukuBrowse)
+            return page;
+
+        var filtered = page.Novels.Where(n =>
+            (n.Title != null && n.Title.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+            (n.Author != null && n.Author.Contains(query, StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+
+        return new ListingPage(filtered, page.HasNextPage, page.CurrentPage);
+    }
+
+    /// <summary>
+    /// Merges novels across completed sources, ranking by relevance to <paramref name="query"/>
+    /// and interleaving sources round-robin within each relevance tier.
+    /// </summary>
+    public static List<(NovelEntry Novel, IBrowsableAdapter Source)> MergeAndRankResults(
+        IEnumerable<SourceSearchResult> sourceResults, string query)
+    {
+        var allItems = new List<(NovelEntry Novel, IBrowsableAdapter Source)>();
+        foreach (var sr in sourceResults)
+        {
+            if (sr != null && sr.IsSuccess && sr.Results?.Novels != null)
+            {
+                foreach (var novel in sr.Results.Novels)
+                    allItems.Add((novel, sr.Source));
+            }
+        }
+
+        var groups = allItems
+            .GroupBy(item => GetRelevanceScore(item.Novel, query))
+            .OrderByDescending(g => g.Key);
+
+        var mergedList = new List<(NovelEntry Novel, IBrowsableAdapter Source)>();
+        foreach (var group in groups)
+        {
+            var sourceGroups = group
+                .GroupBy(item => item.Source.SiteName)
+                .Select(g => g.ToList())
+                .ToList();
+
+            bool itemsRemaining = true;
+            int index = 0;
+            while (itemsRemaining)
+            {
+                itemsRemaining = false;
+                foreach (var sg in sourceGroups)
+                {
+                    if (index < sg.Count)
+                    {
+                        mergedList.Add(sg[index]);
+                        itemsRemaining = true;
+                    }
+                }
+                index++;
+            }
+        }
+
+        return mergedList;
+    }
+
+    private static int GetRelevanceScore(NovelEntry novel, string query)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return 0;
+
+        string title = novel.Title ?? "";
+        string author = novel.Author ?? "";
+        string desc = novel.Description ?? "";
+
+        if (title.Equals(query, StringComparison.OrdinalIgnoreCase)) return 100;
+        if (title.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 80;
+        if (title.Contains(query, StringComparison.OrdinalIgnoreCase)) return 60;
+        if (author.Contains(query, StringComparison.OrdinalIgnoreCase)) return 40;
+        if (desc.Contains(query, StringComparison.OrdinalIgnoreCase)) return 20;
+        return 10;
+    }
+
+    public static string FormatResultCount(int count)
+        => $"{count} result{(count == 1 ? "" : "s")}";
 
     /// <summary>
     /// Searches a single source and returns success/failure status.

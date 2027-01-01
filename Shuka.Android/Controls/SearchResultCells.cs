@@ -26,6 +26,95 @@ internal sealed class SearchResultRowItem : SearchDisplayItem
         Columns = columns;
         CardWidth = cardWidth;
     }
+
+    public bool HasSameCards(SearchResultRowItem other)
+    {
+        if (Columns != other.Columns ||
+            Math.Abs(CardWidth - other.CardWidth) > 0.1 ||
+            Cards.Count != other.Cards.Count)
+            return false;
+
+        for (int i = 0; i < Cards.Count; i++)
+        {
+            if (!string.Equals(Cards[i].Novel.Url, other.Cards[i].Novel.Url, StringComparison.Ordinal) ||
+                !string.Equals(Cards[i].Source.SiteName, other.Cards[i].Source.SiteName, StringComparison.Ordinal))
+                return false;
+        }
+
+        return true;
+    }
+}
+
+internal sealed class SearchPendingHeaderItem : SearchDisplayItem, INotifyPropertyChanged
+{
+    private int _remainingCount;
+
+    public int TotalCount { get; }
+
+    public int RemainingCount
+    {
+        get => _remainingCount;
+        set
+        {
+            if (_remainingCount == value) return;
+            _remainingCount = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(Text));
+        }
+    }
+
+    public string Text => $"Still searching ({_remainingCount} of {TotalCount} remaining)...";
+
+    public SearchPendingHeaderItem(int remainingCount, int totalCount)
+    {
+        _remainingCount = remainingCount;
+        TotalCount = totalCount;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+internal sealed class SearchPendingSourceItem : SearchDisplayItem, INotifyPropertyChanged
+{
+    private string _status;
+    private bool _isSearching;
+
+    public IBrowsableAdapter Source { get; }
+
+    public string Status
+    {
+        get => _status;
+        set
+        {
+            if (_status == value) return;
+            _status = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsSearching
+    {
+        get => _isSearching;
+        set
+        {
+            if (_isSearching == value) return;
+            _isSearching = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public SearchPendingSourceItem(IBrowsableAdapter source, string status, bool isSearching)
+    {
+        Source = source;
+        _status = status;
+        _isSearching = isSearching;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
 internal sealed class SearchJjwxcHintItem : SearchDisplayItem, INotifyPropertyChanged
@@ -146,6 +235,8 @@ internal sealed class SearchResultTemplateSelector : DataTemplateSelector
     private readonly DataTemplate _row4Template;
     private readonly DataTemplate _jjwxcHintTemplate;
     private readonly DataTemplate _jjwxcCardTemplate;
+    private readonly DataTemplate _pendingHeaderTemplate;
+    private readonly DataTemplate _pendingSourceTemplate;
     private readonly DataTemplate _failedSourceTemplate;
     private readonly DataTemplate _loadMoreTemplate;
 
@@ -160,6 +251,8 @@ internal sealed class SearchResultTemplateSelector : DataTemplateSelector
         _row4Template = new DataTemplate(() => new SearchResultRowView(4, onQueuedAsync, onUrlFetched));
         _jjwxcHintTemplate = new DataTemplate(() => new SearchJjwxcHintView());
         _jjwxcCardTemplate = new DataTemplate(() => new SearchJjwxcCardView(onJjwxcSearchMirrorAsync, onUrlFetched));
+        _pendingHeaderTemplate = new DataTemplate(() => new SearchPendingHeaderView());
+        _pendingSourceTemplate = new DataTemplate(() => new SearchPendingSourceView());
         _failedSourceTemplate = new DataTemplate(() => new SearchFailedSourceView(onRetryFailedSourceAsync));
         _loadMoreTemplate = new DataTemplate(() => new SearchLoadMoreView(onLoadMoreAsync));
     }
@@ -170,6 +263,8 @@ internal sealed class SearchResultTemplateSelector : DataTemplateSelector
         SearchResultRowItem => _row3Template,
         SearchJjwxcHintItem => _jjwxcHintTemplate,
         SearchJjwxcCardItem => _jjwxcCardTemplate,
+        SearchPendingHeaderItem => _pendingHeaderTemplate,
+        SearchPendingSourceItem => _pendingSourceTemplate,
         SearchFailedSourceItem => _failedSourceTemplate,
         SearchLoadMoreItem => _loadMoreTemplate,
         _ => _jjwxcHintTemplate,
@@ -1207,5 +1302,178 @@ internal sealed class SearchLoadMoreView : ContentView
         _lbl.IsVisible = !_item.IsLoading;
         _spinner.IsVisible = _item.IsLoading;
         _spinner.IsRunning = _item.IsLoading;
+    }
+}
+
+internal sealed class SearchPendingHeaderView : ContentView
+{
+    private readonly Label _lbl;
+    private readonly ActivityIndicator _spinner;
+    private SearchPendingHeaderItem? _item;
+
+    public SearchPendingHeaderView()
+    {
+        _lbl = new Label
+        {
+            FontSize = 12,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _lbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        _spinner = new ActivityIndicator
+        {
+            IsRunning = true,
+            IsVisible = true,
+            WidthRequest = 14,
+            HeightRequest = 14,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _spinner.SetDynamicResource(ActivityIndicator.ColorProperty, "AccentLight");
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            ColumnSpacing = 8,
+            Padding = new Thickness(4, 10, 4, 2),
+        };
+        grid.Add(_lbl, 0, 0);
+        grid.Add(_spinner, 1, 0);
+
+        Content = grid;
+    }
+
+    protected override void OnBindingContextChanged()
+    {
+        base.OnBindingContextChanged();
+        if (_item != null)
+            _item.PropertyChanged -= OnItemChanged;
+
+        _item = BindingContext as SearchPendingHeaderItem;
+        if (_item == null) return;
+
+        _item.PropertyChanged += OnItemChanged;
+        Apply();
+    }
+
+    private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SearchPendingHeaderItem.RemainingCount) or nameof(SearchPendingHeaderItem.Text))
+            MainThread.BeginInvokeOnMainThread(Apply);
+    }
+
+    private void Apply()
+    {
+        if (_item == null) return;
+        _lbl.Text = _item.Text;
+        _spinner.IsRunning = _item.RemainingCount > 0;
+        _spinner.IsVisible = _item.RemainingCount > 0;
+    }
+}
+
+internal sealed class SearchPendingSourceView : ContentView
+{
+    private readonly Label _iconLbl;
+    private readonly Label _nameLbl;
+    private readonly Label _statusLbl;
+    private readonly ActivityIndicator _spinner;
+    private SearchPendingSourceItem? _item;
+
+    public SearchPendingSourceView()
+    {
+        _iconLbl = new Label
+        {
+            FontFamily = "MaterialSymbols",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _iconLbl.SetDynamicResource(Label.TextColorProperty, "AccentLight");
+
+        _nameLbl = new Label
+        {
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _nameLbl.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+
+        _statusLbl = new Label
+        {
+            FontSize = 11,
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _statusLbl.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        _spinner = new ActivityIndicator
+        {
+            IsRunning = false,
+            IsVisible = false,
+            WidthRequest = 14,
+            HeightRequest = 14,
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Center,
+        };
+        _spinner.SetDynamicResource(ActivityIndicator.ColorProperty, "AccentLight");
+
+        var rowGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Star },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto },
+            },
+            ColumnSpacing = 10,
+            Padding = new Thickness(12, 8),
+        };
+        rowGrid.Add(_iconLbl, 0, 0);
+        rowGrid.Add(_nameLbl, 1, 0);
+        rowGrid.Add(_spinner, 2, 0);
+        rowGrid.Add(_statusLbl, 3, 0);
+
+        var border = new Border
+        {
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+            Content = rowGrid,
+        };
+        border.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+        border.SetDynamicResource(Border.StrokeProperty, "Stroke");
+        Content = border;
+    }
+
+    protected override void OnBindingContextChanged()
+    {
+        base.OnBindingContextChanged();
+        if (_item != null)
+            _item.PropertyChanged -= OnItemChanged;
+
+        _item = BindingContext as SearchPendingSourceItem;
+        if (_item == null) return;
+
+        _item.PropertyChanged += OnItemChanged;
+        Apply();
+    }
+
+    private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SearchPendingSourceItem.Status) or nameof(SearchPendingSourceItem.IsSearching))
+            MainThread.BeginInvokeOnMainThread(Apply);
+    }
+
+    private void Apply()
+    {
+        if (_item == null) return;
+        _iconLbl.Text = _item.Source.IconGlyph;
+        _nameLbl.Text = _item.Source.SiteName;
+        _statusLbl.Text = _item.Status;
+        _spinner.IsVisible = _item.IsSearching;
+        _spinner.IsRunning = _item.IsSearching;
     }
 }

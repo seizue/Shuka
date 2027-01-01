@@ -36,9 +36,13 @@ internal sealed class DiscoverSearchController
     private readonly ObservableCollectionEx<SearchDisplayItem> _displayedItems = new();
     private readonly List<(NovelEntry Novel, IBrowsableAdapter Source)> _loadedMirrorPairs = new();
     private readonly List<SearchFailedSourceItem> _currentFailedItems = new();
+    private readonly List<SearchPendingSourceItem> _pendingSourceItems = new();
+    private readonly Dictionary<IBrowsableAdapter, SearchPendingSourceItem> _pendingItemsBySource = new();
     private readonly List<SearchJjwxcCardItem> _jjwxcCardItems = new();
+    private SearchPendingHeaderItem? _pendingHeaderItem;
     private SearchJjwxcHintItem? _jjwxcHintItem;
     private SearchLoadMoreItem? _activeLoadMoreItem;
+    private long _activeSearchId;
     private int _currentColumns = 3;
     private double _lastRenderedWidth;
     private int _jjwxcPage = 1;
@@ -96,15 +100,23 @@ internal sealed class DiscoverSearchController
         if (newColumns != _currentColumns || widthShifted)
         {
             _currentColumns = newColumns;
-            if (!_isShowingJjwxcResults && _loadedMirrorPairs.Count > 0)
+            if (!_isShowingJjwxcResults && (_loadedMirrorPairs.Count > 0 || _pendingSourceItems.Count > 0))
                 RebuildSourceSearchDisplayItems();
         }
     }
 
-    public void CancelPendingSearch() => _searchCts?.Cancel();
+    public void CancelPendingSearch()
+    {
+        _activeSearchId++;
+        _searchCts?.Cancel();
+    }
 
     public void ShowSourceList()
     {
+        _activeSearchId++;
+        _pendingHeaderItem = null;
+        _pendingSourceItems.Clear();
+        _pendingItemsBySource.Clear();
         _isShowingJjwxcResults = false;
         _cameFromJjwxcResults = false;
         _page.UiJjwxcBackBanner.IsVisible = false;
@@ -155,7 +167,11 @@ internal sealed class DiscoverSearchController
 
     public void ReturnToJjwxcResults()
     {
+        _activeSearchId++;
         _searchCts?.Cancel();
+        _pendingHeaderItem = null;
+        _pendingSourceItems.Clear();
+        _pendingItemsBySource.Clear();
         _cameFromJjwxcResults = false;
         _page.UiJjwxcBackBanner.IsVisible = false;
 
@@ -256,6 +272,8 @@ internal sealed class DiscoverSearchController
         bool cameFromJjwxc,
         DiscoverSearchScope? scopeOverride = null)
     {
+        long searchId = ++_activeSearchId;
+
         try
         {
             if (string.IsNullOrWhiteSpace(query)) return;
@@ -276,19 +294,14 @@ internal sealed class DiscoverSearchController
                 _hasMore = false;
                 _loadedMirrorPairs.Clear();
                 _currentFailedItems.Clear();
+                _pendingHeaderItem = null;
+                _pendingSourceItems.Clear();
+                _pendingItemsBySource.Clear();
                 _activeLoadMoreItem = null;
                 _displayedItems.Reset(Array.Empty<SearchDisplayItem>());
                 _progressTrackers.Clear();
                 _page.UiSearchProgressList.Children.Clear();
                 _page.UiJjwxcBackBanner.IsVisible = false;
-
-                _page.UiDiscoverSourceScrollView.IsVisible = false;
-                _page.UiSearchResultsView.IsVisible = false;
-                _page.UiSearchProgressScrollView.IsVisible = true;
-                _page.UiSearchProgressSpinner.IsRunning = true;
-                _page.UiSearchProgressHeader.Text = cameFromJjwxc
-                    ? $"Searching sources for \"{query}\"..."
-                    : "Searching sources...";
             }
 
             var sourcesToSearch = ResolveSourcesToSearch(effectiveScope, excludeJjwxc: cameFromJjwxc);
@@ -296,6 +309,10 @@ internal sealed class DiscoverSearchController
             {
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
+                    if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
+                    _page.UiDiscoverSourceScrollView.IsVisible = false;
+                    _page.UiSearchResultsView.IsVisible = false;
+                    _page.UiSearchProgressScrollView.IsVisible = true;
                     _page.UiSearchProgressSpinner.IsRunning = false;
                     _page.UiSearchProgressHeader.Text = "No sources to search";
                     var emptyLabel = new Label
@@ -313,12 +330,6 @@ internal sealed class DiscoverSearchController
                 return;
             }
 
-            if (!isLoadMore)
-            {
-                foreach (var source in sourcesToSearch)
-                    _page.UiSearchProgressList.Children.Add(BuildProgressRow(source));
-            }
-
             string? cacheKeySources = effectiveScope == DiscoverSearchScope.SelectedSource
                 ? string.Join("|", sourcesToSearch.Select(s => s.SiteName).OrderBy(n => n, StringComparer.OrdinalIgnoreCase))
                 : null;
@@ -331,24 +342,166 @@ internal sealed class DiscoverSearchController
             List<SourceSearchResult> results;
             List<(NovelEntry Novel, IBrowsableAdapter Source)> merged;
             bool cacheHit = false;
+            bool isSingleSelectedSource = effectiveScope == DiscoverSearchScope.SelectedSource && sourcesToSearch.Count == 1;
+            bool useStreaming = !isLoadMore && sourcesToSearch.Count > 1;
 
             if (_searchService.TryGetCached(cacheKey, out var cached) && cached != null)
             {
                 results = cached.SourceResults;
                 merged = cached.MergedResults;
                 cacheHit = true;
-
-                foreach (var r in results)
+            }
+            else if (useStreaming)
+            {
+                // Show results view immediately with all sources queued/searching at the bottom;
+                // as each source returns novels, merge & render them at the top without waiting for slower sources.
+                _pendingHeaderItem = new SearchPendingHeaderItem(sourcesToSearch.Count, sourcesToSearch.Count);
+                foreach (var source in sourcesToSearch)
                 {
-                    UpdateProgress(
-                        r.Source,
-                        r.IsSuccess ? $"{GlobalSearchService.FormatCount(r.Results.Novels.Count)} (Cached)" : "Failed (Cached)",
-                        false,
-                        r.IsSuccess);
+                    var pendingItem = new SearchPendingSourceItem(
+                        source,
+                        source.RequiresCfBypass ? "Queued" : "Searching...",
+                        isSearching: !source.RequiresCfBypass);
+                    _pendingSourceItems.Add(pendingItem);
+                    _pendingItemsBySource[source] = pendingItem;
                 }
+
+                var initialItems = new List<SearchDisplayItem>(_pendingSourceItems.Count + 1) { _pendingHeaderItem };
+                initialItems.AddRange(_pendingSourceItems);
+                _displayedItems.Reset(initialItems);
+
+                _page.UiDiscoverSourceScrollView.IsVisible = false;
+                _page.UiSearchProgressScrollView.IsVisible = false;
+                _page.UiSearchProgressSpinner.IsRunning = false;
+                _page.UiSearchResultsView.IsVisible = true;
+                _page.UiSearchResultsLabel.Text = $"Searching 0/{sourcesToSearch.Count} sources...";
+
+                if (cameFromJjwxc && _jjwxcNovels.Count > 0)
+                {
+                    _page.UiJjwxcBackBannerLabel.Text =
+                        $"Back to JJWXC 主攻 results ({_jjwxcNovels.Count})";
+                    _page.UiJjwxcBackBanner.IsVisible = true;
+                }
+                else
+                {
+                    _page.UiJjwxcBackBanner.IsVisible = false;
+                }
+
+                var completedResults = new List<SourceSearchResult>(sourcesToSearch.Count);
+                bool hasShownFirstNovels = false;
+                bool refreshScheduled = false;
+                bool novelsDirty = false;
+
+                void ApplyStreamingNovelRows()
+                {
+                    var partialMerged = GlobalSearchService.MergeAndRankResults(completedResults, query);
+                    _loadedMirrorPairs.Clear();
+                    _loadedMirrorPairs.AddRange(partialMerged);
+                    SyncNovelRowsInDisplayItems();
+
+                    if (_pendingSourceItems.Count > 0)
+                    {
+                        _page.UiSearchResultsLabel.Text =
+                            $"Searching {completedResults.Count}/{sourcesToSearch.Count} sources · Found {GlobalSearchService.FormatCount(_loadedMirrorPairs.Count)}";
+                    }
+                }
+
+                void OnStreamingProgress(IBrowsableAdapter source, string status, bool isSearching, bool isSuccess)
+                {
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
+                        if (_pendingItemsBySource.TryGetValue(source, out var pending))
+                        {
+                            pending.Status = status;
+                            pending.IsSearching = isSearching;
+                        }
+                    });
+                }
+
+                void OnStreamingSourceCompleted(SourceSearchResult sr)
+                {
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
+
+                        completedResults.Add(sr);
+                        if (_pendingItemsBySource.TryGetValue(sr.Source, out var pending))
+                        {
+                            _pendingItemsBySource.Remove(sr.Source);
+                            _pendingSourceItems.Remove(pending);
+                            _displayedItems.Remove(pending);
+                        }
+
+                        if (_pendingHeaderItem != null)
+                            _pendingHeaderItem.RemainingCount = _pendingSourceItems.Count;
+
+                        if (!sr.IsSuccess)
+                        {
+                            var failedItem = new SearchFailedSourceItem(sr.Source, sr.ErrorMessage, query);
+                            _currentFailedItems.Add(failedItem);
+                            _displayedItems.Add(failedItem);
+                        }
+
+                        bool gotNovels = sr.IsSuccess && sr.Results.Novels.Count > 0;
+                        if (gotNovels)
+                            novelsDirty = true;
+
+                        if (_pendingSourceItems.Count > 0)
+                        {
+                            int foundCount = completedResults
+                                .Where(r => r.IsSuccess)
+                                .Sum(r => r.Results.Novels.Count);
+                            _page.UiSearchResultsLabel.Text =
+                                $"Searching {completedResults.Count}/{sourcesToSearch.Count} sources · Found {GlobalSearchService.FormatCount(foundCount)}";
+                        }
+
+                        if (gotNovels && !hasShownFirstNovels)
+                        {
+                            hasShownFirstNovels = true;
+                            novelsDirty = false;
+                            ApplyStreamingNovelRows();
+                        }
+                        else if (novelsDirty && !refreshScheduled)
+                        {
+                            refreshScheduled = true;
+                            ScheduleStreamingFlush(
+                                searchId,
+                                ct,
+                                shouldFlush: () =>
+                                {
+                                    refreshScheduled = false;
+                                    return novelsDirty;
+                                },
+                                flushAction: () =>
+                                {
+                                    novelsDirty = false;
+                                    ApplyStreamingNovelRows();
+                                });
+                        }
+                    });
+                }
+
+                results = await _searchService.ExecuteSearchAsync(
+                    sourcesToSearch, query, _currentPage, OnStreamingProgress, ct, OnStreamingSourceCompleted);
+                merged = new List<(NovelEntry, IBrowsableAdapter)>();
             }
             else
             {
+                if (!isLoadMore)
+                {
+                    foreach (var source in sourcesToSearch)
+                        _page.UiSearchProgressList.Children.Add(BuildProgressRow(source));
+
+                    _page.UiDiscoverSourceScrollView.IsVisible = false;
+                    _page.UiSearchResultsView.IsVisible = false;
+                    _page.UiSearchProgressScrollView.IsVisible = true;
+                    _page.UiSearchProgressSpinner.IsRunning = true;
+                    _page.UiSearchProgressHeader.Text = cameFromJjwxc
+                        ? $"Searching sources for \"{query}\"..."
+                        : "Searching sources...";
+                }
+
                 results = await _searchService.ExecuteSearchAsync(
                     sourcesToSearch, query, _currentPage, UpdateProgress, ct);
                 merged = new List<(NovelEntry, IBrowsableAdapter)>();
@@ -356,8 +509,6 @@ internal sealed class DiscoverSearchController
 
             var successful = results.Where(r => r.IsSuccess).ToList();
             var failed = results.Where(r => !r.IsSuccess).ToList();
-
-            bool isSingleSelectedSource = effectiveScope == DiscoverSearchScope.SelectedSource && sourcesToSearch.Count == 1;
 
             if (!cacheHit)
             {
@@ -387,7 +538,7 @@ internal sealed class DiscoverSearchController
 
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
 
                 if (!isLoadMore)
                 {
@@ -413,16 +564,56 @@ internal sealed class DiscoverSearchController
                 }
 
                 _loadedMirrorPairs.AddRange(merged);
-                _currentFailedItems.Clear();
-                foreach (var fail in failed)
-                    _currentFailedItems.Add(new SearchFailedSourceItem(fail.Source, fail.ErrorMessage, query));
-
                 _activeLoadMoreItem = _hasMore ? new SearchLoadMoreItem("Load more", isJjwxc: false) : null;
 
-                if (isLoadMore)
-                    AppendSourceSearchDisplayItems(merged);
+                if (useStreaming && !cacheHit)
+                {
+                    // Finish streaming cleanly in-place without resetting the already-rendered novel rows.
+                    _pendingSourceItems.Clear();
+                    _pendingItemsBySource.Clear();
+                    if (_pendingHeaderItem != null)
+                    {
+                        _displayedItems.Remove(_pendingHeaderItem);
+                        _pendingHeaderItem = null;
+                    }
+                    for (int i = _displayedItems.Count - 1; i >= 0; i--)
+                    {
+                        if (_displayedItems[i] is SearchPendingSourceItem)
+                            _displayedItems.RemoveAt(i);
+                    }
+
+                    SyncNovelRowsInDisplayItems();
+
+                    if (_currentFailedItems.Count != failed.Count)
+                    {
+                        _currentFailedItems.Clear();
+                        for (int i = _displayedItems.Count - 1; i >= 0; i--)
+                        {
+                            if (_displayedItems[i] is SearchFailedSourceItem)
+                                _displayedItems.RemoveAt(i);
+                        }
+                        foreach (var fail in failed)
+                        {
+                            var failedItem = new SearchFailedSourceItem(fail.Source, fail.ErrorMessage, query);
+                            _currentFailedItems.Add(failedItem);
+                            _displayedItems.Add(failedItem);
+                        }
+                    }
+
+                    if (_activeLoadMoreItem != null)
+                        _displayedItems.Add(_activeLoadMoreItem);
+                }
                 else
-                    RebuildSourceSearchDisplayItems();
+                {
+                    _currentFailedItems.Clear();
+                    foreach (var fail in failed)
+                        _currentFailedItems.Add(new SearchFailedSourceItem(fail.Source, fail.ErrorMessage, query));
+
+                    if (isLoadMore)
+                        AppendSourceSearchDisplayItems(merged);
+                    else
+                        RebuildSourceSearchDisplayItems();
+                }
 
                 if (cameFromJjwxc && _jjwxcNovels.Count > 0)
                 {
@@ -449,6 +640,7 @@ internal sealed class DiscoverSearchController
             System.Diagnostics.Debug.WriteLine($"[DiscoverSearchController] Search error: {ex}");
             MainThread.BeginInvokeOnMainThread(async () =>
             {
+                if (searchId != _activeSearchId) return;
                 _page.UiSearchProgressSpinner.IsRunning = false;
                 _page.UiSearchProgressHeader.Text = "Search failed";
                 await _page.DisplayAlertAsync("Search Error", $"An error occurred during search:\n{ex.Message}", "OK");
@@ -456,8 +648,28 @@ internal sealed class DiscoverSearchController
         }
     }
 
+    private async void ScheduleStreamingFlush(
+        long searchId,
+        CancellationToken ct,
+        Func<bool> shouldFlush,
+        Action flushAction)
+    {
+        try
+        {
+            await Task.Delay(120, ct);
+            if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
+            if (shouldFlush())
+                flushAction();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
     private async Task RunJjwxcZhugongSearchAsync(string query, bool isLoadMore = false)
     {
+        long searchId = ++_activeSearchId;
+
         try
         {
             if (string.IsNullOrWhiteSpace(query)) return;
@@ -467,6 +679,9 @@ internal sealed class DiscoverSearchController
             _searchCts = new CancellationTokenSource();
             var ct = _searchCts.Token;
 
+            _pendingHeaderItem = null;
+            _pendingSourceItems.Clear();
+            _pendingItemsBySource.Clear();
             _cameFromJjwxcResults = false;
             _page.UiJjwxcBackBanner.IsVisible = false;
 
@@ -499,7 +714,7 @@ internal sealed class DiscoverSearchController
 
             MainThread.BeginInvokeOnMainThread(() =>
             {
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || searchId != _activeSearchId) return;
 
                 if (!isLoadMore)
                     _jjwxcNovels.Clear();
@@ -517,6 +732,7 @@ internal sealed class DiscoverSearchController
             System.Diagnostics.Debug.WriteLine($"[DiscoverSearchController] JJWXC search error: {ex}");
             MainThread.BeginInvokeOnMainThread(async () =>
             {
+                if (searchId != _activeSearchId) return;
                 _page.UiSearchProgressSpinner.IsRunning = false;
                 _page.UiSearchProgressHeader.Text = "JJWXC search failed";
                 await _page.DisplayAlertAsync("JJWXC Search Error", $"Could not search JJWXC 主攻:\n{ex.Message}", "OK");
@@ -763,12 +979,7 @@ internal sealed class DiscoverSearchController
 
                 var retryPairs = result.Results.Novels.Select(n => (n, failedItem.Source)).ToList();
                 _loadedMirrorPairs.AddRange(retryPairs);
-
-                int cols = ComputeSearchGridColumns();
-                double cardWidth = ComputeSearchCardWidth(cols);
-                var retryRows = BuildSearchResultRows(retryPairs, cols, cardWidth);
-                for (int i = 0; i < retryRows.Count; i++)
-                    _displayedItems.Insert(idx + i, retryRows[i]);
+                SyncNovelRowsInDisplayItems();
             }
             else
             {
@@ -835,13 +1046,50 @@ internal sealed class DiscoverSearchController
         double cardWidth = ComputeSearchCardWidth(cols);
 
         var rows = BuildSearchResultRows(_loadedMirrorPairs, cols, cardWidth);
-        var allItems = new List<SearchDisplayItem>(rows.Count + _currentFailedItems.Count + (_activeLoadMoreItem != null ? 1 : 0));
+        int pendingCount = _pendingSourceItems.Count > 0
+            ? _pendingSourceItems.Count + (_pendingHeaderItem != null ? 1 : 0)
+            : 0;
+        var allItems = new List<SearchDisplayItem>(
+            rows.Count + pendingCount + _currentFailedItems.Count + (_activeLoadMoreItem != null ? 1 : 0));
         allItems.AddRange(rows);
+        if (_pendingSourceItems.Count > 0)
+        {
+            if (_pendingHeaderItem != null)
+                allItems.Add(_pendingHeaderItem);
+            allItems.AddRange(_pendingSourceItems);
+        }
         allItems.AddRange(_currentFailedItems);
         if (_activeLoadMoreItem != null)
             allItems.Add(_activeLoadMoreItem);
 
         _displayedItems.Reset(allItems);
+    }
+
+    private void SyncNovelRowsInDisplayItems()
+    {
+        int cols = ComputeSearchGridColumns();
+        _currentColumns = cols;
+        double cardWidth = ComputeSearchCardWidth(cols);
+
+        var newRows = BuildSearchResultRows(_loadedMirrorPairs, cols, cardWidth);
+
+        int currentRowCount = 0;
+        while (currentRowCount < _displayedItems.Count && _displayedItems[currentRowCount] is SearchResultRowItem)
+            currentRowCount++;
+
+        int common = Math.Min(currentRowCount, newRows.Count);
+        for (int i = 0; i < common; i++)
+        {
+            if (_displayedItems[i] is SearchResultRowItem existing && existing.HasSameCards(newRows[i]))
+                continue;
+            _displayedItems[i] = newRows[i];
+        }
+
+        for (int i = common; i < newRows.Count; i++)
+            _displayedItems.Insert(i, newRows[i]);
+
+        for (int i = currentRowCount - 1; i >= newRows.Count; i--)
+            _displayedItems.RemoveAt(i);
     }
 
     private void AppendSourceSearchDisplayItems(List<(NovelEntry Novel, IBrowsableAdapter Source)> newlyAdded)
