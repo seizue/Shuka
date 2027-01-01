@@ -1649,7 +1649,7 @@ public partial class SettingsPage : ContentPage
                     .ToList();
                 foreach (var item in toAdd)
                 {
-                    item.Cts = new CancellationTokenSource();
+                    item.ResetCts();
                     if (item.Status is DownloadStatus.Downloading or DownloadStatus.Resuming
                         or DownloadStatus.Pending or DownloadStatus.WaitingForCF)
                     {

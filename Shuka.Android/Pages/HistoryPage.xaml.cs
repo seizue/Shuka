@@ -127,6 +127,7 @@ public partial class HistoryPage : ContentPage
         _isVisible = false;
         TabTransition.PrepareForTabLeave(myTabIndex: 2, RootGrid);
         HistoryService.Instance.Entries.CollectionChanged -= OnCollectionChanged;
+        CancelAndDisposeSearchDebounce();
 
         if (_isRemoveSheetOpen || _removeSheetTcs != null)
         {
@@ -1219,15 +1220,24 @@ public partial class HistoryPage : ContentPage
 
     // ── Search ────────────────────────────────────────────────────────────────
 
+    private void CancelAndDisposeSearchDebounce()
+    {
+        var prev = Interlocked.Exchange(ref _searchDebounceTokenSource, null);
+        if (prev == null) return;
+        try { prev.Cancel(); } catch { }
+        try { prev.Dispose(); } catch { }
+    }
+
     private async void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         _searchQuery = e.NewTextValue?.Trim() ?? "";
         ClearSearchBtn.IsVisible = !string.IsNullOrEmpty(_searchQuery);
 
         // Cancel any pending search
-        _searchDebounceTokenSource?.Cancel();
-        _searchDebounceTokenSource = new CancellationTokenSource();
-        var token = _searchDebounceTokenSource.Token;
+        CancelAndDisposeSearchDebounce();
+        var cts = new CancellationTokenSource();
+        _searchDebounceTokenSource = cts;
+        var token = cts.Token;
 
         try
         {
@@ -1244,6 +1254,13 @@ public partial class HistoryPage : ContentPage
         {
             // Search was cancelled, ignore
         }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _searchDebounceTokenSource, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
+        }
     }
 
     private async void OnClearSearchTapped(object sender, TappedEventArgs e)
@@ -1253,7 +1270,7 @@ public partial class HistoryPage : ContentPage
         ClearSearchBtn.IsVisible = false;
 
         // Cancel any pending search
-        _searchDebounceTokenSource?.Cancel();
+        CancelAndDisposeSearchDebounce();
 
         ShowLoadingSkeleton();
         await LoadInitialBatch();
@@ -1304,9 +1321,20 @@ public partial class HistoryPage : ContentPage
         int maxPoolPerType,
         int prewarmPoolCount = 0)
     {
+#if ANDROID
+        AndroidX.RecyclerView.Widget.RecyclerView? attachedRv = null;
+        EventHandler<AndroidX.RecyclerView.Widget.RecyclerView.ChildViewAttachedToWindowEventArgs>? attachedHandler = null;
+#endif
         collectionView.HandlerChanged += (_, _) =>
         {
 #if ANDROID
+            if (attachedRv != null && attachedHandler != null)
+            {
+                attachedRv.ChildViewAttachedToWindow -= attachedHandler;
+                attachedRv = null;
+                attachedHandler = null;
+            }
+
             if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
             {
                 rv.SetItemAnimator(null);
@@ -1316,7 +1344,8 @@ public partial class HistoryPage : ContentPage
                 var configuredTypes = new HashSet<int>();
                 var prewarmedTypes = new HashSet<int>();
                 var pool = rv.GetRecycledViewPool();
-                rv.ChildViewAttachedToWindow += (_, args) =>
+                attachedRv = rv;
+                attachedHandler = (_, args) =>
                 {
                     if (pool == null) return;
                     var vh = rv.GetChildViewHolder(args.View);
@@ -1329,6 +1358,7 @@ public partial class HistoryPage : ContentPage
                     if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
                         _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
                 };
+                rv.ChildViewAttachedToWindow += attachedHandler;
             }
 #endif
         };

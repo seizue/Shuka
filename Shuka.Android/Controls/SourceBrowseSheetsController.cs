@@ -153,12 +153,35 @@ internal sealed class SourceBrowseSheetsController
         }
     }
 
+    public void Cleanup()
+    {
+        var translateCts = Interlocked.Exchange(ref _translateCts, null);
+        if (translateCts != null)
+        {
+            try { translateCts.Cancel(); } catch { }
+            try { translateCts.Dispose(); } catch { }
+        }
+
+        var toastCts = Interlocked.Exchange(ref _toastCts, null);
+        if (toastCts != null)
+        {
+            try { toastCts.Cancel(); } catch { }
+            try { toastCts.Dispose(); } catch { }
+        }
+
+        _activeDetailNovel = null;
+    }
+
     // ── Toast ────────────────────────────────────────────────────────────────
 
     public async Task ShowActionToastAsync(string message, int displayMs = 2500)
     {
-        _toastCts?.Cancel();
-        _toastCts?.Dispose();
+        var prevToast = Interlocked.Exchange(ref _toastCts, null);
+        if (prevToast != null)
+        {
+            try { prevToast.Cancel(); } catch { }
+            try { prevToast.Dispose(); } catch { }
+        }
         var cts = new CancellationTokenSource();
         _toastCts = cts;
 
@@ -182,6 +205,13 @@ internal sealed class SourceBrowseSheetsController
             _page.UiImageActionToast.IsVisible = false;
         }
         catch (OperationCanceledException) { }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _toastCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
+        }
     }
 
     // ── Novel Detail Sheet ───────────────────────────────────────────────────
@@ -305,10 +335,15 @@ internal sealed class SourceBrowseSheetsController
             return;
         }
 
-        _translateCts?.Cancel();
-        _translateCts?.Dispose();
-        _translateCts = new CancellationTokenSource();
-        var ct = _translateCts.Token;
+        var prevTranslate = Interlocked.Exchange(ref _translateCts, null);
+        if (prevTranslate != null)
+        {
+            try { prevTranslate.Cancel(); } catch { }
+            try { prevTranslate.Dispose(); } catch { }
+        }
+        var cts = new CancellationTokenSource();
+        _translateCts = cts;
+        var ct = cts.Token;
 
         _page.UiTranslateSpinner.IsRunning = true;
         _page.UiTranslateSpinner.IsVisible = true;
@@ -371,6 +406,10 @@ internal sealed class SourceBrowseSheetsController
         {
             _page.UiTranslateSpinner.IsRunning = false;
             _page.UiTranslateSpinner.IsVisible = false;
+            if (Interlocked.CompareExchange(ref _translateCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
         }
     }
 

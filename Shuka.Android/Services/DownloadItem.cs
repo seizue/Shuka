@@ -225,8 +225,45 @@ public class DownloadItem : INotifyPropertyChanged
         _                        => "\uE8B6"  // schedule (Pending)
     };
 
+    private CancellationTokenSource _cts = new();
+
     [JsonIgnore]
-    public CancellationTokenSource Cts { get; set; } = new();
+    public CancellationTokenSource Cts
+    {
+        get => Volatile.Read(ref _cts);
+        set
+        {
+            var next = value ?? new CancellationTokenSource();
+            var prev = Interlocked.Exchange(ref _cts, next);
+            if (prev != null && !ReferenceEquals(prev, next))
+            {
+                try { prev.Cancel(); } catch { }
+                try { prev.Dispose(); } catch { }
+            }
+        }
+    }
+
+    public CancellationTokenSource ResetCts()
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _cts, next);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+        return next;
+    }
+
+    public void CancelAndDisposeCts()
+    {
+        var prev = Interlocked.Exchange(ref _cts, new CancellationTokenSource());
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+    }
 
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void OnPropertyChanged([System.Runtime.CompilerServices.CallerMemberName] string? name = null)

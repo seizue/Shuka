@@ -693,4 +693,56 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("Interlocked.CompareExchange(ref _coverCts, null, cts) == cts", searchCells);
         Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", searchCells);
     }
+
+    [Fact]
+    public void ShukaAndroid_cleans_up_page_card_service_and_platform_resources_to_prevent_leaks()
+    {
+        string downloadCard   = Read("Shuka.Android/Pages/DownloadCard.cs");
+        string bookmarkCard   = Read("Shuka.Android/Pages/BookmarkCard.cs");
+        string historyCard    = Read("Shuka.Android/Pages/HistoryCard.cs");
+        string bookmarksPage  = Read("Shuka.Android/Pages/BookmarksPage.xaml.cs");
+        string historyPage    = Read("Shuka.Android/Pages/HistoryPage.xaml.cs");
+        string sourceBrowse   = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string browseSheets   = Read("Shuka.Android/Controls/SourceBrowseSheetsController.cs");
+        string webBrowse      = Read("Shuka.Android/Pages/WebBrowsePage.xaml.cs");
+        string webBrowserView = Read("Shuka.Android/Controls/WebBrowserView.xaml.cs");
+        string mainPage       = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string downloadItem   = Read("Shuka.Android/Services/DownloadItem.cs");
+        string downloadMgr    = Read("Shuka.Android/Services/DownloadManager.cs");
+        string jobService     = Read("Shuka.Android/Platforms/Android/AutoBackupJobService.cs");
+        string backdropView   = Read("Shuka.Android/Platforms/Android/TabBarBackdropView.cs");
+        string mainActivity   = Read("Shuka.Android/Platforms/Android/MainActivity.cs");
+
+        // Cards detach PropertyChanged and cover loads on Handler disconnect.
+        Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", downloadCard);
+        Assert.Contains("_item.PropertyChanged -= OnItemPropertyChanged", downloadCard);
+        Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", bookmarkCard);
+        Assert.Contains("_entry.PropertyChanged -= OnEntryPropertyChanged", bookmarkCard);
+        Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", historyCard);
+        Assert.Contains("_display.PropertyChanged -= OnDisplayPropertyChanged", historyCard);
+
+        // CollectionView RecyclerView handlers unsubscribe previous listener; search debounce CTS disposed.
+        Assert.Contains("attachedRv.ChildViewAttachedToWindow -= attachedHandler", bookmarksPage);
+        Assert.Contains("CancelAndDisposeSearchDebounce()", bookmarksPage);
+        Assert.Contains("attachedRv.ChildViewAttachedToWindow -= attachedHandler", historyPage);
+        Assert.Contains("CancelAndDisposeSearchDebounce()", historyPage);
+
+        // SourceBrowsePage disposes DiscoverService, sheet CTSs, and card listeners on pop/disconnect.
+        Assert.Contains("_service.Dispose()", sourceBrowse);
+        Assert.Contains("_sheets.Cleanup()", sourceBrowse);
+        Assert.Contains("attachedRv.ChildViewAttachedToWindow -= attachedHandler", sourceBrowse);
+        Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", sourceBrowse);
+        Assert.Contains("public void Cleanup()", browseSheets);
+
+        // WebBrowsePage, WebBrowserView, MainPage, DownloadItem/Manager, JobService, and MainActivity clean up CTS & refs.
+        Assert.Contains("Interlocked.CompareExchange(ref _bookInfoCts, null, cts) == cts", webBrowse);
+        Assert.Contains("_lifecycleCts", webBrowserView);
+        Assert.Contains("Interlocked.CompareExchange(ref _discoverQueuedCts, null, cts) == cts", mainPage);
+        Assert.Contains("ResetCts()", downloadItem);
+        Assert.Contains("CancelAndDisposeCts()", downloadItem);
+        Assert.Contains("cookieRefreshCts.Dispose()", downloadMgr);
+        Assert.Contains("Interlocked.CompareExchange(ref _cts, null, cts) == cts", jobService);
+        Assert.Contains("_sources = []", backdropView);
+        Assert.Contains("_folderPickerTcs?.TrySetResult(null)", mainActivity);
+    }
 }

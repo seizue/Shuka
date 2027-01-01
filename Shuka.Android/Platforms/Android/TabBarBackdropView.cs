@@ -68,6 +68,7 @@ internal sealed class TabBarBackdropView : global::Android.Views.View
         _node = null;
         _blurEffect?.Dispose();
         _blurEffect = null;
+        _sources = [];
         base.OnDetachedFromWindow();
     }
 

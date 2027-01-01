@@ -24,6 +24,7 @@ public partial class WebBrowserView : ContentView
     private bool _isNavigatingBack;
     private int _backSkipCount;
     private bool _webViewCleanedUp;
+    private CancellationTokenSource? _lifecycleCts;
 
     private DateTime _lastNavBarUpdate = DateTime.MinValue;
     private string? _pendingNavBarUpdateUrl;
@@ -126,29 +127,45 @@ public partial class WebBrowserView : ContentView
 
         SiteWebView.HandlerChanged += OnWebViewHandlerChanged;
 
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(50);
-            await MainThread.InvokeOnMainThreadAsync(() => Navigate(startUrl));
-        });
+        _lifecycleCts?.Cancel();
+        _lifecycleCts?.Dispose();
+        _lifecycleCts = new CancellationTokenSource();
+        var lifeCt = _lifecycleCts.Token;
 
         _ = Task.Run(async () =>
         {
-            await Task.Delay(15000);
-            await MainThread.InvokeOnMainThreadAsync(() =>
+            try
             {
-                if (InitialLoadingOverlay?.IsVisible == true)
+                await Task.Delay(50, lifeCt);
+                if (!lifeCt.IsCancellationRequested)
+                    await MainThread.InvokeOnMainThreadAsync(() => Navigate(startUrl));
+            }
+            catch (OperationCanceledException) { }
+        }, lifeCt);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(15000, lifeCt);
+                if (lifeCt.IsCancellationRequested) return;
+                await MainThread.InvokeOnMainThreadAsync(() =>
                 {
-                    InitialLoadingOverlay.IsVisible = false;
-                    InitialLoadingSpinner.IsRunning = false;
-                }
-                if (UrlLoadingIndicator?.IsVisible == true)
-                {
-                    UrlLoadingIndicator.IsVisible = false;
-                    UrlLoadingIndicator.IsRunning = false;
-                }
-            });
-        });
+                    if (_webViewCleanedUp) return;
+                    if (InitialLoadingOverlay?.IsVisible == true)
+                    {
+                        InitialLoadingOverlay.IsVisible = false;
+                        InitialLoadingSpinner.IsRunning = false;
+                    }
+                    if (UrlLoadingIndicator?.IsVisible == true)
+                    {
+                        UrlLoadingIndicator.IsVisible = false;
+                        UrlLoadingIndicator.IsRunning = false;
+                    }
+                });
+            }
+            catch (OperationCanceledException) { }
+        }, lifeCt);
     }
 
     public bool HandleBackButtonPressed()
@@ -244,6 +261,14 @@ public partial class WebBrowserView : ContentView
         if (_webViewCleanedUp)
             return;
         _webViewCleanedUp = true;
+        _isLoading = false;
+
+        var lifeCts = Interlocked.Exchange(ref _lifecycleCts, null);
+        if (lifeCts != null)
+        {
+            try { lifeCts.Cancel(); } catch { }
+            try { lifeCts.Dispose(); } catch { }
+        }
 
         try
         {
@@ -631,9 +656,10 @@ public partial class WebBrowserView : ContentView
     private async Task AnimateLoadingBarAsync()
     {
         await LoadingBar.ProgressTo(0.85, 1200, Easing.CubicOut);
-        while (_isLoading)
+        while (_isLoading && !_webViewCleanedUp)
             await Task.Delay(200);
-        await LoadingBar.ProgressTo(1.0, 200, Easing.Linear);
+        if (!_webViewCleanedUp)
+            await LoadingBar.ProgressTo(1.0, 200, Easing.Linear);
     }
 
     // ── Top bar handlers ─────────────────────────────────────────────────────

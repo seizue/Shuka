@@ -182,6 +182,8 @@ public partial class BookmarksPage : ContentPage
         bool isPopped = Navigation == null || !Navigation.NavigationStack.Contains(this);
         if (!isPopped) return;
 
+        CancelAndDisposeSearchDebounce();
+
         var previousPage = navStack?.LastOrDefault(p => p != this);
         if (previousPage == null ||
             (previousPage is not AboutPage &&
@@ -392,14 +394,23 @@ public partial class BookmarksPage : ContentPage
 
     // ── Search ────────────────────────────────────────────────────────────────
 
+    private void CancelAndDisposeSearchDebounce()
+    {
+        var prev = Interlocked.Exchange(ref _searchDebounceCts, null);
+        if (prev == null) return;
+        try { prev.Cancel(); } catch { }
+        try { prev.Dispose(); } catch { }
+    }
+
     private async void OnSearchTextChanged(object sender, TextChangedEventArgs e)
     {
         _searchQuery = e.NewTextValue?.Trim() ?? "";
         SearchClearBtn.IsVisible = !string.IsNullOrEmpty(_searchQuery);
 
-        _searchDebounceCts?.Cancel();
-        _searchDebounceCts = new CancellationTokenSource();
-        var token = _searchDebounceCts.Token;
+        CancelAndDisposeSearchDebounce();
+        var cts = new CancellationTokenSource();
+        _searchDebounceCts = cts;
+        var token = cts.Token;
 
         try
         {
@@ -411,11 +422,18 @@ public partial class BookmarksPage : ContentPage
         {
             // Superseded by newer keystroke
         }
+        finally
+        {
+            if (Interlocked.CompareExchange(ref _searchDebounceCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
+        }
     }
 
     private void OnSearchClearTapped(object sender, TappedEventArgs e)
     {
-        _searchDebounceCts?.Cancel();
+        CancelAndDisposeSearchDebounce();
         SearchEntry.Text = "";
         _searchQuery = "";
         SearchClearBtn.IsVisible = false;
@@ -823,9 +841,20 @@ public partial class BookmarksPage : ContentPage
         int maxPoolPerType,
         int prewarmPoolCount = 0)
     {
+#if ANDROID
+        AndroidX.RecyclerView.Widget.RecyclerView? attachedRv = null;
+        EventHandler<AndroidX.RecyclerView.Widget.RecyclerView.ChildViewAttachedToWindowEventArgs>? attachedHandler = null;
+#endif
         collectionView.HandlerChanged += (_, _) =>
         {
 #if ANDROID
+            if (attachedRv != null && attachedHandler != null)
+            {
+                attachedRv.ChildViewAttachedToWindow -= attachedHandler;
+                attachedRv = null;
+                attachedHandler = null;
+            }
+
             if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
             {
                 rv.SetItemAnimator(null);
@@ -835,7 +864,8 @@ public partial class BookmarksPage : ContentPage
                 var configuredTypes = new HashSet<int>();
                 var prewarmedTypes = new HashSet<int>();
                 var pool = rv.GetRecycledViewPool();
-                rv.ChildViewAttachedToWindow += (_, args) =>
+                attachedRv = rv;
+                attachedHandler = (_, args) =>
                 {
                     if (pool == null) return;
                     var vh = rv.GetChildViewHolder(args.View);
@@ -848,6 +878,7 @@ public partial class BookmarksPage : ContentPage
                     if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
                         _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
                 };
+                rv.ChildViewAttachedToWindow += attachedHandler;
             }
 #endif
         };

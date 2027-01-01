@@ -22,9 +22,14 @@ public class AutoBackupJobService : JobService
 
     public override bool OnStartJob(JobParameters? @params)
     {
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
+        var cts = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _cts, cts);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
+        var token = cts.Token;
 
         _ = Task.Run(async () =>
         {
@@ -54,6 +59,11 @@ public class AutoBackupJobService : JobService
                 if (BackupService.IsAutoBackupEnabled)
                     SyncSchedule();
 
+                if (Interlocked.CompareExchange(ref _cts, null, cts) == cts)
+                {
+                    try { cts.Dispose(); } catch { }
+                }
+
                 JobFinished(@params, needsReschedule);
             }
         }, token);
@@ -63,7 +73,12 @@ public class AutoBackupJobService : JobService
 
     public override bool OnStopJob(JobParameters? @params)
     {
-        _cts?.Cancel();
+        var prev = Interlocked.Exchange(ref _cts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
         return true; // retry when conditions allow
     }
 

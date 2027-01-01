@@ -318,6 +318,12 @@ public class MainActivity : MauiAppCompatActivity
         if (Instance == this) Instance = null;
         _persistentTabBar = null;
         _tabBarBackdrop = null;
+        _folderPickerTcs?.TrySetResult(null);
+        _folderPickerTcs = null;
+        _fileSavePickerTcs?.TrySetResult(null);
+        _fileSavePickerTcs = null;
+        _fileOpenPickerTcs?.TrySetResult(null);
+        _fileOpenPickerTcs = null;
 
         base.OnDestroy();
     }

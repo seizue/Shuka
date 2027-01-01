@@ -212,6 +212,12 @@ public partial class MainPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        var prev = Interlocked.Exchange(ref _discoverQueuedCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
         TabTransition.PrepareForTabLeave(myTabIndex: 0, RootGrid);
         SourceStatusService.Instance.StatusUpdated -= OnSourceStatusUpdated;
         BookmarkService.Instance.BookmarksChanged -= OnBookmarksChanged;
@@ -679,46 +685,59 @@ public partial class MainPage : ContentPage
 
     private async Task ShowDiscoverQueuedBannerAsync(string? title, string? subtitle)
     {
-        _discoverQueuedCts?.Cancel();
-        _discoverQueuedCts?.Dispose();
+        var prev = Interlocked.Exchange(ref _discoverQueuedCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
         var cts = new CancellationTokenSource();
         _discoverQueuedCts = cts;
 
-        DiscoverQueuedBanner.CancelAnimations();
-        DiscoverQueuedBannerTitle.Text = string.IsNullOrWhiteSpace(title) ? "Download started!" : title;
-        DiscoverQueuedBannerSub.Text = string.IsNullOrWhiteSpace(subtitle)
-            ? "Tap to view in Downloads"
-            : subtitle;
-        DiscoverQueuedBanner.Opacity = 0;
-        DiscoverQueuedBanner.TranslationY = 20;
-        DiscoverQueuedBanner.IsVisible = true;
-
-        await Task.WhenAll(
-            DiscoverQueuedBanner.FadeToAsync(1.0, 220, Easing.CubicOut),
-            DiscoverQueuedBanner.TranslateToAsync(0, 0, 220, Easing.CubicOut));
-
         try
         {
+            DiscoverQueuedBanner.CancelAnimations();
+            DiscoverQueuedBannerTitle.Text = string.IsNullOrWhiteSpace(title) ? "Download started!" : title;
+            DiscoverQueuedBannerSub.Text = string.IsNullOrWhiteSpace(subtitle)
+                ? "Tap to view in Downloads"
+                : subtitle;
+            DiscoverQueuedBanner.Opacity = 0;
+            DiscoverQueuedBanner.TranslationY = 20;
+            DiscoverQueuedBanner.IsVisible = true;
+
+            await Task.WhenAll(
+                DiscoverQueuedBanner.FadeToAsync(1.0, 220, Easing.CubicOut),
+                DiscoverQueuedBanner.TranslateToAsync(0, 0, 220, Easing.CubicOut));
+
             await Task.Delay(3000, cts.Token);
+
+            if (cts.IsCancellationRequested) return;
+
+            await Task.WhenAll(
+                DiscoverQueuedBanner.FadeToAsync(0, 220, Easing.CubicIn),
+                DiscoverQueuedBanner.TranslateToAsync(0, 20, 220, Easing.CubicIn));
+
+            if (!cts.IsCancellationRequested)
+                DiscoverQueuedBanner.IsVisible = false;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) { }
+        finally
         {
-            return;
+            if (Interlocked.CompareExchange(ref _discoverQueuedCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
         }
-
-        if (cts.IsCancellationRequested) return;
-
-        await Task.WhenAll(
-            DiscoverQueuedBanner.FadeToAsync(0, 220, Easing.CubicIn),
-            DiscoverQueuedBanner.TranslateToAsync(0, 20, 220, Easing.CubicIn));
-
-        if (!cts.IsCancellationRequested)
-            DiscoverQueuedBanner.IsVisible = false;
     }
 
     private async void OnDiscoverQueuedBannerTapped(object sender, TappedEventArgs e)
     {
-        _discoverQueuedCts?.Cancel();
+        var prev = Interlocked.Exchange(ref _discoverQueuedCts, null);
+        if (prev != null)
+        {
+            try { prev.Cancel(); } catch { }
+            try { prev.Dispose(); } catch { }
+        }
         DiscoverQueuedBanner.CancelAnimations();
         DiscoverQueuedBanner.IsVisible = false;
         await Shell.Current.GoToAsync("//DownloadsPage", animate: false);

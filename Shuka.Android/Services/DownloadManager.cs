@@ -131,7 +131,7 @@ public class DownloadManager
                 {
                     foreach (var item in list)
                     {
-                        item.Cts = new CancellationTokenSource();
+                        item.ResetCts();
                         RegisterItemChange(item);
                     }
                     Downloads.AddRange(list);
@@ -540,7 +540,7 @@ public class DownloadManager
                 if (interactiveCf)
                     WebViewCloudflareBypass.ShowInteractiveLoadingOverlay(item.LastCfChallengeUrl ?? item.Url);
 
-                item.Cts = new CancellationTokenSource();
+                item.ResetCts();
                 // Reset the CF retry counter so manual retries don't consume the automatic cap.
                 item.CfRetryCount = 0;
                 item.ForceInteractiveCf = interactiveCf;
@@ -594,7 +594,7 @@ public class DownloadManager
             var paused = Downloads.Where(d => d.Status == DownloadStatus.Paused).ToList();
             foreach (var item in paused)
             {
-                item.Cts = new CancellationTokenSource();
+                item.ResetCts();
                 item.StatusText = "Queued — waiting for slot...";
                 item.Status     = DownloadStatus.Pending;
             }
@@ -890,7 +890,7 @@ public class DownloadManager
         // sure we actually rebuild instead of adopting an existing file.
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            item.Cts             = new CancellationTokenSource();
+            item.ResetCts();
             item.ForceRebuild    = true;
             item.Progress        = 0;
             item.UntranslatedCount = 0;
@@ -934,8 +934,7 @@ public class DownloadManager
             string cacheDir = GetCacheDirectory();
             string? checkpointPath = CheckpointService.GetCheckpointPath(
                 GetCheckpointDirectory(), item.Url, item.Translate, item.ChapterFrom, item.Chapters);
-            item.Cts = new CancellationTokenSource();
-            var ct = item.Cts.Token;
+            var ct = item.ResetCts().Token;
 
 #if ANDROID
             // Run under the same foreground service/wake-lock as downloads so the task
@@ -1125,7 +1124,10 @@ public class DownloadManager
             }
             item.PropertyChanged -= OnItemPropertyChanged;
             if (Downloads.Remove(item))
+            {
+                item.CancelAndDisposeCts();
                 _ = ProcessQueueAsync();
+            }
         }
 
         if (MainThread.IsMainThread)
@@ -1164,7 +1166,7 @@ public class DownloadManager
 
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            item.Cts             = new CancellationTokenSource();
+            item.ResetCts();
             item.ForceRebuild    = true;
             item.ChapterFrom     = 0;
             item.Progress        = 0;
@@ -1498,7 +1500,7 @@ public class DownloadManager
                 await Task.Delay(1500); // let CookieManager.Flush() propagate to WebKit
                 await MainThread.InvokeOnMainThreadAsync(() =>
                 {
-                    item.Cts        = new CancellationTokenSource();
+                    item.ResetCts();
                     item.StatusText = "Retrying after Cloudflare check...";
                     item.Status     = DownloadStatus.Pending;
                     _ = ProcessQueueAsync();
@@ -1553,7 +1555,7 @@ public class DownloadManager
                         await MainThread.InvokeOnMainThreadAsync(() =>
                         {
                             if (item.Status != DownloadStatus.WaitingForCF) return;
-                            item.Cts = new CancellationTokenSource();
+                            item.ResetCts();
                             item.StatusText = "Queued — Cloudflare cookies refreshed";
                             item.Status     = DownloadStatus.Pending;
                             _ = ProcessQueueAsync();
@@ -1573,6 +1575,10 @@ public class DownloadManager
                     {
                         // Event fired before timeout — nothing to do.
                         return;
+                    }
+                    finally
+                    {
+                        try { cookieRefreshCts.Dispose(); } catch { }
                     }
 
                     // Timeout expired without cookie refresh — unsubscribe and fail.

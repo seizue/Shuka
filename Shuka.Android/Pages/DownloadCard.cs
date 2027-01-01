@@ -346,6 +346,16 @@ public class DownloadCard : ContentView
         }
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemPropertyChanged;
+            _item = null;
+        }
+    }
+
     // ── Property change ───────────────────────────────────────────────────────
 
     private void OnItemPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

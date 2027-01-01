@@ -559,6 +559,23 @@ internal sealed class BookmarkListCard : ContentView
         }
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null)
+        {
+            if (_entry != null)
+            {
+                _entry.PropertyChanged -= OnEntryPropertyChanged;
+                _entry = null;
+            }
+            CancelCoverLoad();
+            _activeCoverUrl = null;
+            _coverImg.Source = null;
+            _coverImg.Opacity = 0;
+        }
+    }
+
     private void CancelCoverLoad()
     {
         var cts = Interlocked.Exchange(ref _coverLoadCts, null);
@@ -911,6 +928,23 @@ internal sealed class BookmarkGridCard : ContentView
         {
             _lastStrokeKey = strokeKey;
             _card.SetDynamicResource(Border.StrokeProperty, strokeKey);
+        }
+    }
+
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null)
+        {
+            if (_entry != null)
+            {
+                _entry.PropertyChanged -= OnEntryPropertyChanged;
+                _entry = null;
+            }
+            CancelCoverLoad();
+            _activeCoverUrl = null;
+            _coverImg.Source = null;
+            _coverImg.Opacity = 0;
         }
     }
 

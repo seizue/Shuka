@@ -524,6 +524,26 @@ public class HistoryCard : ContentView
         }
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null)
+        {
+            if (_display != null)
+            {
+                _display.PropertyChanged -= OnDisplayPropertyChanged;
+                _display = null;
+            }
+            if (_coverImg != null)
+            {
+                _coverImg.Source = null;
+                _coverImg.Opacity = 0;
+            }
+            if (_lilyImg != null)
+                _lilyImg.Source = null;
+        }
+    }
+
     private void OnDisplayPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         MainThread.BeginInvokeOnMainThread(() =>

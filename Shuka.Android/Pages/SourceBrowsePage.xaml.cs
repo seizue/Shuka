@@ -320,6 +320,28 @@ public partial class SourceBrowsePage : ContentPage
             LoadCover();
         }
 
+        protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+        {
+            base.OnHandlerChanging(args);
+            if (args.NewHandler == null)
+            {
+                if (_item != null)
+                {
+                    _item.PropertyChanged -= OnItemPropertyChanged;
+                    _item = null;
+                }
+                var cts = Interlocked.Exchange(ref _coverCts, null);
+                if (cts != null)
+                {
+                    try { cts.Cancel(); } catch { }
+                    try { cts.Dispose(); } catch { }
+                }
+                _activeCoverUrl = null;
+                _coverImg.Source = null;
+                _coverImg.Opacity = 0;
+            }
+        }
+
         private void OnItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             MainThread.BeginInvokeOnMainThread(() =>
@@ -425,6 +447,13 @@ public partial class SourceBrowsePage : ContentPage
                 _lilyImg.Source = PlaceholderLilySource;
             _placeholderGrid.Opacity = 1;
 
+            var prevCts = Interlocked.Exchange(ref _coverCts, null);
+            if (prevCts != null)
+            {
+                try { prevCts.Cancel(); } catch { }
+                try { prevCts.Dispose(); } catch { }
+            }
+
             var cts = new CancellationTokenSource();
             _coverCts = cts;
             var token = cts.Token;
@@ -458,6 +487,13 @@ public partial class SourceBrowsePage : ContentPage
                 }
                 catch (OperationCanceledException) { }
                 catch { }
+                finally
+                {
+                    if (Interlocked.CompareExchange(ref _coverCts, null, cts) == cts)
+                    {
+                        try { cts.Dispose(); } catch { }
+                    }
+                }
             }, token);
         }
     }
@@ -600,9 +636,20 @@ public partial class SourceBrowsePage : ContentPage
         int maxPoolPerType,
         int prewarmPoolCount)
     {
+#if ANDROID
+        AndroidX.RecyclerView.Widget.RecyclerView? attachedRv = null;
+        EventHandler<AndroidX.RecyclerView.Widget.RecyclerView.ChildViewAttachedToWindowEventArgs>? attachedHandler = null;
+#endif
         collectionView.HandlerChanged += (_, _) =>
         {
 #if ANDROID
+            if (attachedRv != null && attachedHandler != null)
+            {
+                attachedRv.ChildViewAttachedToWindow -= attachedHandler;
+                attachedRv = null;
+                attachedHandler = null;
+            }
+
             if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
             {
                 rv.SetItemAnimator(null);
@@ -612,7 +659,8 @@ public partial class SourceBrowsePage : ContentPage
                 var configuredTypes = new HashSet<int>();
                 var prewarmedTypes = new HashSet<int>();
                 var pool = rv.GetRecycledViewPool();
-                rv.ChildViewAttachedToWindow += (_, args) =>
+                attachedRv = rv;
+                attachedHandler = (_, args) =>
                 {
                     if (pool == null) return;
                     var vh = rv.GetChildViewHolder(args.View);
@@ -625,6 +673,7 @@ public partial class SourceBrowsePage : ContentPage
                     if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
                         _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
                 };
+                rv.ChildViewAttachedToWindow += attachedHandler;
             }
 #endif
         };
@@ -699,6 +748,12 @@ public partial class SourceBrowsePage : ContentPage
             _browseCts = null;
         }
         catch { }
+
+        _sheets.Cleanup();
+        try { _service.Dispose(); } catch { }
+        _displayNovels.Reset(Array.Empty<BrowseNovelDisplayItem>());
+        _loadedNovels.Clear();
+        _translatedTitles.Clear();
 
         var previousPage = navStack?.LastOrDefault(p => p != this);
         if (previousPage == null ||

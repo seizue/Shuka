@@ -152,10 +152,15 @@ public partial class WebBrowsePage : ContentPage
         if (_isBookInfoPanelOpen && _bookInfoPanelUrl == url)
             return;
 
-        _bookInfoCts?.Cancel();
-        _bookInfoCts?.Dispose();
-        _bookInfoCts = new CancellationTokenSource();
-        var ct = _bookInfoCts.Token;
+        var prevCts = Interlocked.Exchange(ref _bookInfoCts, null);
+        if (prevCts != null)
+        {
+            try { prevCts.Cancel(); } catch { }
+            try { prevCts.Dispose(); } catch { }
+        }
+        var cts = new CancellationTokenSource();
+        _bookInfoCts = cts;
+        var ct = cts.Token;
 
         _bookInfoPanelUrl = url;
 
@@ -179,7 +184,13 @@ public partial class WebBrowsePage : ContentPage
             BookInfoPanel.FadeToAsync(1, 200, Easing.CubicOut));
 
         if (_bookInfoCache.ContainsKey(url))
+        {
+            if (Interlocked.CompareExchange(ref _bookInfoCts, null, cts) == cts)
+            {
+                try { cts.Dispose(); } catch { }
+            }
             return;
+        }
 
         _ = Task.Run(async () =>
         {
@@ -235,6 +246,13 @@ public partial class WebBrowsePage : ContentPage
                     if (!ct.IsCancellationRequested)
                         BookInfoLoading.IsVisible = false;
                 });
+            }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _bookInfoCts, null, cts) == cts)
+                {
+                    try { cts.Dispose(); } catch { }
+                }
             }
         }, ct);
     }
