@@ -14,6 +14,14 @@ public interface ISiteAdapter
     /// instead of waiting for 3 consecutive locked chapters.
     /// </summary>
     bool StopOnFirstLockedChapter => false;
+
+    /// <summary>
+    /// Optional per-chapter delay applied between chapter fetches, independent of
+    /// translation. Sources that rate-limit per request and answer with a bot-check
+    /// when hammered (e.g. wtr-lab.com) return a positive value so downloads are paced
+    /// even when Shuka's own translation (and its pacing) is skipped.
+    /// </summary>
+    int ChapterFetchDelayMs => 0;
     List<ChapterRef> ParseChapterList(string html, string listUrl) => [];
 
     /// <summary>

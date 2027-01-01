@@ -923,9 +923,10 @@ public class BookService : IDisposable
             });
 
             // ── Long download pacing (500+ chapters rate-limit prevention) ────────
-            if (translate && (i + 1) < total)
+            if ((i + 1) < total)
             {
-                if ((i + 1) % 25 == 0)
+                int sourcePaceMs = book.Adapter.ChapterFetchDelayMs;
+                if (translate && (i + 1) % 25 == 0)
                 {
                     int pauseSec = _translator.IsRateLimited ? 4 : 2;
                     log?.Invoke($"[Pacing pause: resting {pauseSec}s after chapter {i + 1} to prevent rate limits]");
@@ -933,8 +934,10 @@ public class BookService : IDisposable
                 }
                 else
                 {
-                    int chDelayMs = _translator.IsRateLimited ? 800 : 250;
-                    await Task.Delay(chDelayMs, ct);
+                    int chDelayMs = translate ? (_translator.IsRateLimited ? 800 : 250) : 0;
+                    int delayMs = Math.Max(chDelayMs, sourcePaceMs);
+                    if (delayMs > 0)
+                        await Task.Delay(delayMs, ct);
                 }
             }
         }

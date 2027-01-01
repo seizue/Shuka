@@ -1083,11 +1083,13 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                         else
                         {
                             // Turnstile still unresolved or no chapter text rendered: this is a
-                            // transient bot-check, not a paywall. Surface it as a retryable
-                            // Cloudflare condition so the chapter is retried, not dropped.
+                            // transient per-request bot-check, not a paywall and not a Cloudflare
+                            // site challenge (wtr-lab is not CF-fronted). Raise a plain retryable
+                            // failure so BookService retries with backoff — never the user-facing
+                            // Cloudflare verify flow, which would pop a spurious prompt.
                             HideOverlayForThisFetch();
-                            tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                                new Uri(url).Host, url, false));
+                            tcs.TrySetException(new TimeoutException(
+                                $"wtr-lab bot-check did not clear for chapter {url}"));
                             return;
                         }
                     }
@@ -1402,9 +1404,10 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     }
                     else
                     {
-                        // Transient Turnstile / no-content result: retryable, not a paywall.
-                        tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
-                            new Uri(url).Host, url, false));
+                        // Transient wtr-lab bot-check / no-content result: retryable, and never
+                        // routed to the user-facing Cloudflare verify flow.
+                        tcs.TrySetException(new TimeoutException(
+                            $"wtr-lab bot-check did not clear for chapter {url}"));
                         return;
                     }
                 }

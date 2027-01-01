@@ -895,7 +895,7 @@ public class AndroidBugFixRegressionTests
     }
 
     [Fact]
-    public void WtrLab_no_content_chapters_are_retryable_not_silently_skipped()
+    public void WtrLab_transient_bot_check_retries_without_escalating_to_cloudflare_ux()
     {
         string src = Read("Shuka.Android/Platform/WebViewCloudflareBypass.cs").Replace("\r\n", "\n");
 
@@ -915,17 +915,35 @@ public class AndroidBugFixRegressionTests
         // Both wtr-lab call sites (persistent + one-shot WebView) consume the result.
         Assert.Equal(2, Regex.Matches(src, @"var wtrWait = await WaitForWtrLabChapterAsync\(").Count);
 
-        // For a genuine locked/not-released chapter the raw page is still returned (BookService
-        // skips it as before); every other no-content outcome raises a retryable Cloudflare
-        // condition instead of dropping the chapter from the EPUB.
+        // A genuine locked/not-released chapter still falls back to the raw page (skipped as
+        // before). Every other no-content outcome is a plain retryable failure — NOT a
+        // CloudflareExpiredException, which would pop the user-facing "Cloudflare verification"
+        // flow for a site that is not Cloudflare-fronted (RequiresCfBypass == false).
         var branches = Regex.Matches(src,
             @"else if \(wtrWait == WtrLabChapterWaitResult\.Locked\)\s*\{(?<locked>[\s\S]*?)\n\s*\}\n\s*else\s*\{(?<retry>[\s\S]*?)\n\s*\}");
         Assert.Equal(2, branches.Count);
         foreach (Match m in branches)
         {
             Assert.Contains("GetPageHtmlAsync", m.Groups["locked"].Value);
-            Assert.Contains("CloudflareExpiredException", m.Groups["retry"].Value);
-            Assert.Contains("return;", m.Groups["retry"].Value);
+            string retry = m.Groups["retry"].Value;
+            Assert.Contains("TimeoutException", retry);
+            Assert.DoesNotContain("CloudflareExpiredException", retry);
         }
+    }
+
+    [Fact]
+    public void WtrLab_paces_chapter_fetches_even_when_translation_is_off()
+    {
+        // wtr-lab is English-only, so Shuka's translate-gated pacing never runs and chapters
+        // are fetched back-to-back — which trips the site's per-request Turnstile rate limit.
+        Assert.True(new Shuka.Core.Adapters.WtrLabAdapter().ChapterFetchDelayMs > 0);
+
+        string iface = Read("Shuka.Core/Models.cs");
+        Assert.Contains("int ChapterFetchDelayMs => 0;", iface);
+
+        // BookService applies the adapter delay regardless of translation mode.
+        string book = Read("Shuka.Core/BookService.cs").Replace("\r\n", "\n");
+        Assert.Contains("int sourcePaceMs = book.Adapter.ChapterFetchDelayMs;", book);
+        Assert.Contains("int delayMs = Math.Max(chDelayMs, sourcePaceMs);", book);
     }
 }

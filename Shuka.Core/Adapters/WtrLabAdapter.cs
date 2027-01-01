@@ -27,6 +27,11 @@ public class WtrLabAdapter : ISiteAdapter
     public bool   RequiresCfBypass        => false;
     public bool   StopOnFirstLockedChapter => false;
 
+    // wtr-lab rate-limits per request and answers with a Turnstile bot-check when chapters
+    // are fetched back-to-back (measured: ~9/12 challenged unpaced vs ~1/8 paced at 3s).
+    // English-only, so Shuka's translate-gated pacing is skipped — pace here instead.
+    public int    ChapterFetchDelayMs     => 2500;
+
     public bool Matches(string url) => IsWtrLabUrl(url);
 
     /// <summary>wtr-lab.com (?service=web) already serves English in-browser — skip Shuka translation.</summary>
