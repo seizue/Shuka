@@ -505,8 +505,10 @@ public class AndroidBugFixRegressionTests
 
         Assert.Contains("Preferences.Default.Get(PrefKeyJjwxcEnabled, false)", sourcesCs);
         Assert.Contains("IsSourceEnabled", sourcesCs);
-        Assert.Contains("if (s is JjwxcBrowse) return 0;", sourcesCs);
-        Assert.Contains("MakeSectionHeader(\"BROWSE\")", sourcesCs);
+        Assert.Contains("DiscoverService.GroupSourcesForBrowse(", sourcesCs);
+        Assert.Contains("MakeSectionHeader(header)", sourcesCs);
+        Assert.Contains("if (source is JjwxcBrowse)", discover);
+        Assert.Contains("groups.Add((\"BROWSE\", browse))", discover);
         Assert.Contains("Text = \"Browse\"", sourcesCs);
         Assert.Contains(".Where(IsSourceEnabled)", sourcesCs);
 
@@ -763,5 +765,14 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("MtlverseBrowse => CreateMtlverseController", factory);
         Assert.Contains("NoveldexBrowse => CreateNoveldexController", factory);
         Assert.Contains("ISourceFilterSheetController", groupedSheet);
+    }
+
+    [Fact]
+    public void DiscoverSourcesController_groups_pretranslated_and_raw_chinese_sources()
+    {
+        string discoverSources = Read("Shuka.Android/Controls/DiscoverSourcesController.cs");
+
+        Assert.Contains("DiscoverService.GroupSourcesForBrowse(", discoverSources);
+        Assert.Contains("DiscoverService.GroupSourcesByLanguage(", discoverSources);
     }
 }

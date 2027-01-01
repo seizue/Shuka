@@ -97,17 +97,10 @@ internal sealed class DiscoverSourcesController
     public void RebuildSourceList()
     {
         var pins = LoadPins();
-        var sources = DiscoverService.Sources.Where(IsSourceEnabled);
-
-        var sorted = sources
-            .OrderBy(s =>
-            {
-                if (s is JjwxcBrowse) return 0;
-                int idx = pins.IndexOf(s.SiteName);
-                return idx >= 0 ? idx + 1 : int.MaxValue;
-            })
-            .ThenBy(s => s.SiteName, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var pinSet = pins.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var groups = DiscoverService.GroupSourcesForBrowse(
+            DiscoverService.Sources.Where(IsSourceEnabled),
+            pins);
 
         var container = _page.UiDiscoverSourceList;
         container.BatchBegin();
@@ -115,7 +108,7 @@ internal sealed class DiscoverSourcesController
         {
             container.Children.Clear();
 
-            if (sorted.Count == 0)
+            if (groups.Count == 0)
             {
                 var empty = new Label
                 {
@@ -129,37 +122,14 @@ internal sealed class DiscoverSourcesController
                 return;
             }
 
-            bool shownBrowseHeader = false;
-            bool shownPinnedHeader = false;
-            bool shownAllHeader = false;
-
-            foreach (var source in sorted)
+            foreach (var (header, groupSources) in groups)
             {
-                if (source is JjwxcBrowse)
+                container.Children.Add(MakeSectionHeader(header));
+                foreach (var source in groupSources)
                 {
-                    if (!shownBrowseHeader)
-                    {
-                        container.Children.Add(MakeSectionHeader("BROWSE"));
-                        shownBrowseHeader = true;
-                    }
-                    container.Children.Add(BuildSourceCard(source, pinned: false));
-                    continue;
+                    bool pinned = source is not JjwxcBrowse && pinSet.Contains(source.SiteName);
+                    container.Children.Add(BuildSourceCard(source, pinned));
                 }
-
-                bool pinned = pins.Contains(source.SiteName);
-
-                if (pinned && !shownPinnedHeader)
-                {
-                    container.Children.Add(MakeSectionHeader("PINNED"));
-                    shownPinnedHeader = true;
-                }
-                else if (!pinned && !shownAllHeader)
-                {
-                    container.Children.Add(MakeSectionHeader("ALL SOURCES"));
-                    shownAllHeader = true;
-                }
-
-                container.Children.Add(BuildSourceCard(source, pinned));
             }
         }
         finally
@@ -433,14 +403,17 @@ internal sealed class DiscoverSourcesController
 
         var enabledSources = DiscoverService.Sources
             .Where(IsSourceEnabled)
-            .OrderByDescending(s => s is JjwxcBrowse)
             .ToList();
         _modalEnabledSourceCount = enabledSources.Count;
 
-        foreach (var source in enabledSources)
+        foreach (var (header, groupSources) in DiscoverService.GroupSourcesByLanguage(enabledSources))
         {
-            _page.UiSourceSelectOptionsContainer.Children.Add(
-                BuildSourceOptionRow(source));
+            _page.UiSourceSelectOptionsContainer.Children.Add(MakeSectionHeader(header));
+            foreach (var source in groupSources)
+            {
+                _page.UiSourceSelectOptionsContainer.Children.Add(
+                    BuildSourceOptionRow(source));
+            }
         }
 
         UpdateSourceSelectModalFooterUi();

@@ -213,4 +213,43 @@ public class DiscoverStreamingSearchTests
             ],
             merged.Select(m => m.Novel.Title).ToArray());
     }
+
+    [Fact]
+    public void GroupSourcesForBrowse_SeparatesBrowsePinnedPreTranslatedAndRawChinese()
+    {
+        var groups = DiscoverService.GroupSourcesForBrowse(
+            DiscoverService.Sources,
+            pinnedSiteNames: ["wtr-lab.com", "69shuba.com"]);
+
+        Assert.Equal(
+            ["BROWSE", "PINNED", "PRE-TRANSLATED (ENGLISH)", "CHINESE SOURCES (RAW)"],
+            groups.Select(g => g.Header).ToArray());
+
+        Assert.Single(groups[0].Sources);
+        Assert.IsType<JjwxcBrowse>(groups[0].Sources[0]);
+
+        Assert.Equal(["wtr-lab.com", "69shuba.com"], groups[1].Sources.Select(s => s.SiteName).ToArray());
+
+        Assert.Equal(
+            ["arcis.fun", "mtl-novel.com", "mtlverse.com", "noveldex.io"],
+            groups[2].Sources.Select(s => s.SiteName).ToArray());
+
+        Assert.DoesNotContain(groups[3].Sources, s => DiscoverService.IsPreTranslatedSource(s));
+        Assert.DoesNotContain(groups[3].Sources, s => s is JjwxcBrowse);
+        Assert.DoesNotContain(groups[3].Sources, s => s.SiteName == "69shuba.com");
+    }
+
+    [Fact]
+    public void GroupSourcesByLanguage_PlacesAllFivePreTranslatedSourcesUnderPreTranslatedHeader()
+    {
+        var groups = DiscoverService.GroupSourcesByLanguage(DiscoverService.Sources);
+
+        Assert.Equal(
+            ["BROWSE", "PRE-TRANSLATED (ENGLISH)", "CHINESE SOURCES (RAW)"],
+            groups.Select(g => g.Header).ToArray());
+
+        Assert.Equal(
+            ["arcis.fun", "mtl-novel.com", "mtlverse.com", "noveldex.io", "wtr-lab.com"],
+            groups[1].Sources.Select(s => s.SiteName).ToArray());
+    }
 }

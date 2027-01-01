@@ -41,6 +41,67 @@ public class DiscoverService : IDisposable
         _fetcher = new HttpFetcher(cfBypass);
     }
 
+    public static bool IsPreTranslatedSource(IBrowsableAdapter source)
+        => source != null && BookService.IsEnglishOnlySource(source.SiteName);
+
+    /// <summary>
+    /// Groups browsable sources into UI sections for the Discover tab:
+    /// <c>BROWSE</c> (JJWXC), <c>PINNED</c> (in pin order),
+    /// <c>PRE-TRANSLATED (ENGLISH)</c>, and <c>CHINESE SOURCES (RAW)</c>.
+    /// </summary>
+    public static IReadOnlyList<(string Header, IReadOnlyList<IBrowsableAdapter> Sources)> GroupSourcesForBrowse(
+        IEnumerable<IBrowsableAdapter> sources,
+        IReadOnlyList<string>? pinnedSiteNames = null)
+    {
+        var all = sources.ToList();
+        var pinOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        if (pinnedSiteNames != null)
+        {
+            for (int i = 0; i < pinnedSiteNames.Count; i++)
+                pinOrder.TryAdd(pinnedSiteNames[i], i);
+        }
+
+        var browse = new List<IBrowsableAdapter>();
+        var pinned = new List<IBrowsableAdapter>();
+        var preTranslated = new List<IBrowsableAdapter>();
+        var rawChinese = new List<IBrowsableAdapter>();
+
+        foreach (var source in all)
+        {
+            if (source is JjwxcBrowse)
+                browse.Add(source);
+            else if (pinOrder.ContainsKey(source.SiteName))
+                pinned.Add(source);
+            else if (IsPreTranslatedSource(source))
+                preTranslated.Add(source);
+            else
+                rawChinese.Add(source);
+        }
+
+        pinned.Sort((a, b) =>
+        {
+            int cmp = pinOrder[a.SiteName].CompareTo(pinOrder[b.SiteName]);
+            return cmp != 0 ? cmp : StringComparer.OrdinalIgnoreCase.Compare(a.SiteName, b.SiteName);
+        });
+        preTranslated.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.SiteName, b.SiteName));
+        rawChinese.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.SiteName, b.SiteName));
+
+        var groups = new List<(string Header, IReadOnlyList<IBrowsableAdapter> Sources)>(4);
+        if (browse.Count > 0) groups.Add(("BROWSE", browse));
+        if (pinned.Count > 0) groups.Add(("PINNED", pinned));
+        if (preTranslated.Count > 0) groups.Add(("PRE-TRANSLATED (ENGLISH)", preTranslated));
+        if (rawChinese.Count > 0) groups.Add(("CHINESE SOURCES (RAW)", rawChinese));
+        return groups;
+    }
+
+    /// <summary>
+    /// Groups browsable sources by language/role for source-selection sheets:
+    /// <c>BROWSE</c>, <c>PRE-TRANSLATED (ENGLISH)</c>, and <c>CHINESE SOURCES (RAW)</c>.
+    /// </summary>
+    public static IReadOnlyList<(string Header, IReadOnlyList<IBrowsableAdapter> Sources)> GroupSourcesByLanguage(
+        IEnumerable<IBrowsableAdapter> sources)
+        => GroupSourcesForBrowse(sources, pinnedSiteNames: null);
+
     public void Dispose() => _fetcher.Dispose();
 
     public async Task<ListingPage> GetRecentAsync(
