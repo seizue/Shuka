@@ -745,4 +745,20 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("_sources = []", backdropView);
         Assert.Contains("_folderPickerTcs?.TrySetResult(null)", mainActivity);
     }
+
+    [Fact]
+    public void SourceBrowsePage_wires_MtlNovel_filters_and_viewport_infinite_scroll()
+    {
+        string sourceBrowse = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+        string filterSheet  = Read("Shuka.Android/Controls/MtlNovelFilterSheetController.cs");
+
+        Assert.Contains("_mtlNovelFilterController", sourceBrowse);
+        Assert.Contains("_mtlNovelFilterState.BuildUrl(_page)", sourceBrowse);
+        Assert.Contains("MinViewportFillCount", sourceBrowse);
+        Assert.Contains("_pendingLoadMore", sourceBrowse);
+        Assert.Contains("MtlNovelBrowse.OrderByOptions", filterSheet);
+        Assert.Contains("MtlNovelBrowse.OrderOptions", filterSheet);
+        Assert.Contains("MtlNovelBrowse.StatusOptions", filterSheet);
+        Assert.Contains("MtlNovelBrowse.GenreOptions", filterSheet);
+    }
 }

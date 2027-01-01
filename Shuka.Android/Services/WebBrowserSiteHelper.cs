@@ -92,6 +92,11 @@ public static class WebBrowserSiteHelper
                 url, @"mtlverse\.com/story/[^/?#]+/?(?:[?#]|$)",
                 RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) &&
                 !MtlverseAdapter.IsMtlverseChapterUrl(url),
+
+            ["mtl-novel.com"] = url => Regex.IsMatch(
+                url, @"mtl-novel\.com/novel/[^/?#]+/?(?:[?#]|$)",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout) &&
+                !MtlNovelAdapter.IsMtlNovelChapterUrl(url),
         };
 
     private static readonly HashSet<string> _cfSites = new(StringComparer.OrdinalIgnoreCase)
@@ -113,6 +118,7 @@ public static class WebBrowserSiteHelper
         ["arcis.fun"] = "e.g. https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a",
         ["wtr-lab.com"] = "e.g. https://wtr-lab.com/en/novel/128561/going-to-the-countryside-in-the-1970-s-after-emptying-the-family-home?tab=about",
         ["mtlverse.com"] = "e.g. https://mtlverse.com/story/taoru-star-cup/",
+        ["mtl-novel.com"] = "e.g. https://mtl-novel.com/novel/naruto-my-defection-will-be-faster-than-their-destruction/",
     };
 
     public static string? DetectSite(string url)

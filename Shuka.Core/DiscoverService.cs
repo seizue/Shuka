@@ -33,6 +33,7 @@ public class DiscoverService : IDisposable
         new MtlverseBrowse(),
         new BiqugeTwBrowse(),
         new JjwxcBrowse(),
+        new MtlNovelBrowse(),
     ];
 
     public DiscoverService(ICloudflareBypass? cfBypass = null)

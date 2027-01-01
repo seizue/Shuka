@@ -36,6 +36,7 @@ These sources are already machine-translated to English, so Shuka skips its own 
 | Site | Example URL |
 |------|------------|
 | [arcis.fun](https://arcis.fun) | `https://arcis.fun/novel.html?id=3abcc237-5a28-45e9-9f87-87a3d3398e7a` |
+| [mtl-novel.com](https://mtl-novel.com) | `https://mtl-novel.com/novel/naruto-my-defection-will-be-faster-than-their-destruction/` |
 | [mtlverse.com](https://mtlverse.com) | `https://mtlverse.com/story/taoru-star-cup/` |
 | [noveldex.io](https://noveldex.io) | `https://noveldex.io/series/novel/just-a-moment-like-this` |
 | [wtr-lab.com](https://wtr-lab.com) | `https://wtr-lab.com/en/novel/128561/going-to-the-countryside-in-the-1970-s-after-emptying-the-family-home?tab=about` |

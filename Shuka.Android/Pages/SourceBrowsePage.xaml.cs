@@ -19,6 +19,8 @@ public partial class SourceBrowsePage : ContentPage
     private BrowseMode _mode = BrowseMode.Recent;
     private int _page = 1;
     private int _isLoadingPage = 0;
+    private volatile bool _pendingLoadMore;
+    private const int MinViewportFillCount = 20;
     private bool _hasMore = true;
     private string _query = "";
 
@@ -502,6 +504,8 @@ public partial class SourceBrowsePage : ContentPage
     private readonly List<(Border Pill, SourceFilter Filter)> _customFilterPills = new();
     private readonly JjwxcFilterState? _jjwxcFilterState;
     private readonly JjwxcFilterSheetController? _jjwxcFilterController;
+    private readonly MtlNovelFilterState? _mtlNovelFilterState;
+    private readonly MtlNovelFilterSheetController? _mtlNovelFilterController;
 
     // Internal UI accessors for SourceBrowseSheetsController
     internal Grid UiImageContextMenuOverlay => ImageContextMenuOverlay;
@@ -547,7 +551,9 @@ public partial class SourceBrowsePage : ContentPage
     internal Label UiDetailFindInSourcesLabel => DetailFindInSourcesLabel;
     internal Grid UiJjwxcFilterSheetOverlay => JjwxcFilterSheetOverlay;
     internal Border UiJjwxcFilterSheet => JjwxcFilterSheet;
+    internal Label UiJjwxcFilterTitleLabel => JjwxcFilterTitleLabel;
     internal Label UiJjwxcFilterSubtitleLabel => JjwxcFilterSubtitleLabel;
+    internal Label UiJjwxcFilterResetLabel => JjwxcFilterResetLabel;
     internal VerticalStackLayout UiJjwxcFilterGroupsHost => JjwxcFilterGroupsHost;
     internal Label UiJjwxcFilterApplyLabel => JjwxcFilterApplyLabel;
 
@@ -580,6 +586,22 @@ public partial class SourceBrowsePage : ContentPage
                 });
             _jjwxcFilterController.BuildTopBarPills(FilterPillsStack);
             _jjwxcFilterController.PreloadLiveTags();
+        }
+        else if (source is MtlNovelBrowse)
+        {
+            _mtlNovelFilterState = new MtlNovelFilterState();
+            _mtlNovelFilterController = new MtlNovelFilterSheetController(
+                this,
+                _mtlNovelFilterState,
+                async () =>
+                {
+                    _mode = BrowseMode.Recent;
+                    _query = "";
+                    SearchEntry.Text = "";
+                    RefreshPills();
+                    await LoadPageAsync(reset: true);
+                });
+            _mtlNovelFilterController.BuildTopBarPills(FilterPillsStack, isSearchMode: false);
         }
         else if (source.Filters != null && source.Filters.Count > 0)
         {
@@ -772,6 +794,11 @@ public partial class SourceBrowsePage : ContentPage
         if (_jjwxcFilterController?.IsOpen == true)
         {
             _ = _jjwxcFilterController.HideAsync();
+            return true;
+        }
+        if (_mtlNovelFilterController?.IsOpen == true)
+        {
+            _ = _mtlNovelFilterController.HideAsync();
             return true;
         }
         if (_sheets.IsDetailSheetOpen)
@@ -1010,6 +1037,12 @@ public partial class SourceBrowsePage : ContentPage
             return;
         }
 
+        if (_mtlNovelFilterController != null)
+        {
+            _mtlNovelFilterController.BuildTopBarPills(FilterPillsStack, _mode == BrowseMode.Search);
+            return;
+        }
+
         if (_source.Filters != null && _source.Filters.Count > 0)
         {
             foreach (var (pill, filter) in _customFilterPills)
@@ -1048,7 +1081,7 @@ public partial class SourceBrowsePage : ContentPage
         _query = "";
         SearchClearBtn.IsVisible = false;
         _mode = BrowseMode.Recent;
-        if (_jjwxcFilterController == null && _source.Filters != null && _source.Filters.Count > 0)
+        if (_jjwxcFilterController == null && _mtlNovelFilterController == null && _source.Filters != null && _source.Filters.Count > 0)
             _activeFilter = _source.Filters[0];
         RefreshPills();
         await LoadPageAsync(reset: true);
@@ -1069,6 +1102,7 @@ public partial class SourceBrowsePage : ContentPage
         {
             _page = 1;
             _hasMore = true;
+            _pendingLoadMore = false;
             try
             {
                 _browseCts?.Cancel();
@@ -1094,12 +1128,13 @@ public partial class SourceBrowsePage : ContentPage
             _browseCts = new CancellationTokenSource();
         }
 
+        var activeCts = _browseCts;
         bool dispatchedToMain = false;
         try
         {
             int timeoutSec = _source.RequiresCfBypass ? 30 : 90;
             using var browseTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(browseTimeoutCts.Token, _browseCts.Token);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(browseTimeoutCts.Token, activeCts.Token);
 
             ListingPage result;
             if (_source is JjwxcBrowse && _jjwxcFilterState != null)
@@ -1108,6 +1143,11 @@ public partial class SourceBrowsePage : ContentPage
                     _jjwxcFilterState,
                     _mode == BrowseMode.Search ? _query : "",
                     _page);
+                result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
+            }
+            else if (_source is MtlNovelBrowse && _mtlNovelFilterState != null && _mode != BrowseMode.Search)
+            {
+                string filterUrl = _mtlNovelFilterState.BuildUrl(_page);
                 result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
             }
             else
@@ -1129,6 +1169,7 @@ public partial class SourceBrowsePage : ContentPage
             dispatchedToMain = true;
             MainThread.BeginInvokeOnMainThread(() =>
             {
+                bool shouldAutoLoadNext = false;
                 try
                 {
                     LoadingState.IsVisible = false;
@@ -1161,10 +1202,22 @@ public partial class SourceBrowsePage : ContentPage
 
                     if (_translateTitles)
                         _ = TranslateAllTitlesAsync();
+
+                    shouldAutoLoadNext = _isVisible &&
+                        _hasMore &&
+                        result.Novels.Count > 0 &&
+                        ReferenceEquals(_browseCts, activeCts) &&
+                        (_pendingLoadMore || (!_source.RequiresCfBypass && _displayNovels.Count < MinViewportFillCount));
                 }
                 finally
                 {
                     Interlocked.Exchange(ref _isLoadingPage, 0);
+                }
+
+                if (shouldAutoLoadNext)
+                {
+                    _pendingLoadMore = false;
+                    _ = LoadPageAsync(reset: false);
                 }
             });
         }
@@ -1379,7 +1432,12 @@ public partial class SourceBrowsePage : ContentPage
 
     private void OnRemainingItemsThresholdReached(object? sender, EventArgs e)
     {
-        if (Interlocked.CompareExchange(ref _isLoadingPage, 0, 0) != 0 || !_hasMore) return;
+        if (!_hasMore) return;
+        if (Interlocked.CompareExchange(ref _isLoadingPage, 0, 0) != 0)
+        {
+            _pendingLoadMore = true;
+            return;
+        }
         _ = LoadPageAsync(reset: false);
     }
 
@@ -1534,6 +1592,8 @@ public partial class SourceBrowsePage : ContentPage
     {
         if (_jjwxcFilterController != null)
             await _jjwxcFilterController.HideAsync();
+        else if (_mtlNovelFilterController != null)
+            await _mtlNovelFilterController.HideAsync();
     }
 
     private void OnJjwxcFilterSheetTapped(object sender, TappedEventArgs e) { }
@@ -1542,17 +1602,27 @@ public partial class SourceBrowsePage : ContentPage
     {
         if (_jjwxcFilterController != null)
             await _jjwxcFilterController.HideAsync();
+        else if (_mtlNovelFilterController != null)
+            await _mtlNovelFilterController.HideAsync();
     }
 
     private void OnJjwxcFilterResetTapped(object sender, TappedEventArgs e)
-        => _jjwxcFilterController?.ResetDraftToZhugong();
+    {
+        _jjwxcFilterController?.ResetDraftToZhugong();
+        _mtlNovelFilterController?.ResetDraft();
+    }
 
     private void OnJjwxcFilterClearTapped(object sender, TappedEventArgs e)
-        => _jjwxcFilterController?.ClearDraft();
+    {
+        _jjwxcFilterController?.ClearDraft();
+        _mtlNovelFilterController?.ResetDraft();
+    }
 
     private async void OnJjwxcFilterApplyTapped(object sender, TappedEventArgs e)
     {
         if (_jjwxcFilterController != null)
             await _jjwxcFilterController.ApplyDraftAsync();
+        else if (_mtlNovelFilterController != null)
+            await _mtlNovelFilterController.ApplyDraftAsync();
     }
 }
