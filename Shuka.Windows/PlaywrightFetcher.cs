@@ -420,7 +420,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
                 if (WtrLabAdapter.IsWtrLabChapterUrl(url))
                 {
-                    string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(page, _headedMode, ct, log);
+                    string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(
+                        page, WtrLabAdapter.GetChapterOrder(url), _headedMode, ct, log);
                     if (!string.IsNullOrEmpty(extractedHtml))
                     {
                         _sharedPageUses++;
@@ -508,7 +509,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
             await visiblePage.GotoAsync(url, new() { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = 60000 });
 
-            string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(visiblePage, headed: true, ct, log);
+            string? extractedHtml = await ExtractWtrLabChapterHtmlAsync(
+                visiblePage, WtrLabAdapter.GetChapterOrder(url), headed: true, ct, log);
             if (!string.IsNullOrEmpty(extractedHtml))
             {
                 if (_context != null)
@@ -592,7 +594,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     }
 
     private static async Task<string?> ExtractWtrLabChapterHtmlAsync(
-        IPage page, bool headed, CancellationToken ct, Action<string>? log)
+        IPage page, int chapterOrder, bool headed, CancellationToken ct, Action<string>? log)
     {
         try
         {
@@ -635,19 +637,30 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
         try
         {
+            // Scope to the requested chapter's container (#chapter-{order}). The reader mounts
+            // neighbouring chapters (prefetch in single_page mode, all chapters in "infinite"
+            // reader_mode), so a global .chapter-body .wtr-line query would also collect the NEXT
+            // chapter's lines. Fall back to the global query when the scoped container is empty.
+            string orderLit = chapterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var paragraphs = await page.EvaluateAsync<string[]>(@"
                 () => {
-                    const result = [];
-                    const lines = document.querySelectorAll('.chapter-body .wtr-line');
-                    lines.forEach(el => {
-                        const t = (el.innerText || '').trim();
-                        if (!t) return;
-                        if (result.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
-                            return;
-                        result.push(t);
-                    });
+                    const order = __CHAPTER_ORDER__;
+                    const collect = (nodeList) => {
+                        const out = [];
+                        nodeList.forEach(el => {
+                            const t = (el.innerText || '').trim();
+                            if (!t) return;
+                            if (out.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
+                                return;
+                            out.push(t);
+                        });
+                        return out;
+                    };
+                    const root = order >= 0 ? document.getElementById('chapter-' + order) : null;
+                    let result = root ? collect(root.querySelectorAll('.chapter-body .wtr-line')) : [];
+                    if (result.length === 0) result = collect(document.querySelectorAll('.chapter-body .wtr-line'));
                     return result;
-                }");
+                }".Replace("__CHAPTER_ORDER__", orderLit));
 
             if (paragraphs != null && paragraphs.Length > 0)
             {

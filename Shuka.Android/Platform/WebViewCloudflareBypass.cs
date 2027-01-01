@@ -1068,7 +1068,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     {
                         await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct);
                         ct.ThrowIfCancellationRequested();
-                        string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(_persistentWebView);
+                        string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
+                            _persistentWebView, WtrLabAdapter.GetChapterOrder(url));
                         html = !string.IsNullOrEmpty(wtrHtml)
                             ? wtrHtml
                             : await GetPageHtmlAsync(_persistentWebView);
@@ -1370,7 +1371,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 {
                     await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct);
                     ct.ThrowIfCancellationRequested();
-                    string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(webView);
+                    string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
+                        webView, WtrLabAdapter.GetChapterOrder(url));
                     html = !string.IsNullOrEmpty(wtrHtml)
                         ? wtrHtml
                         : await GetPageHtmlAsync(webView);
@@ -1766,23 +1768,35 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
         }
     }
 
-    private static async Task<string?> ExtractWtrLabChapterHtmlAsync(WebView webView)
+    private static async Task<string?> ExtractWtrLabChapterHtmlAsync(WebView webView, int chapterOrder)
     {
         try
         {
-            const string initJs = @"
+            // Scope to the requested chapter's container (#chapter-{order}). The reader mounts
+            // neighbouring chapters (prefetch in single_page mode, all chapters in
+            // "infinite" reader_mode), so a global .chapter-body .wtr-line query would also
+            // collect the NEXT chapter's lines — making chapter N's content contain chapter N+1.
+            // Fall back to the global query when the scoped container has no rendered lines yet.
+            string orderLit = chapterOrder.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string initJs = @"
                 (function() {
                     try {
-                        var lines = document.querySelectorAll('.chapter-body .wtr-line');
-                        var result = [];
-                        for (var i = 0; i < lines.length; i++) {
-                            var el = lines[i];
-                            var t = (el.innerText || '').trim();
-                            if (!t) continue;
-                            if (result.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
-                                continue;
-                            result.push(t);
+                        var order = __CHAPTER_ORDER__;
+                        function collect(nodeList) {
+                            var out = [];
+                            for (var i = 0; i < nodeList.length; i++) {
+                                var el = nodeList[i];
+                                var t = (el.innerText || '').trim();
+                                if (!t) continue;
+                                if (out.length === 0 && el.getAttribute('data-line') === '0' && /^Chapter\s+\d+\b/i.test(t))
+                                    continue;
+                                out.push(t);
+                            }
+                            return out;
                         }
+                        var root = order >= 0 ? document.getElementById('chapter-' + order) : null;
+                        var result = root ? collect(root.querySelectorAll('.chapter-body .wtr-line')) : [];
+                        if (result.length === 0) result = collect(document.querySelectorAll('.chapter-body .wtr-line'));
                         if (result.length === 0) {
                             window.__shukaChapterB64 = '';
                             return '0';
@@ -1802,7 +1816,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                         window.__shukaChapterB64 = '';
                         return '0';
                     }
-                })()";
+                })()".Replace("__CHAPTER_ORDER__", orderLit);
 
             return await ReadExtractedChapterHtmlAsync(webView, initJs);
         }

@@ -83,6 +83,24 @@ public class WtrLabAdapterTests
     }
 
     [Fact]
+    public void GetChapterOrder_ScopesExtractionToTheRequestedChapter()
+    {
+        // The reader (single_page prefetch / infinite reader_mode) mounts several chapters, each
+        // wrapped in <div id="chapter-{order}">. Extraction must scope to the requested order so
+        // chapter N doesn't absorb chapter N+1's lines.
+        Assert.Equal(201, WtrLabAdapter.GetChapterOrder(ChapterUrl));
+        Assert.Equal(209, WtrLabAdapter.GetChapterOrder(
+            "https://wtr-lab.com/en/novel/128561/going-to-the-countryside-in-the-1970-s-after-emptying-the-family-home/chapter-209?service=web"));
+        Assert.Equal(1, WtrLabAdapter.GetChapterOrder(
+            "https://wtr-lab.com/en/novel/128561/slug-name/chapter-1"));
+        Assert.Equal(12, WtrLabAdapter.GetChapterOrder("https://wtr-lab.com/en/novel/5/chapter-12#top"));
+
+        // Novel/index URLs carry no chapter segment.
+        Assert.Equal(-1, WtrLabAdapter.GetChapterOrder(NovelUrl));
+        Assert.Equal(-1, WtrLabAdapter.GetChapterOrder(""));
+    }
+
+    [Fact]
     public void ParseIndex_ExtractsMetadataAndChapterListUrl()
     {
         var adapter = new WtrLabAdapter();

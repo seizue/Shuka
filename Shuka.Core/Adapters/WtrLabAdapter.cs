@@ -38,12 +38,33 @@ public class WtrLabAdapter : ISiteAdapter
     public static bool IsWtrLabChapterUrl(string url) =>
         IsWtrLabUrl(url) && ChapterPathRe.IsMatch(url);
 
+    /// <summary>
+    /// Parses the chapter order (the {n} in .../chapter-{n}) from a wtr-lab chapter URL.
+    /// Returns -1 when the URL has no chapter segment. The reader wraps each chapter in
+    /// &lt;div id="chapter-{order}"&gt;, so this value scopes DOM extraction to the requested
+    /// chapter when the page (e.g. infinite-reader mode) has several chapters mounted.
+    /// </summary>
+    public static int GetChapterOrder(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return -1;
+        var m = ChapterOrderRe.Match(url);
+        return m.Success && int.TryParse(m.Groups[1].Value,
+            System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out int order)
+            ? order
+            : -1;
+    }
+
     private static readonly Regex NovelUrlRe = new(
         @"^https?://(?:www\.)?wtr-lab\.com/(?:(?<locale>[a-z]{2}(?:-[a-z]{2})?)/)?novel/(?<rawId>\d+)(?:/(?<slug>[^/?#]+))?(?:/chapter-\d+)?/?(?:[?#].*)?$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
     private static readonly Regex ChapterPathRe = new(
         @"/novel/\d+(?:/[^/?#]+)?/chapter-\d+(?:[/?#]|$)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
+
+    private static readonly Regex ChapterOrderRe = new(
+        @"/chapter-(\d+)(?:[/?#]|$)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase, AdapterHelpers.RegexTimeout);
 
     private static readonly Regex NextDataRe = new(
