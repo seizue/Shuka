@@ -556,7 +556,8 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("x:Name=\"JjwxcFilterSheetOverlay\"", browseXaml);
         Assert.Contains("x:Name=\"JjwxcFilterGroupsHost\"", browseXaml);
         Assert.Contains("OnJjwxcFilterApplyTapped", browseCs);
-        Assert.Contains("JjwxcBrowse.BuildFilterUrl(", browseCs);
+        Assert.Contains("_filterController.BuildBrowseUrl(", browseCs);
+        Assert.Contains("JjwxcBrowse.BuildFilterUrl(", filterController);
 
         Assert.Contains("JjwxcBrowse.FetchLiveTagsAsync", filterController);
         Assert.Contains("CreateMultiCheckSection", filterController);
@@ -747,18 +748,20 @@ public class AndroidBugFixRegressionTests
     }
 
     [Fact]
-    public void SourceBrowsePage_wires_MtlNovel_filters_and_viewport_infinite_scroll()
+    public void SourceBrowsePage_wires_MtlNovel_and_pretranslated_grouped_filters_and_infinite_scroll()
     {
         string sourceBrowse = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
-        string filterSheet  = Read("Shuka.Android/Controls/MtlNovelFilterSheetController.cs");
+        string factory      = Read("Shuka.Android/Controls/SourceFilterSheetFactory.cs");
+        string groupedSheet = Read("Shuka.Android/Controls/GroupedFilterSheetController.cs");
 
-        Assert.Contains("_mtlNovelFilterController", sourceBrowse);
-        Assert.Contains("_mtlNovelFilterState.BuildUrl(_page)", sourceBrowse);
+        Assert.Contains("SourceFilterSheetFactory.TryCreate", sourceBrowse);
+        Assert.Contains("_filterController.BuildBrowseUrl", sourceBrowse);
         Assert.Contains("MinViewportFillCount", sourceBrowse);
         Assert.Contains("_pendingLoadMore", sourceBrowse);
-        Assert.Contains("MtlNovelBrowse.OrderByOptions", filterSheet);
-        Assert.Contains("MtlNovelBrowse.OrderOptions", filterSheet);
-        Assert.Contains("MtlNovelBrowse.StatusOptions", filterSheet);
-        Assert.Contains("MtlNovelBrowse.GenreOptions", filterSheet);
+        Assert.Contains("MtlNovelBrowse => CreateMtlNovelController", factory);
+        Assert.Contains("WtrLabBrowse => CreateWtrLabController", factory);
+        Assert.Contains("MtlverseBrowse => CreateMtlverseController", factory);
+        Assert.Contains("NoveldexBrowse => CreateNoveldexController", factory);
+        Assert.Contains("ISourceFilterSheetController", groupedSheet);
     }
 }

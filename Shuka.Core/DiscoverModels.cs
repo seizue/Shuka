@@ -81,6 +81,11 @@ public record SourceFilter(
 );
 
 /// <summary>
+/// A selectable option inside a grouped source filter (sort, status, genre, tag, etc.).
+/// </summary>
+public sealed record BrowseFilterOption(string Value, string Label);
+
+/// <summary>
 /// A per-source global search result including status information.
 /// </summary>
 public record SourceSearchResult(

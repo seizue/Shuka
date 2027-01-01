@@ -44,4 +44,45 @@ public class NoveldexBrowseTests
 
         Assert.Empty(page.Novels);
     }
+
+    [Fact]
+    public void BrowseFilters_And_FilterState_BuildMultiGroupUrls()
+    {
+        var browse = new NoveldexBrowse();
+        Assert.NotNull(browse.Filters);
+        Assert.Contains(browse.Filters!, f => f.Name == "Popular" && f.UrlGenerator(1).Contains("sort=popular"));
+        Assert.Contains(browse.Filters!, f => f.Name == "Fantasy" && f.UrlGenerator(1).Contains("genre=fantasy"));
+        Assert.Equal(61, NoveldexBrowse.GenreOptions.Count);
+        Assert.Equal(150, NoveldexBrowse.TagOptions.Count);
+
+        var state = new NoveldexFilterState();
+        Assert.True(state.IsDefault);
+        Assert.Equal(0, state.ActiveFilterCount);
+
+        state.Sort = "views";
+        state.Status = "Completed";
+        state.Types.Add("Web Novel");
+        state.Types.Add("Light Novel");
+        state.Genres.Add("fantasy");
+        state.Genres.Add("action");
+        state.Tags.Add("transmigration");
+
+        Assert.False(state.IsDefault);
+        Assert.Equal(7, state.ActiveFilterCount);
+
+        string url = state.BuildUrl("hero", 2);
+        Assert.StartsWith("https://noveldex.io/series?", url);
+        Assert.Contains("type=Light%20Novel%2CWeb%20Novel", url);
+        Assert.Contains("sort=views", url);
+        Assert.Contains("status=Completed", url);
+        Assert.Contains("genre=action%2Cfantasy", url);
+        Assert.Contains("tag=transmigration", url);
+        Assert.Contains("q=hero", url);
+        Assert.Contains("page=2", url);
+
+        state.Reset();
+        Assert.True(state.IsDefault);
+        Assert.Equal(browse.GetRecentUrl(1), state.BuildUrl());
+        Assert.Contains("sort=popular", browse.GetPopularUrl(1));
+    }
 }

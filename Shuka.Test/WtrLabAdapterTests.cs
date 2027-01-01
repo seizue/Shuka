@@ -340,4 +340,36 @@ public class WtrLabAdapterTests
         Assert.False(searchPage.HasNextPage);
         Assert.Single(searchPage.Novels);
     }
+
+    [Fact]
+    public void FilterState_CombinesOrderByOrderStatusGenreAndRanking()
+    {
+        var state = new WtrLabFilterState();
+        Assert.True(state.IsDefault);
+        Assert.Equal(0, state.ActiveFilterCount);
+        Assert.Equal("https://wtr-lab.com/en/novel-list", state.BuildUrl(1));
+        Assert.Equal("https://wtr-lab.com/en/novel-list?page=3", state.BuildUrl(3));
+
+        state.OrderBy = "view";
+        state.Order = "asc";
+        state.Status = "completed";
+        state.Genre = "9";
+
+        Assert.False(state.IsDefault);
+        Assert.Equal(3, state.ActiveFilterCount);
+        Assert.Equal(
+            "https://wtr-lab.com/en/novel-list?orderBy=view&order=asc&status=completed&genre=9",
+            state.BuildUrl(1));
+        Assert.Equal(
+            "https://wtr-lab.com/en/novel-list?orderBy=view&order=asc&status=completed&genre=9&page=2",
+            state.BuildUrl(2));
+
+        state.IsAllTimeRanking = true;
+        Assert.Equal("https://wtr-lab.com/en/ranking/all_time", state.BuildUrl(1));
+        Assert.Equal("https://wtr-lab.com/en/ranking/all_time?page=2", state.BuildUrl(2));
+
+        state.Reset();
+        Assert.True(state.IsDefault);
+        Assert.Equal("https://wtr-lab.com/en/novel-list", state.BuildUrl(1));
+    }
 }

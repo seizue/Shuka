@@ -297,4 +297,32 @@ public class MtlverseAdapterTests
         Assert.False(page.HasNextPage);
         Assert.Equal(2, page.Novels.Count);
     }
+
+    [Fact]
+    public void FilterState_CombinesCollectionFandomOrderByOrderAndPagination()
+    {
+        var state = new MtlverseFilterState();
+        Assert.True(state.IsDefault);
+        Assert.Equal(0, state.ActiveFilterCount);
+        Assert.Equal("https://mtlverse.com/stories/", state.BuildUrl(1));
+        Assert.Equal("https://mtlverse.com/stories/page/2/", state.BuildUrl(2));
+
+        state.Collection = "/genre/fantasy/";
+        state.OrderBy = "comment_count";
+        state.Order = "asc";
+        Assert.Equal(2, state.ActiveFilterCount);
+        Assert.Equal(
+            "https://mtlverse.com/genre/fantasy/page/2/?orderby=comment_count&order=asc",
+            state.BuildUrl(2));
+
+        state.Collection = "";
+        state.Fandom = "anime";
+        Assert.Equal(
+            "https://mtlverse.com/fandom/anime/?orderby=comment_count&order=asc",
+            state.BuildUrl(1));
+
+        state.Reset();
+        Assert.True(state.IsDefault);
+        Assert.Equal("https://mtlverse.com/stories/", state.BuildUrl(1));
+    }
 }

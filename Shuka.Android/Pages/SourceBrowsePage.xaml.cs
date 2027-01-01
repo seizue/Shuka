@@ -502,10 +502,7 @@ public partial class SourceBrowsePage : ContentPage
 
     private SourceFilter? _activeFilter;
     private readonly List<(Border Pill, SourceFilter Filter)> _customFilterPills = new();
-    private readonly JjwxcFilterState? _jjwxcFilterState;
-    private readonly JjwxcFilterSheetController? _jjwxcFilterController;
-    private readonly MtlNovelFilterState? _mtlNovelFilterState;
-    private readonly MtlNovelFilterSheetController? _mtlNovelFilterController;
+    private readonly ISourceFilterSheetController? _filterController;
 
     // Internal UI accessors for SourceBrowseSheetsController
     internal Grid UiImageContextMenuOverlay => ImageContextMenuOverlay;
@@ -575,33 +572,36 @@ public partial class SourceBrowsePage : ContentPage
 
         if (source is JjwxcBrowse)
         {
-            _jjwxcFilterState = new JjwxcFilterState();
-            _jjwxcFilterController = new JjwxcFilterSheetController(
+            var jjwxcState = new JjwxcFilterState();
+            var jjwxcController = new JjwxcFilterSheetController(
                 this,
-                _jjwxcFilterState,
+                jjwxcState,
                 async () =>
                 {
-                    _jjwxcFilterController?.BuildTopBarPills(FilterPillsStack);
+                    RefreshPills();
                     await LoadPageAsync(reset: true);
                 });
-            _jjwxcFilterController.BuildTopBarPills(FilterPillsStack);
-            _jjwxcFilterController.PreloadLiveTags();
+            _filterController = jjwxcController;
+            jjwxcController.BuildTopBarPills(FilterPillsStack);
+            jjwxcController.PreloadLiveTags();
         }
-        else if (source is MtlNovelBrowse)
-        {
-            _mtlNovelFilterState = new MtlNovelFilterState();
-            _mtlNovelFilterController = new MtlNovelFilterSheetController(
-                this,
-                _mtlNovelFilterState,
-                async () =>
+        else if (SourceFilterSheetFactory.TryCreate(
+            this,
+            source,
+            async () =>
+            {
+                if (_filterController != null && !_filterController.SupportsSearchWithFilters)
                 {
                     _mode = BrowseMode.Recent;
                     _query = "";
                     SearchEntry.Text = "";
-                    RefreshPills();
-                    await LoadPageAsync(reset: true);
-                });
-            _mtlNovelFilterController.BuildTopBarPills(FilterPillsStack, isSearchMode: false);
+                }
+                RefreshPills();
+                await LoadPageAsync(reset: true);
+            }) is { } groupedController)
+        {
+            _filterController = groupedController;
+            groupedController.BuildTopBarPills(FilterPillsStack, isSearchMode: false);
         }
         else if (source.Filters != null && source.Filters.Count > 0)
         {
@@ -791,14 +791,9 @@ public partial class SourceBrowsePage : ContentPage
 
     protected override bool OnBackButtonPressed()
     {
-        if (_jjwxcFilterController?.IsOpen == true)
+        if (_filterController?.IsOpen == true)
         {
-            _ = _jjwxcFilterController.HideAsync();
-            return true;
-        }
-        if (_mtlNovelFilterController?.IsOpen == true)
-        {
-            _ = _mtlNovelFilterController.HideAsync();
+            _ = _filterController.HideAsync();
             return true;
         }
         if (_sheets.IsDetailSheetOpen)
@@ -1031,15 +1026,9 @@ public partial class SourceBrowsePage : ContentPage
 
     private void RefreshPills()
     {
-        if (_jjwxcFilterController != null)
+        if (_filterController != null)
         {
-            _jjwxcFilterController.BuildTopBarPills(FilterPillsStack);
-            return;
-        }
-
-        if (_mtlNovelFilterController != null)
-        {
-            _mtlNovelFilterController.BuildTopBarPills(FilterPillsStack, _mode == BrowseMode.Search);
+            _filterController.BuildTopBarPills(FilterPillsStack, _mode == BrowseMode.Search);
             return;
         }
 
@@ -1081,7 +1070,7 @@ public partial class SourceBrowsePage : ContentPage
         _query = "";
         SearchClearBtn.IsVisible = false;
         _mode = BrowseMode.Recent;
-        if (_jjwxcFilterController == null && _mtlNovelFilterController == null && _source.Filters != null && _source.Filters.Count > 0)
+        if (_filterController == null && _source.Filters != null && _source.Filters.Count > 0)
             _activeFilter = _source.Filters[0];
         RefreshPills();
         await LoadPageAsync(reset: true);
@@ -1137,17 +1126,11 @@ public partial class SourceBrowsePage : ContentPage
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(browseTimeoutCts.Token, activeCts.Token);
 
             ListingPage result;
-            if (_source is JjwxcBrowse && _jjwxcFilterState != null)
+            if (_filterController != null && (_filterController.SupportsSearchWithFilters || _mode != BrowseMode.Search))
             {
-                string filterUrl = JjwxcBrowse.BuildFilterUrl(
-                    _jjwxcFilterState,
+                string filterUrl = _filterController.BuildBrowseUrl(
                     _mode == BrowseMode.Search ? _query : "",
                     _page);
-                result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
-            }
-            else if (_source is MtlNovelBrowse && _mtlNovelFilterState != null && _mode != BrowseMode.Search)
-            {
-                string filterUrl = _mtlNovelFilterState.BuildUrl(_page);
                 result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
             }
             else
@@ -1590,39 +1573,27 @@ public partial class SourceBrowsePage : ContentPage
 
     private async void OnJjwxcFilterOverlayTapped(object sender, TappedEventArgs e)
     {
-        if (_jjwxcFilterController != null)
-            await _jjwxcFilterController.HideAsync();
-        else if (_mtlNovelFilterController != null)
-            await _mtlNovelFilterController.HideAsync();
+        if (_filterController != null)
+            await _filterController.HideAsync();
     }
 
     private void OnJjwxcFilterSheetTapped(object sender, TappedEventArgs e) { }
 
     private async void OnJjwxcFilterCloseTapped(object sender, TappedEventArgs e)
     {
-        if (_jjwxcFilterController != null)
-            await _jjwxcFilterController.HideAsync();
-        else if (_mtlNovelFilterController != null)
-            await _mtlNovelFilterController.HideAsync();
+        if (_filterController != null)
+            await _filterController.HideAsync();
     }
 
     private void OnJjwxcFilterResetTapped(object sender, TappedEventArgs e)
-    {
-        _jjwxcFilterController?.ResetDraftToZhugong();
-        _mtlNovelFilterController?.ResetDraft();
-    }
+        => _filterController?.ResetDraft();
 
     private void OnJjwxcFilterClearTapped(object sender, TappedEventArgs e)
-    {
-        _jjwxcFilterController?.ClearDraft();
-        _mtlNovelFilterController?.ResetDraft();
-    }
+        => _filterController?.ClearDraft();
 
     private async void OnJjwxcFilterApplyTapped(object sender, TappedEventArgs e)
     {
-        if (_jjwxcFilterController != null)
-            await _jjwxcFilterController.ApplyDraftAsync();
-        else if (_mtlNovelFilterController != null)
-            await _mtlNovelFilterController.ApplyDraftAsync();
+        if (_filterController != null)
+            await _filterController.ApplyDraftAsync();
     }
 }

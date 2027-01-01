@@ -9,7 +9,7 @@ namespace Shuka.Android.Controls;
 /// <see cref="SourceBrowsePage"/>. Groups are built lazily on expand and updated in-place on tap
 /// so opening the sheet and checking filters stays fast.
 /// </summary>
-internal sealed class JjwxcFilterSheetController
+internal sealed class JjwxcFilterSheetController : ISourceFilterSheetController
 {
     public enum FilterGroup
     {
@@ -62,7 +62,16 @@ internal sealed class JjwxcFilterSheetController
     private bool _isOpen;
 
     public bool IsOpen => _isOpen;
+    public bool SupportsSearchWithFilters => true;
     public JjwxcFilterState State => _appliedState;
+
+    public string BuildBrowseUrl(string? query, int page)
+        => JjwxcBrowse.BuildFilterUrl(_appliedState, query, page);
+
+    public void BuildTopBarPills(HorizontalStackLayout host, bool isSearchMode)
+        => BuildTopBarPills(host);
+
+    public void ResetDraft() => ResetDraftToZhugong();
 
     public JjwxcFilterSheetController(
         SourceBrowsePage page,
@@ -150,6 +159,9 @@ internal sealed class JjwxcFilterSheetController
             _sheetBuilt = true;
         }
 
+        _page.UiJjwxcFilterTitleLabel.Text = "JJWXC Filters";
+        _page.UiJjwxcFilterResetLabel.Text = "Reset 主攻";
+
         SyncAllSectionsFromDraft();
         UpdateDraftSummary();
 
@@ -180,6 +192,9 @@ internal sealed class JjwxcFilterSheetController
     public void ResetDraftToZhugong()
     {
         _draftState.ResetToZhugongDefault();
+        _page.UiJjwxcFilterTitleLabel.Text = "JJWXC Filters";
+        _page.UiJjwxcFilterResetLabel.Text = "Reset 主攻";
+
         SyncAllSectionsFromDraft();
         UpdateDraftSummary();
     }
@@ -187,6 +202,9 @@ internal sealed class JjwxcFilterSheetController
     public void ClearDraft()
     {
         _draftState.ClearAll();
+        _page.UiJjwxcFilterTitleLabel.Text = "JJWXC Filters";
+        _page.UiJjwxcFilterResetLabel.Text = "Reset 主攻";
+
         SyncAllSectionsFromDraft();
         UpdateDraftSummary();
     }

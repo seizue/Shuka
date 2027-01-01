@@ -4,6 +4,79 @@ using System.Text.RegularExpressions;
 namespace Shuka.Core.Adapters;
 
 /// <summary>
+/// Combinable filter state matching the filter bar on <c>https://wtr-lab.com/en/novel-list</c>.
+/// </summary>
+public sealed class WtrLabFilterState
+{
+    public string OrderBy { get; set; } = "date";
+    public string Order { get; set; } = "desc";
+    public string Status { get; set; } = "all";
+    public string Genre { get; set; } = "";
+    public bool IsAllTimeRanking { get; set; }
+
+    public bool IsDefault =>
+        !IsAllTimeRanking &&
+        string.Equals(OrderBy, "date", StringComparison.Ordinal) &&
+        string.Equals(Order, "desc", StringComparison.Ordinal) &&
+        string.Equals(Status, "all", StringComparison.Ordinal) &&
+        string.IsNullOrEmpty(Genre);
+
+    public int ActiveFilterCount
+    {
+        get
+        {
+            if (IsAllTimeRanking) return 1;
+            int count = 0;
+            if (!string.Equals(OrderBy, "date", StringComparison.Ordinal) ||
+                !string.Equals(Order, "desc", StringComparison.Ordinal))
+                count++;
+            if (!string.Equals(Status, "all", StringComparison.Ordinal))
+                count++;
+            if (!string.IsNullOrEmpty(Genre))
+                count++;
+            return count;
+        }
+    }
+
+    public WtrLabFilterState Clone() => new()
+    {
+        OrderBy = OrderBy,
+        Order = Order,
+        Status = Status,
+        Genre = Genre,
+        IsAllTimeRanking = IsAllTimeRanking,
+    };
+
+    public void CopyFrom(WtrLabFilterState other)
+    {
+        OrderBy = other.OrderBy;
+        Order = other.Order;
+        Status = other.Status;
+        Genre = other.Genre;
+        IsAllTimeRanking = other.IsAllTimeRanking;
+    }
+
+    public void Reset()
+    {
+        OrderBy = "date";
+        Order = "desc";
+        Status = "all";
+        Genre = "";
+        IsAllTimeRanking = false;
+    }
+
+    public string BuildUrl(int page = 1)
+    {
+        if (IsAllTimeRanking)
+            return page <= 1
+                ? "https://wtr-lab.com/en/ranking/all_time"
+                : $"https://wtr-lab.com/en/ranking/all_time?page={page}";
+
+        return WtrLabBrowse.BuildFilterUrl(OrderBy, Order, Status, Genre, page);
+    }
+}
+
+/// <summary>
 /// Browse/discover support for wtr-lab.com.
 ///
 /// Listings come directly from Next.js <c>__NEXT_DATA__</c> SSR payloads over plain HTTP:
@@ -23,6 +96,110 @@ public class WtrLabBrowse : IBrowsableAdapter
     public bool   RequiresCfBypass => false;
 
     public string HomeUrl => $"{Host}/en/novel-list";
+
+    public static readonly IReadOnlyList<BrowseFilterOption> OrderByOptions =
+    [
+        new("date",    "Addition Date"),
+        new("update",  "Updated"),
+        new("view",    "Views"),
+        new("reader",  "Readers"),
+        new("chapter", "Chapters"),
+        new("name",    "Name"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> OrderOptions =
+    [
+        new("desc", "Descending"),
+        new("asc",  "Ascending"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> StatusOptions =
+    [
+        new("all",       "All"),
+        new("ongoing",   "Ongoing"),
+        new("completed", "Completed"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> GenreOptions =
+    [
+        new("",   "All"),
+        new("1",  "Action"),
+        new("2",  "Adult"),
+        new("3",  "Adventure"),
+        new("4",  "Comedy"),
+        new("5",  "Drama"),
+        new("6",  "Ecchi"),
+        new("7",  "Erciyuan"),
+        new("8",  "Fan-Fiction"),
+        new("9",  "Fantasy"),
+        new("10", "Game"),
+        new("11", "Gender Bender"),
+        new("12", "Harem"),
+        new("13", "Historical"),
+        new("14", "Horror"),
+        new("15", "Josei"),
+        new("16", "Martial Arts"),
+        new("17", "Mature"),
+        new("18", "Mecha"),
+        new("19", "Military"),
+        new("20", "Mystery"),
+        new("21", "Psychological"),
+        new("22", "Romance"),
+        new("23", "School Life"),
+        new("24", "Sci-Fi"),
+        new("25", "Seinen"),
+        new("26", "Shoujo"),
+        new("27", "Shoujo Ai"),
+        new("28", "Shounen"),
+        new("29", "Shounen Ai"),
+        new("30", "Slice of Life"),
+        new("31", "Smut"),
+        new("32", "Sports"),
+        new("33", "Supernatural"),
+        new("34", "Tragedy"),
+        new("35", "Urban Life"),
+        new("36", "Wuxia"),
+        new("37", "Xianxia"),
+        new("38", "Xuanhuan"),
+        new("39", "Yaoi"),
+        new("40", "Yuri"),
+    ];
+
+    public static string BuildFilterUrl(
+        string orderBy = "date",
+        string order = "desc",
+        string status = "all",
+        string genre = "",
+        int page = 1)
+    {
+        string safeOrderBy = string.IsNullOrWhiteSpace(orderBy) ? "date" : orderBy.Trim();
+        string safeOrder = string.IsNullOrWhiteSpace(order) ? "desc" : order.Trim();
+        string safeStatus = string.IsNullOrWhiteSpace(status) ? "all" : status.Trim();
+        string safeGenre = genre?.Trim() ?? "";
+
+        var query = new List<string>();
+        bool hasNonDefault =
+            !string.Equals(safeOrderBy, "date", StringComparison.Ordinal) ||
+            !string.Equals(safeOrder, "desc", StringComparison.Ordinal) ||
+            !string.Equals(safeStatus, "all", StringComparison.Ordinal);
+
+        if (hasNonDefault)
+        {
+            query.Add($"orderBy={Uri.EscapeDataString(safeOrderBy)}");
+            query.Add($"order={Uri.EscapeDataString(safeOrder)}");
+            query.Add($"status={Uri.EscapeDataString(safeStatus)}");
+        }
+
+        if (!string.IsNullOrEmpty(safeGenre))
+            query.Add($"genre={Uri.EscapeDataString(safeGenre)}");
+
+        if (page > 1)
+            query.Add($"page={page}");
+
+        return query.Count == 0
+            ? $"{Host}/en/novel-list"
+            : $"{Host}/en/novel-list?{string.Join("&", query)}";
+    }
 
     public IReadOnlyList<SourceFilter>? Filters => _filters;
 
