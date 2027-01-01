@@ -335,8 +335,8 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     // Cookies exist but are expired/invalid — fall through to WebView path
                 }
             }
-            catch (OperationCanceledException) { throw; }
-            catch { /* ignore fast-path errors; fall through to WebView */ }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { /* ignore fast-path errors/timeouts; fall through to WebView */ }
         }
 
         await _sem.WaitAsync(ct);
@@ -533,7 +533,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
 
                     return null;
                 }
-                catch (OperationCanceledException) { throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch { return null; }
             });
         }
@@ -576,7 +576,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
             byte[] data = await resp.Content.ReadAsByteArrayAsync(linked.Token);
             return data.Length > 0 && !Shuka.Core.ImageResponseValidation.LooksLikeHtml(data) ? data : null;
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return null; }
     }
 
@@ -817,7 +817,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 return HtmlCharset.Decode(bytes, url, resp.Content.Headers.ContentType?.CharSet);
             }
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { return null; }
     }
 

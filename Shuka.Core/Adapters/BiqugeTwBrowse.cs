@@ -33,6 +33,22 @@ public class BiqugeTwBrowse : IBrowsableAdapter
 
     public string HomeUrl => $"{Host}/sort/";
 
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("",         "All"),
+        new("xuanhuan", "Fantasy"),
+        new("wuxia",    "Wuxia & Xianxia"),
+        new("dushi",    "Urban Life"),
+        new("lishi",    "History & Military"),
+        new("kehuan",   "Sci-Fi & Supernatural"),
+        new("youxi",    "Game & Esports"),
+        new("nvsheng",  "Female & Danmei"),
+        new("qita",     "Other"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1) =>
+        string.IsNullOrWhiteSpace(key) ? AllUrl(page) : CategoryUrl(key.Trim(), page);
+
     public IReadOnlyList<SourceFilter>? Filters =>
     [
         new("All",                    page => AllUrl(page)),

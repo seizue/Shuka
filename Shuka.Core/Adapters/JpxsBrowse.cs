@@ -34,12 +34,37 @@ public class JpxsBrowse : IBrowsableAdapter
         // /book/ is the site's main (most recently updated) listing
         GetRecentUrl(page);
 
+    public static readonly IReadOnlyList<BrowseFilterOption> BrowseOptions =
+    [
+        new("book", "All / Recent"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("dsxs",    "Urban (都市小说)"),
+        new("xh",      "Xuanhuan (玄幻修真)"),
+        new("lishi",   "Historical (历史军事)"),
+        new("khjj",    "Sci-Fi & Tech (科幻竞技)"),
+        new("cyjk",    "Isekai / Time Travel (穿越架空)"),
+        new("guihua",  "Horror (鬼话灵异)"),
+        new("tongren", "Fanfic (同人小说)"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "book" : key.Trim().Trim('/');
+        return CategoryUrl(k, page);
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => _filters;
     private static readonly SourceFilter[] _filters =
     [
+        new SourceFilter("All",        page => CategoryUrl("book", page)),
         new SourceFilter("Urban",      page => CategoryUrl("dsxs", page)),
         new SourceFilter("Xuanhuan",   page => CategoryUrl("xh", page)),
         new SourceFilter("Historical", page => CategoryUrl("lishi", page)),
+        new SourceFilter("Sci-Fi",     page => CategoryUrl("khjj", page)),
         new SourceFilter("Isekai",     page => CategoryUrl("cyjk", page)),
         new SourceFilter("Horror",     page => CategoryUrl("guihua", page)),
         new SourceFilter("Fanfic",     page => CategoryUrl("tongren", page)),

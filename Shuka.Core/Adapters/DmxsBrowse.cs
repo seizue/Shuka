@@ -31,15 +31,53 @@ public class DmxsBrowse : IBrowsableAdapter
         // Homepage shows hot section; no paginated popular without login
         "https://www.dmxs.org/";
 
+    public static readonly IReadOnlyList<BrowseFilterOption> BrowseOptions =
+    [
+        new("news_last",  "Recent Updates"),
+        new("hot",        "Homepage Hot"),
+        new("HighRating", "High Rating"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("book", "Modern (近代现代)"),
+        new("gdjk", "Ancient (古代架空)"),
+        new("cycs", "Transmigration & Rebirth (穿越重生)"),
+        new("xhly", "Fantasy & Supernatural (玄幻灵异)"),
+        new("wyjj", "Gaming & Esports (网游竞技)"),
+        new("tlxy", "Mystery & Suspense (推理悬疑)"),
+        new("BLTR", "BL Fanfic (BL同人)"),
+        new("GLBH", "GL / Baihe (GL百合)"),
+        new("wucp", "No CP (无CP向)"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "news_last" : key.Trim().Trim('/');
+        if (string.Equals(k, "hot", StringComparison.OrdinalIgnoreCase))
+            return "https://www.dmxs.org/";
+
+        return page == 1
+            ? $"https://www.dmxs.org/{k}/"
+            : $"https://www.dmxs.org/{k}/index_{page}.html";
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => _filters;
     private static readonly SourceFilter[] _filters =
     [
-        new SourceFilter("BL", page => page == 1
-            ? "https://www.dmxs.org/BLTR/"
-            : $"https://www.dmxs.org/BLTR/index_{page}.html"),
-        new SourceFilter("GL", page => page == 1
-            ? "https://www.dmxs.org/GLBH/"
-            : $"https://www.dmxs.org/GLBH/index_{page}.html"),
+        new SourceFilter("Recent",      page => BuildUrlForKey("news_last", page)),
+        new SourceFilter("Popular",     page => BuildUrlForKey("hot", page)),
+        new SourceFilter("High Rating", page => BuildUrlForKey("HighRating", page)),
+        new SourceFilter("Modern",      page => BuildUrlForKey("book", page)),
+        new SourceFilter("Ancient",     page => BuildUrlForKey("gdjk", page)),
+        new SourceFilter("Rebirth",     page => BuildUrlForKey("cycs", page)),
+        new SourceFilter("Fantasy",     page => BuildUrlForKey("xhly", page)),
+        new SourceFilter("Gaming",      page => BuildUrlForKey("wyjj", page)),
+        new SourceFilter("Mystery",     page => BuildUrlForKey("tlxy", page)),
+        new SourceFilter("BL",          page => BuildUrlForKey("BLTR", page)),
+        new SourceFilter("GL",          page => BuildUrlForKey("GLBH", page)),
+        new SourceFilter("No CP",       page => BuildUrlForKey("wucp", page)),
     ];
 
     public string GetSearchUrl(string query, int page = 1) =>

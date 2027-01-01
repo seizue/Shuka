@@ -6,8 +6,8 @@ namespace Shuka.Core.Adapters;
 /// <summary>
 /// Browse/discover support for m.fushuw.org (福书网).
 ///
-/// Recent:  https://m.fushuw.org/news_last/                   (page 1)
-///          https://m.fushuw.org/news_last/index_{page}.html  (page 2+)
+/// Recent:  https://m.fushuw.org/lastdate/                    (page 1)
+///          https://m.fushuw.org/lastdate/index_{page}.html   (page 2+)
 /// Popular: https://m.fushuw.org/bzremenmonth/                (monthly ranking)
 /// Search:  https://m.fushuw.org/e/search/indexsearch.php     (ECMS POST, GBK-encoded)
 ///
@@ -24,8 +24,8 @@ public class FushuwBrowse : IBrowsableAdapter
 
     public string GetRecentUrl(int page = 1) =>
         page == 1
-            ? "https://m.fushuw.org/news_last/"
-            : $"https://m.fushuw.org/news_last/index_{page}.html";
+            ? "https://m.fushuw.org/lastdate/"
+            : $"https://m.fushuw.org/lastdate/index_{page}.html";
 
     public string GetPopularUrl(int page = 1) =>
         page == 1
@@ -43,21 +43,54 @@ public class FushuwBrowse : IBrowsableAdapter
         return (body, "gb2312");
     }
 
+    public static readonly IReadOnlyList<BrowseFilterOption> RankingOptions =
+    [
+        new("lastdate",     "Recent Updates"),
+        new("bzremenmonth", "Monthly Ranking"),
+        new("bzremenweek",  "Weekly Ranking"),
+        new("bzremen",      "Hot Ranking"),
+        new("bztuijian",    "Site Recs"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("xiandaidushi",      "Modern Urban (现代都市)"),
+        new("gudaijiakong",      "Ancient (古代架空)"),
+        new("chuanyuechongsheng","Transmigration & Rebirth (穿越重生)"),
+        new("xuanhuanlingyi",    "Fantasy & Supernatural (玄幻灵异)"),
+        new("tuilixuanyi",       "Mystery & Suspense (推理悬疑)"),
+        new("wangyoujingji",     "Gaming & Esports (网游竞技)"),
+        new("BLtongren",         "BL Fanfic (BL同人)"),
+        new("GLbaihe",           "GL / Baihe (GL百合)"),
+        new("wucpxiang",         "No CP (无CP向)"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "lastdate" : key.Trim().Trim('/');
+        return page == 1
+            ? $"https://m.fushuw.org/{k}/"
+            : $"https://m.fushuw.org/{k}/index_{page}.html";
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => _filters;
     private static readonly SourceFilter[] _filters =
-    [        
-        new SourceFilter("Monthly", page => page == 1
-            ? "https://m.fushuw.org/bzremenmonth/"
-            : $"https://m.fushuw.org/bzremenmonth/index_{page}.html"),
-        new SourceFilter("Weekly", page => page == 1
-            ? "https://m.fushuw.org/bzremenweek/"
-            : $"https://m.fushuw.org/bzremenweek/index_{page}.html"),
-            new SourceFilter("GL", page => page == 1
-            ? "https://m.fushuw.org/GLbaihe/"
-            : $"https://m.fushuw.org/GLbaihe/index_{page}.html"),
-        new SourceFilter("BL", page => page == 1
-            ? "https://m.fushuw.org/BLtongren/"
-            : $"https://m.fushuw.org/BLtongren/index_{page}.html"),
+    [
+        new SourceFilter("Recent",   page => BuildUrlForKey("lastdate", page)),
+        new SourceFilter("Monthly",  page => BuildUrlForKey("bzremenmonth", page)),
+        new SourceFilter("Weekly",   page => BuildUrlForKey("bzremenweek", page)),
+        new SourceFilter("Hot",      page => BuildUrlForKey("bzremen", page)),
+        new SourceFilter("Recs",     page => BuildUrlForKey("bztuijian", page)),
+        new SourceFilter("Modern",   page => BuildUrlForKey("xiandaidushi", page)),
+        new SourceFilter("Ancient",  page => BuildUrlForKey("gudaijiakong", page)),
+        new SourceFilter("Rebirth",  page => BuildUrlForKey("chuanyuechongsheng", page)),
+        new SourceFilter("Fantasy",  page => BuildUrlForKey("xuanhuanlingyi", page)),
+        new SourceFilter("Mystery",  page => BuildUrlForKey("tuilixuanyi", page)),
+        new SourceFilter("Gaming",   page => BuildUrlForKey("wangyoujingji", page)),
+        new SourceFilter("BL",       page => BuildUrlForKey("BLtongren", page)),
+        new SourceFilter("GL",       page => BuildUrlForKey("GLbaihe", page)),
+        new SourceFilter("No CP",    page => BuildUrlForKey("wucpxiang", page)),
     ];
 
     public ListingPage ParseListing(string html, string pageUrl)

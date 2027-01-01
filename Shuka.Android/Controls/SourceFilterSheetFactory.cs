@@ -21,6 +21,154 @@ internal static class SourceFilterSheetFactory
             WtrLabBrowse => CreateWtrLabController(page, onFilterChangedAsync),
             MtlverseBrowse => CreateMtlverseController(page, onFilterChangedAsync),
             NoveldexBrowse => CreateNoveldexController(page, onFilterChangedAsync),
+            Sto9Browse => CreateSto9Controller(page, onFilterChangedAsync),
+            ShubaBrowse => CreateShubaController(page, onFilterChangedAsync),
+            IshukuBrowse => CreateIshukuController(page, onFilterChangedAsync),
+            YamiboBrowse => CreateYamiboController(page, onFilterChangedAsync),
+            ShukuBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "52shuku Filters",
+                defaultKey: "xiandaidushi",
+                popularKey: "yanqing",
+                recentLabel: "Recent",
+                popularLabel: "Popular",
+                extraPresetLabel: "Top 500",
+                extraPresetKey: "tuijian/gl_top",
+                buildUrl: ShukuBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("category", "Categories", true, false, ShukuBrowse.CategoryOptions),
+                    ("ranking", "Rankings", false, false, ShukuBrowse.RankingOptions),
+                    ("bl_tags", "BL Tags", true, true, ShukuBrowse.BlTagOptions),
+                    ("bg_tags", "Romance / BG Tags", false, true, ShukuBrowse.BgTagOptions),
+                ],
+                onFilterChangedAsync),
+            ShubaowBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "Shubaow Filters",
+                defaultKey: "top/postdate",
+                popularKey: "top/monthvisit",
+                recentLabel: "Recent",
+                popularLabel: "Popular",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: ShubaowBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("ranking", "Rankings", true, false, ShubaowBrowse.RankingOptions),
+                    ("category", "Categories", true, false, ShubaowBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
+            DmxsBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "DMXS Filters",
+                defaultKey: "news_last",
+                popularKey: "hot",
+                recentLabel: "Recent",
+                popularLabel: "Popular",
+                extraPresetLabel: "High Rating",
+                extraPresetKey: "HighRating",
+                buildUrl: DmxsBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("browse", "Browse & Rankings", false, false, DmxsBrowse.BrowseOptions),
+                    ("category", "Categories", true, false, DmxsBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
+            FushuwBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "Fushuw Filters",
+                defaultKey: "lastdate",
+                popularKey: "bzremenmonth",
+                recentLabel: "Recent",
+                popularLabel: "Popular",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: FushuwBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("ranking", "Rankings", true, false, FushuwBrowse.RankingOptions),
+                    ("category", "Categories", true, false, FushuwBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
+            JpxsBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "JPXS Filters",
+                defaultKey: "book",
+                popularKey: "dsxs",
+                recentLabel: "Recent",
+                popularLabel: "Urban",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: JpxsBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("browse", "Browse", false, false, JpxsBrowse.BrowseOptions),
+                    ("category", "Categories", true, false, JpxsBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
+            QuanbenBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "Quanben Filters",
+                defaultKey: "xuanhuan",
+                popularKey: "dushi",
+                recentLabel: "Recent",
+                popularLabel: "Popular",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: QuanbenBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("popular_genres", "Popular Genres", true, false, QuanbenBrowse.PopularGenreOptions),
+                    ("more_genres", "More Genres", true, true, QuanbenBrowse.MoreGenreOptions),
+                ],
+                onFilterChangedAsync),
+            CzBooksBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "CZBooks Filters",
+                defaultKey: "all",
+                popularKey: "favorite",
+                recentLabel: "Popular",
+                popularLabel: "Bookmarked",
+                extraPresetLabel: "Completed",
+                extraPresetKey: "finish",
+                buildUrl: CzBooksBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("ranking", "Rankings & Lists", true, false, CzBooksBrowse.RankingOptions),
+                    ("genre", "Genres & Demographics", true, true, CzBooksBrowse.GenreOptions),
+                ],
+                onFilterChangedAsync),
+            XbanxiaBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "Xbanxia Filters",
+                defaultKey: "1",
+                popularKey: "2",
+                recentLabel: "BL / Fanfic",
+                popularLabel: "Male Lead",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: XbanxiaBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("category", "Categories", true, false, XbanxiaBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
+            BiqugeTwBrowse => CreateSingleTargetController(
+                page,
+                sheetTitle: "Biquge.tw Filters",
+                defaultKey: "",
+                popularKey: "xuanhuan",
+                recentLabel: "All",
+                popularLabel: "Fantasy",
+                extraPresetLabel: null,
+                extraPresetKey: null,
+                buildUrl: BiqugeTwBrowse.BuildUrlForKey,
+                groups:
+                [
+                    ("category", "Categories", true, false, BiqugeTwBrowse.CategoryOptions),
+                ],
+                onFilterChangedAsync),
             _ => null,
         };
     }
@@ -477,6 +625,418 @@ internal static class SourceFilterSheetFactory
                     () => $"Sort: {GroupedFilterSheetController<NoveldexFilterState>.LookupLabel(NoveldexBrowse.SortOptions, s.Sort, "Recently Updated")}",
                     () => !string.Equals(s.Sort, "recently-updated", StringComparison.Ordinal)),
             ],
+            onApplyAsync: onApplyAsync);
+    }
+
+    private static ISourceFilterSheetController CreateSto9Controller(
+        SourceBrowsePage page,
+        Func<Task> onApplyAsync)
+    {
+        return new GroupedFilterSheetController<Sto9FilterState>(
+            page,
+            sheetTitle: "Sto9 Filters",
+            initialState: new Sto9FilterState(),
+            supportsSearchWithFilters: false,
+            cloneState: s => s.Clone(),
+            copyState: (src, dst) => dst.CopyFrom(src),
+            resetState: s => s.Reset(),
+            countActive: s => s.ActiveFilterCount,
+            formatDraftSubtitle: s =>
+            {
+                string sort = GroupedFilterSheetController<Sto9FilterState>.LookupLabel(Sto9Browse.SortOptions, s.Sort, "Hot & New");
+                string status = GroupedFilterSheetController<Sto9FilterState>.LookupLabel(Sto9Browse.StatusOptions, s.Status, "All");
+                string cat = GroupedFilterSheetController<Sto9FilterState>.LookupLabel(Sto9Browse.CategoryOptions, s.Category, "All");
+                return $"{sort} · {status} · {cat}";
+            },
+            buildUrl: (s, _, p) => s.BuildUrl(p),
+            buildGroupSpecs: s =>
+            [
+                new FilterGroupSpec
+                {
+                    Key = "sort",
+                    Title = "Sort / Ranking",
+                    Options = Sto9Browse.SortOptions,
+                    DefaultSingleValue = "newhot",
+                    GetSingleValue = () => s.Sort,
+                    SetSingleValue = v => s.Sort = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "status",
+                    Title = "Status",
+                    Options = Sto9Browse.StatusOptions,
+                    DefaultSingleValue = "0",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Status,
+                    SetSingleValue = v => s.Status = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "category",
+                    Title = "Categories",
+                    Options = Sto9Browse.CategoryOptions,
+                    DefaultSingleValue = "0",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Category,
+                    SetSingleValue = v => s.Category = v,
+                },
+            ],
+            buildPresets: s =>
+            [
+                new TopBarPresetSpec(
+                    "Hot & New",
+                    () => s.IsDefault,
+                    () => s.Reset()),
+                new TopBarPresetSpec(
+                    "Popular",
+                    () => string.Equals(s.Sort, "weekvisit", StringComparison.Ordinal) &&
+                          string.Equals(s.Category, "0", StringComparison.Ordinal) &&
+                          string.Equals(s.Status, "0", StringComparison.Ordinal),
+                    () => { s.Reset(); s.Sort = "weekvisit"; }),
+            ],
+            buildGroupPills: s =>
+            [
+                new TopBarGroupPillSpec(
+                    "category",
+                    () => !string.Equals(s.Category, "0", StringComparison.Ordinal)
+                        ? $"Category: {GroupedFilterSheetController<Sto9FilterState>.LookupLabel(Sto9Browse.CategoryOptions, s.Category, "All")}"
+                        : "Category",
+                    () => !string.Equals(s.Category, "0", StringComparison.Ordinal)),
+                new TopBarGroupPillSpec(
+                    "status",
+                    () => !string.Equals(s.Status, "0", StringComparison.Ordinal) ? "Status: Completed" : "Status",
+                    () => !string.Equals(s.Status, "0", StringComparison.Ordinal)),
+                new TopBarGroupPillSpec(
+                    "sort",
+                    () => $"Sort: {GroupedFilterSheetController<Sto9FilterState>.LookupLabel(Sto9Browse.SortOptions, s.Sort, "Hot & New")}",
+                    () => !string.Equals(s.Sort, "newhot", StringComparison.Ordinal)),
+            ],
+            onApplyAsync: onApplyAsync);
+    }
+
+    private static ISourceFilterSheetController CreateShubaController(
+        SourceBrowsePage page,
+        Func<Task> onApplyAsync)
+    {
+        return new GroupedFilterSheetController<ShubaFilterState>(
+            page,
+            sheetTitle: "69shuba Filters",
+            initialState: new ShubaFilterState(),
+            supportsSearchWithFilters: false,
+            cloneState: s => s.Clone(),
+            copyState: (src, dst) => dst.CopyFrom(src),
+            resetState: s => s.Reset(),
+            countActive: s => s.ActiveFilterCount,
+            formatDraftSubtitle: s =>
+            {
+                string sort = GroupedFilterSheetController<ShubaFilterState>.LookupLabel(ShubaBrowse.SortOptions, s.Sort, "Monthly Views");
+                string status = GroupedFilterSheetController<ShubaFilterState>.LookupLabel(ShubaBrowse.StatusOptions, s.Status, "All");
+                string cat = GroupedFilterSheetController<ShubaFilterState>.LookupLabel(ShubaBrowse.CategoryOptions, s.Category, "All");
+                return $"{sort} · {status} · {cat}";
+            },
+            buildUrl: (s, _, p) => s.BuildUrl(p),
+            buildGroupSpecs: s =>
+            [
+                new FilterGroupSpec
+                {
+                    Key = "sort",
+                    Title = "Ranking / Sort",
+                    Options = ShubaBrowse.SortOptions,
+                    DefaultSingleValue = "monthvisit",
+                    GetSingleValue = () => s.Sort,
+                    SetSingleValue = v => s.Sort = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "status",
+                    Title = "Status",
+                    Options = ShubaBrowse.StatusOptions,
+                    DefaultSingleValue = "0",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Status,
+                    SetSingleValue = v => s.Status = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "category",
+                    Title = "Categories",
+                    Options = ShubaBrowse.CategoryOptions,
+                    DefaultSingleValue = "0",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Category,
+                    SetSingleValue = v => s.Category = v,
+                },
+            ],
+            buildPresets: s =>
+            [
+                new TopBarPresetSpec(
+                    "Popular",
+                    () => s.IsDefault,
+                    () => s.Reset()),
+                new TopBarPresetSpec(
+                    "Recent",
+                    () => string.Equals(s.Sort, "lastupdate", StringComparison.Ordinal) &&
+                          string.Equals(s.Category, "0", StringComparison.Ordinal) &&
+                          string.Equals(s.Status, "0", StringComparison.Ordinal),
+                    () => { s.Reset(); s.Sort = "lastupdate"; }),
+            ],
+            buildGroupPills: s =>
+            [
+                new TopBarGroupPillSpec(
+                    "category",
+                    () => !string.Equals(s.Category, "0", StringComparison.Ordinal)
+                        ? $"Category: {GroupedFilterSheetController<ShubaFilterState>.LookupLabel(ShubaBrowse.CategoryOptions, s.Category, "All")}"
+                        : "Category",
+                    () => !string.Equals(s.Category, "0", StringComparison.Ordinal)),
+                new TopBarGroupPillSpec(
+                    "status",
+                    () => !string.Equals(s.Status, "0", StringComparison.Ordinal) ? "Status: Completed" : "Status",
+                    () => !string.Equals(s.Status, "0", StringComparison.Ordinal)),
+                new TopBarGroupPillSpec(
+                    "sort",
+                    () => $"Sort: {GroupedFilterSheetController<ShubaFilterState>.LookupLabel(ShubaBrowse.SortOptions, s.Sort, "Monthly Views")}",
+                    () => !string.Equals(s.Sort, "monthvisit", StringComparison.Ordinal)),
+            ],
+            onApplyAsync: onApplyAsync);
+    }
+
+    private static ISourceFilterSheetController CreateIshukuController(
+        SourceBrowsePage page,
+        Func<Task> onApplyAsync)
+    {
+        return new GroupedFilterSheetController<IshukuFilterState>(
+            page,
+            sheetTitle: "Ishuku Filters",
+            initialState: new IshukuFilterState(),
+            supportsSearchWithFilters: true,
+            cloneState: s => s.Clone(),
+            copyState: (src, dst) => dst.CopyFrom(src),
+            resetState: s => s.Reset(),
+            countActive: s => s.ActiveFilterCount,
+            formatDraftSubtitle: s =>
+            {
+                int total = s.ActiveFilterCount;
+                return total == 0
+                    ? "Popular · All genres & tags"
+                    : $"{total} filter{(total == 1 ? "" : "s")} selected";
+            },
+            buildUrl: (s, q, p) => s.BuildUrl(q, p),
+            buildGroupSpecs: s =>
+            [
+                new FilterGroupSpec
+                {
+                    Key = "sort",
+                    Title = "Sort By",
+                    Options = IshukuBrowse.SortOptions,
+                    DefaultSingleValue = "popularity",
+                    GetSingleValue = () => s.Sort,
+                    SetSingleValue = v => s.Sort = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "status",
+                    Title = "Status",
+                    Options = IshukuBrowse.StatusOptions,
+                    DefaultSingleValue = "",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Status,
+                    SetSingleValue = v => s.Status = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "genre",
+                    Title = "Genres & Tags",
+                    IsMultiSelect = true,
+                    Searchable = true,
+                    DefaultExpanded = true,
+                    Options = IshukuBrowse.GenreOptions,
+                    GetMultiSet = () => s.Genres,
+                },
+            ],
+            buildPresets: s =>
+            [
+                new TopBarPresetSpec(
+                    "Popular",
+                    () => s.IsDefault,
+                    () => s.Reset()),
+                new TopBarPresetSpec(
+                    "Recent",
+                    () => string.Equals(s.Sort, "updated", StringComparison.Ordinal) &&
+                          string.IsNullOrEmpty(s.Status) &&
+                          s.Genres.Count == 0,
+                    () => { s.Reset(); s.Sort = "updated"; }),
+            ],
+            buildGroupPills: s =>
+            [
+                new TopBarGroupPillSpec(
+                    "genre",
+                    () => FormatMultiSummary("Genres & Tags", s.Genres, IshukuBrowse.GenreOptions),
+                    () => s.Genres.Count > 0),
+                new TopBarGroupPillSpec(
+                    "status",
+                    () => !string.IsNullOrEmpty(s.Status)
+                        ? $"Status: {GroupedFilterSheetController<IshukuFilterState>.LookupLabel(IshukuBrowse.StatusOptions, s.Status, "Any")}"
+                        : "Status",
+                    () => !string.IsNullOrEmpty(s.Status)),
+                new TopBarGroupPillSpec(
+                    "sort",
+                    () => $"Sort: {GroupedFilterSheetController<IshukuFilterState>.LookupLabel(IshukuBrowse.SortOptions, s.Sort, "Popular")}",
+                    () => !string.Equals(s.Sort, "popularity", StringComparison.Ordinal)),
+            ],
+            onApplyAsync: onApplyAsync);
+    }
+
+    private static ISourceFilterSheetController CreateYamiboController(
+        SourceBrowsePage page,
+        Func<Task> onApplyAsync)
+    {
+        return new GroupedFilterSheetController<YamiboFilterState>(
+            page,
+            sheetTitle: "Yamibo Filters",
+            initialState: new YamiboFilterState(),
+            supportsSearchWithFilters: false,
+            cloneState: s => s.Clone(),
+            copyState: (src, dst) => dst.CopyFrom(src),
+            resetState: s => s.Reset(),
+            countActive: s => s.ActiveFilterCount,
+            formatDraftSubtitle: s =>
+            {
+                string filter = GroupedFilterSheetController<YamiboFilterState>.LookupLabel(YamiboBrowse.FilterOptions, s.Filter, "All Works");
+                string sort = GroupedFilterSheetController<YamiboFilterState>.LookupLabel(YamiboBrowse.SortOptions, s.Sort, "Recently Updated");
+                return $"{filter} · {sort}";
+            },
+            buildUrl: (s, _, p) => s.BuildUrl(p),
+            buildGroupSpecs: s =>
+            [
+                new FilterGroupSpec
+                {
+                    Key = "filter",
+                    Title = "Work Type / Status",
+                    Options = YamiboBrowse.FilterOptions,
+                    DefaultSingleValue = "",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Filter,
+                    SetSingleValue = v => s.Filter = v,
+                },
+                new FilterGroupSpec
+                {
+                    Key = "sort",
+                    Title = "Sort By",
+                    Options = YamiboBrowse.SortOptions,
+                    DefaultSingleValue = "-updated_at",
+                    DefaultExpanded = true,
+                    GetSingleValue = () => s.Sort,
+                    SetSingleValue = v => s.Sort = v,
+                },
+            ],
+            buildPresets: s =>
+            [
+                new TopBarPresetSpec(
+                    "Recent",
+                    () => s.IsDefault,
+                    () => s.Reset()),
+                new TopBarPresetSpec(
+                    "Popular",
+                    () => string.IsNullOrEmpty(s.Filter) &&
+                          string.Equals(s.Sort, "-viewCount", StringComparison.Ordinal),
+                    () => { s.Reset(); s.Sort = "-viewCount"; }),
+            ],
+            buildGroupPills: s =>
+            [
+                new TopBarGroupPillSpec(
+                    "filter",
+                    () => !string.IsNullOrEmpty(s.Filter)
+                        ? GroupedFilterSheetController<YamiboFilterState>.LookupLabel(YamiboBrowse.FilterOptions, s.Filter, "All Works")
+                        : "Type & Status",
+                    () => !string.IsNullOrEmpty(s.Filter)),
+                new TopBarGroupPillSpec(
+                    "sort",
+                    () => $"Sort: {GroupedFilterSheetController<YamiboFilterState>.LookupLabel(YamiboBrowse.SortOptions, s.Sort, "Recently Updated")}",
+                    () => !string.Equals(s.Sort, "-updated_at", StringComparison.Ordinal)),
+            ],
+            onApplyAsync: onApplyAsync);
+    }
+
+    private static ISourceFilterSheetController CreateSingleTargetController(
+        SourceBrowsePage page,
+        string sheetTitle,
+        string defaultKey,
+        string popularKey,
+        string recentLabel,
+        string popularLabel,
+        string? extraPresetLabel,
+        string? extraPresetKey,
+        Func<string, int, string> buildUrl,
+        IReadOnlyList<(string Key, string Title, bool DefaultExpanded, bool Searchable, IReadOnlyList<BrowseFilterOption> Options)> groups,
+        Func<Task> onApplyAsync)
+    {
+        var allOptions = groups.SelectMany(g => g.Options).ToArray();
+
+        return new GroupedFilterSheetController<SingleTargetFilterState>(
+            page,
+            sheetTitle: sheetTitle,
+            initialState: new SingleTargetFilterState(defaultKey),
+            supportsSearchWithFilters: false,
+            cloneState: s => s.Clone(),
+            copyState: (src, dst) => dst.CopyFrom(src),
+            resetState: s => s.Reset(),
+            countActive: s => s.ActiveFilterCount,
+            formatDraftSubtitle: s =>
+                $"Selected: {GroupedFilterSheetController<SingleTargetFilterState>.LookupLabel(allOptions, s.SelectedKey, recentLabel)}",
+            buildUrl: (s, _, p) => buildUrl(s.SelectedKey, p),
+            buildGroupSpecs: s => groups.Select(g => new FilterGroupSpec
+            {
+                Key = g.Key,
+                Title = g.Title,
+                Options = g.Options,
+                DefaultSingleValue = defaultKey,
+                DefaultExpanded = g.DefaultExpanded,
+                Searchable = g.Searchable,
+                GetSingleValue = () => s.SelectedKey,
+                SetSingleValue = v => s.SelectedKey = v,
+            }).ToArray(),
+            buildPresets: s =>
+            {
+                var presets = new List<TopBarPresetSpec>
+                {
+                    new(
+                        recentLabel,
+                        () => string.Equals(s.SelectedKey, defaultKey, StringComparison.Ordinal),
+                        () => s.SelectedKey = defaultKey),
+                    new(
+                        popularLabel,
+                        () => string.Equals(s.SelectedKey, popularKey, StringComparison.Ordinal),
+                        () => s.SelectedKey = popularKey),
+                };
+
+                if (!string.IsNullOrEmpty(extraPresetLabel) && !string.IsNullOrEmpty(extraPresetKey))
+                {
+                    string capturedKey = extraPresetKey;
+                    presets.Add(new TopBarPresetSpec(
+                        extraPresetLabel,
+                        () => string.Equals(s.SelectedKey, capturedKey, StringComparison.Ordinal),
+                        () => s.SelectedKey = capturedKey));
+                }
+
+                return presets;
+            },
+            buildGroupPills: s => groups.Select(g =>
+            {
+                var captured = g;
+                return new TopBarGroupPillSpec(
+                    captured.Key,
+                    () =>
+                    {
+                        var match = captured.Options.FirstOrDefault(o =>
+                            string.Equals(o.Value, s.SelectedKey, StringComparison.Ordinal));
+                        return match != null && !string.Equals(match.Value, defaultKey, StringComparison.Ordinal)
+                            ? $"{captured.Title}: {match.Label}"
+                            : captured.Title;
+                    },
+                    () => captured.Options.Any(o =>
+                        string.Equals(o.Value, s.SelectedKey, StringComparison.Ordinal) &&
+                        !string.Equals(o.Value, defaultKey, StringComparison.Ordinal)));
+            }).ToArray(),
             onApplyAsync: onApplyAsync);
     }
 

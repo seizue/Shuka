@@ -3,9 +3,55 @@ using System.Text.RegularExpressions;
 namespace Shuka.Core.Adapters;
 
 /// <summary>
+/// Combinable filter state matching <c>https://www.69shuba.com/novels/{sort}_{cat}_{status}_{page}.htm</c>.
+/// </summary>
+public sealed class ShubaFilterState
+{
+    public string Sort { get; set; } = "monthvisit";
+    public string Category { get; set; } = "0";
+    public string Status { get; set; } = "0";
+
+    public bool IsDefault =>
+        string.Equals(Sort, "monthvisit", StringComparison.Ordinal) &&
+        string.Equals(Category, "0", StringComparison.Ordinal) &&
+        string.Equals(Status, "0", StringComparison.Ordinal);
+
+    public int ActiveFilterCount
+    {
+        get
+        {
+            int count = 0;
+            if (!string.Equals(Sort, "monthvisit", StringComparison.Ordinal)) count++;
+            if (!string.Equals(Category, "0", StringComparison.Ordinal)) count++;
+            if (!string.Equals(Status, "0", StringComparison.Ordinal)) count++;
+            return count;
+        }
+    }
+
+    public ShubaFilterState Clone() => new() { Sort = Sort, Category = Category, Status = Status };
+
+    public void CopyFrom(ShubaFilterState other)
+    {
+        Sort = other.Sort;
+        Category = other.Category;
+        Status = other.Status;
+    }
+
+    public void Reset()
+    {
+        Sort = "monthvisit";
+        Category = "0";
+        Status = "0";
+    }
+
+    public string BuildUrl(int page = 1) =>
+        ShubaBrowse.BuildFilterUrl(Sort, Category, Status, page);
+}
+
+/// <summary>
 /// Browse/discover support for 69shuba.com (69书吧).
 ///
-/// Recent:  https://www.69shuba.com/last.html          (no pagination — single page)
+/// Recent:  https://www.69shuba.com/novels/lastupdate_0_0_{page}.htm
 /// Popular: https://www.69shuba.com/novels/monthvisit_0_0_{page}.htm
 /// Search:  https://www.69shuba.com/search.htm?searchkey={query}&amp;page={page}
 ///
@@ -23,6 +69,55 @@ public class ShubaBrowse : IBrowsableAdapter
     private const int PageSize = 50;
 
     public string HomeUrl => "https://www.69shuba.com/novels/monthvisit_0_0_1.htm";
+
+    public static readonly IReadOnlyList<BrowseFilterOption> SortOptions =
+    [
+        new("monthvisit", "Monthly Views"),
+        new("weekvisit",  "Weekly Views"),
+        new("allvisit",   "All-Time Views"),
+        new("monthvote",  "Monthly Recs"),
+        new("weekvote",   "Weekly Recs"),
+        new("allvote",    "All-Time Recs"),
+        new("goodnum",    "Top Favorites"),
+        new("lastupdate", "Recently Updated"),
+        new("postdate",   "New Releases"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> StatusOptions =
+    [
+        new("0", "All"),
+        new("1", "Completed"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("0",  "All"),
+        new("1",  "Fantasy"),
+        new("2",  "Cultivation & Wuxia"),
+        new("3",  "Romance"),
+        new("4",  "History & Military"),
+        new("5",  "Gaming & Sports"),
+        new("6",  "Sci-Fi"),
+        new("7",  "Mystery & Horror"),
+        new("8",  "Fanfiction"),
+        new("9",  "Urban"),
+        new("10", "Workplace"),
+        new("11", "Time Travel"),
+        new("12", "Campus"),
+    ];
+
+    public static string BuildFilterUrl(
+        string sort = "monthvisit",
+        string category = "0",
+        string status = "0",
+        int page = 1)
+    {
+        if (page < 1) page = 1;
+        string safeSort = string.IsNullOrWhiteSpace(sort) ? "monthvisit" : sort.Trim();
+        string safeCat = string.IsNullOrWhiteSpace(category) ? "0" : category.Trim();
+        string safeStatus = string.IsNullOrWhiteSpace(status) ? "0" : status.Trim();
+        return $"https://www.69shuba.com/novels/{safeSort}_{safeCat}_{safeStatus}_{page}.htm";
+    }
 
     public string GetRecentUrl(int page = 1) =>
         $"https://www.69shuba.com/novels/monthvisit_0_0_{page}.htm";

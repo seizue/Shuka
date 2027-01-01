@@ -775,4 +775,34 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("DiscoverService.GroupSourcesForBrowse(", discoverSources);
         Assert.Contains("DiscoverService.GroupSourcesByLanguage(", discoverSources);
     }
+
+    [Fact]
+    public void SourceFilterSheetFactory_wires_raw_chinese_sources()
+    {
+        string factory = Read("Shuka.Android/Controls/SourceFilterSheetFactory.cs");
+
+        foreach (string adapterName in new[]
+        {
+            "Sto9Browse", "ShubaBrowse", "IshukuBrowse", "YamiboBrowse",
+            "ShukuBrowse", "ShubaowBrowse", "DmxsBrowse", "FushuwBrowse",
+            "JpxsBrowse", "QuanbenBrowse", "CzBooksBrowse", "XbanxiaBrowse",
+            "BiqugeTwBrowse",
+        })
+        {
+            Assert.Contains(adapterName, factory);
+        }
+    }
+
+    [Fact]
+    public void CloudflareBrowse_does_not_abort_silent_bypass_on_fastpath_or_30s_timeout()
+    {
+        string bypass       = Read("Shuka.Android/Platform/WebViewCloudflareBypass.cs");
+        string sourceBrowse = Read("Shuka.Android/Pages/SourceBrowsePage.xaml.cs");
+
+        Assert.DoesNotContain("catch (OperationCanceledException) { throw; }", bypass);
+        Assert.Contains("catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }", bypass);
+        Assert.Contains("_source.RequiresCfBypass ? 65 : 90", sourceBrowse);
+        Assert.Contains("browseTimeoutCts.IsCancellationRequested && !activeCts.IsCancellationRequested", sourceBrowse);
+        Assert.Contains("timedOut && _source.RequiresCfBypass", sourceBrowse);
+    }
 }

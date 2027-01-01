@@ -4,6 +4,47 @@ using System.Text.RegularExpressions;
 namespace Shuka.Core.Adapters;
 
 /// <summary>
+/// Combinable filter state matching <c>https://www.yamibo.com/novel/list</c>.
+/// </summary>
+public sealed class YamiboFilterState
+{
+    public string Filter { get; set; } = "";
+    public string Sort { get; set; } = "-updated_at";
+
+    public bool IsDefault =>
+        string.IsNullOrEmpty(Filter) &&
+        string.Equals(Sort, "-updated_at", StringComparison.Ordinal);
+
+    public int ActiveFilterCount
+    {
+        get
+        {
+            int count = 0;
+            if (!string.IsNullOrEmpty(Filter)) count++;
+            if (!string.Equals(Sort, "-updated_at", StringComparison.Ordinal)) count++;
+            return count;
+        }
+    }
+
+    public YamiboFilterState Clone() => new() { Filter = Filter, Sort = Sort };
+
+    public void CopyFrom(YamiboFilterState other)
+    {
+        Filter = other.Filter;
+        Sort = other.Sort;
+    }
+
+    public void Reset()
+    {
+        Filter = "";
+        Sort = "-updated_at";
+    }
+
+    public string BuildUrl(int page = 1) =>
+        YamiboBrowse.BuildFilterUrl(Filter, Sort, page);
+}
+
+/// <summary>
 /// Browse/discover support for yamibo.com (百合会).
 ///
 /// 百合会 is the largest Chinese yuri/GL novel community — user-uploaded,
@@ -24,6 +65,58 @@ public class YamiboBrowse : IBrowsableAdapter
     public string Description      => "Chinese novels · Yuri / GL original novels";
     public string IconGlyph        => "\uE894"; // language (globe)
     public bool   RequiresCfBypass => false;
+
+    public static readonly IReadOnlyList<BrowseFilterOption> FilterOptions =
+    [
+        new("",       "All Works"),
+        new("1",      "Original (原创)"),
+        new("2",      "2D Fanfic (二次元同人)"),
+        new("3",      "3D Fanfic (三次元同人)"),
+        new("finish", "Completed (完结)"),
+        new("signed", "Signed (签约)"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> SortOptions =
+    [
+        new("-updated_at", "Recently Updated"),
+        new("-viewCount",  "Most Viewed"),
+        new("-wordCount",  "Word Count"),
+        new("-favCount",   "Most Favorited"),
+        new("workTitle",   "Title (A-Z)"),
+    ];
+
+    public static string BuildFilterUrl(string filter = "", string sort = "-updated_at", int page = 1)
+    {
+        if (page < 1) page = 1;
+        string safeFilter = filter?.Trim() ?? "";
+        string safeSort = string.IsNullOrWhiteSpace(sort) ? "-updated_at" : sort.Trim();
+
+        var parts = new List<string>();
+        if (!string.IsNullOrEmpty(safeFilter))
+            parts.Add($"q={Uri.EscapeDataString(safeFilter)}");
+        if (!string.Equals(safeSort, "-updated_at", StringComparison.Ordinal))
+            parts.Add($"sort={Uri.EscapeDataString(safeSort)}");
+        if (page > 1)
+        {
+            parts.Add($"page={page}");
+            parts.Add("per-page=50");
+        }
+
+        return parts.Count == 0
+            ? "https://www.yamibo.com/novel/list"
+            : $"https://www.yamibo.com/novel/list?{string.Join("&", parts)}";
+    }
+
+    public IReadOnlyList<SourceFilter>? Filters =>
+    [
+        new("Recent",      page => BuildFilterUrl("", "-updated_at", page)),
+        new("Popular",     page => BuildFilterUrl("", "-viewCount", page)),
+        new("Original",    page => BuildFilterUrl("1", "-updated_at", page)),
+        new("2D Fanfic",   page => BuildFilterUrl("2", "-updated_at", page)),
+        new("3D Fanfic",   page => BuildFilterUrl("3", "-updated_at", page)),
+        new("Completed",   page => BuildFilterUrl("finish", "-updated_at", page)),
+        new("Signed",      page => BuildFilterUrl("signed", "-updated_at", page)),
+    ];
 
     public string GetRecentUrl(int page = 1) =>
         page == 1

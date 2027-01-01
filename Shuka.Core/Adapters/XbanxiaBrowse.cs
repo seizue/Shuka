@@ -44,6 +44,16 @@ public class XbanxiaBrowse : IBrowsableAdapter
         (12, "BG Fanfic"),
     ];
 
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+        Categories.Select(c => new BrowseFilterOption(c.Cat.ToString(), c.Name)).ToArray();
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        int cat = int.TryParse(key, out int parsed) && parsed > 0 ? parsed : 1;
+        return CategoryUrl(cat, page);
+    }
+
     private static string CategoryUrl(int cat, int page) => $"{Host}/list/{cat}_{page}.html";
 
     // Category listings are the site's browse endpoints, exposed as filters.

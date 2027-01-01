@@ -30,6 +30,46 @@ public class CzBooksBrowse : IBrowsableAdapter
     public string GetSearchUrl(string query, int page = 1) =>
         $"https://czbooks.net/s/{Uri.EscapeDataString(query)}/{page}";
 
+    public static readonly IReadOnlyList<BrowseFilterOption> RankingOptions =
+    [
+        new("all",      "Popular"),
+        new("normal",   "Featured"),
+        new("favorite", "Bookmarked"),
+        new("finish",   "Completed"),
+        new("creator",  "Originals"),
+        new("hot",      "Adult Ranking"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> GenreOptions =
+    [
+        new("xuanhuan",    "Fantasy"),
+        new("yanqing",     "Romance"),
+        new("xianxia",     "Xianxia"),
+        new("lishi",       "Military & History"),
+        new("wangyou",     "Sci-Fi"),
+        new("lingyi",      "Supernatural"),
+        new("fanatsy",     "Fantasy Adventure"),
+        new("danmei",      "BL"),
+        new("baihe",       "GL"),
+        new("tongren",     "Female Fanfic"),
+        new("erciyuan",    "Original & Fanfic"),
+        new("japan",       "Japanese"),
+        new("drama",       "TV Drama"),
+        new("classicbook", "Classics"),
+        new("suspense",    "Mystery"),
+        new("girl",        "Female-Oriented"),
+        new("short",       "Short Stories"),
+        new("herotic",     "Adult"),
+        new("blerotic",    "BL Adult"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "all" : key.Trim().Trim('/');
+        return page <= 1 ? $"https://czbooks.net/c/{k}" : $"https://czbooks.net/c/{k}/{page}";
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => _filters;
     private static readonly SourceFilter[] _filters =
     [
@@ -61,9 +101,7 @@ public class CzBooksBrowse : IBrowsableAdapter
     ];
 
     private static SourceFilter CategoryFilter(string name, string slug) =>
-        new(name, page => page <= 1
-            ? $"https://czbooks.net/c/{slug}"
-            : $"https://czbooks.net/c/{slug}/{page}");
+        new(name, page => BuildUrlForKey(slug, page));
 
     public ListingPage ParseListing(string html, string pageUrl)
     {

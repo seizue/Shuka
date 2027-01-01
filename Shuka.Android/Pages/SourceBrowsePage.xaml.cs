@@ -1119,31 +1119,42 @@ public partial class SourceBrowsePage : ContentPage
 
         var activeCts = _browseCts;
         bool dispatchedToMain = false;
+        bool timedOut = false;
         try
         {
-            int timeoutSec = _source.RequiresCfBypass ? 30 : 90;
+            // Silent CF bypass runs up to 2 x 20s + 2s delay (plus optional 15s fast-path),
+            // so CF-protected sources need > 57s before timing out the browse request.
+            int timeoutSec = _source.RequiresCfBypass ? 65 : 90;
             using var browseTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSec));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(browseTimeoutCts.Token, activeCts.Token);
 
             ListingPage result;
-            if (_filterController != null && (_filterController.SupportsSearchWithFilters || _mode != BrowseMode.Search))
+            try
             {
-                string filterUrl = _filterController.BuildBrowseUrl(
-                    _mode == BrowseMode.Search ? _query : "",
-                    _page);
-                result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
-            }
-            else
-            {
-                result = _mode switch
+                if (_filterController != null && (_filterController.SupportsSearchWithFilters || _mode != BrowseMode.Search))
                 {
-                    BrowseMode.Popular => await _service.GetPopularAsync(_source, _page, ct: linkedCts.Token),
-                    BrowseMode.Top500 => await GetTop500PageAsync(_source, _page, linkedCts.Token),
-                    BrowseMode.Search => await _service.SearchAsync(_source, _query, _page, ct: linkedCts.Token),
-                    _ => _activeFilter != null
-                        ? await _service.FetchPageAsync(_source, _activeFilter.UrlGenerator(_page), ct: linkedCts.Token)
-                        : await _service.GetRecentAsync(_source, _page, ct: linkedCts.Token),
-                };
+                    string filterUrl = _filterController.BuildBrowseUrl(
+                        _mode == BrowseMode.Search ? _query : "",
+                        _page);
+                    result = await _service.FetchPageAsync(_source, filterUrl, ct: linkedCts.Token);
+                }
+                else
+                {
+                    result = _mode switch
+                    {
+                        BrowseMode.Popular => await _service.GetPopularAsync(_source, _page, ct: linkedCts.Token),
+                        BrowseMode.Top500 => await GetTop500PageAsync(_source, _page, linkedCts.Token),
+                        BrowseMode.Search => await _service.SearchAsync(_source, _query, _page, ct: linkedCts.Token),
+                        _ => _activeFilter != null
+                            ? await _service.FetchPageAsync(_source, _activeFilter.UrlGenerator(_page), ct: linkedCts.Token)
+                            : await _service.GetRecentAsync(_source, _page, ct: linkedCts.Token),
+                    };
+                }
+            }
+            catch (OperationCanceledException) when (browseTimeoutCts.IsCancellationRequested && !activeCts.IsCancellationRequested)
+            {
+                timedOut = true;
+                throw;
             }
 
             _hasMore = result.HasNextPage;
@@ -1212,7 +1223,9 @@ public partial class SourceBrowsePage : ContentPage
                 try
                 {
                     LoadingState.IsVisible = false;
-                    if ((ex is CloudflareExpiredException || ex.InnerException is CloudflareExpiredException) &&
+                    if ((ex is CloudflareExpiredException ||
+                         ex.InnerException is CloudflareExpiredException ||
+                         (timedOut && _source.RequiresCfBypass)) &&
                         _displayNovels.Count == 0)
                     {
                         ShowWebViewOnlyState();
@@ -1223,9 +1236,12 @@ public partial class SourceBrowsePage : ContentPage
                     ListRefreshView.IsVisible = _displayNovels.Count > 0;
                     if (_displayNovels.Count == 0)
                     {
+                        string errMsg = timedOut
+                            ? "Request timed out. Pull to refresh or tap Open in WebView."
+                            : ex.Message;
                         var errLabel = new Label
                         {
-                            Text = $"Failed to load: {ex.Message}",
+                            Text = $"Failed to load: {errMsg}",
                             FontSize = 12,
                             HorizontalOptions = LayoutOptions.Center,
                             Margin = new Thickness(16),

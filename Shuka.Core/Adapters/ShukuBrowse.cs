@@ -39,14 +39,93 @@ public class ShukuBrowse : IBrowsableAdapter
             ? "https://www.52shuku.net/tuijian/gl_top.html"
             : $"https://www.52shuku.net/tuijian/gl_top_{page}.html";
 
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("xiandaidushi", "Modern Danmei (现代耽美)"),
+        new("chuanyue",     "Transmigration Danmei (穿越耽美)"),
+        new("jiakong",      "Ancient Danmei (古架耽美)"),
+        new("gl",           "GL / Baihe (百合)"),
+        new("bl",           "BL / Fanfic (综漫同人)"),
+        new("yanqing",      "Romance (言情)"),
+        new("nan",          "Male Lead (男频)"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> RankingOptions =
+    [
+        new("tuijian/gl_top",                "GL Top 500"),
+        new("tuijian/30day_DanMei_Top100",   "BL Monthly Top 100"),
+        new("tuijian/DanMei_top100",         "BL Yearly Top 100"),
+        new("tuijian/30day_GL_Top100",       "GL Monthly Top 100"),
+        new("tuijian/gl_top100",             "GL Yearly Top 100"),
+        new("tuijian/30day_YanQing_Top100",  "Romance Monthly Top 100"),
+        new("tuijian/yanqing_top100",        "Romance Yearly Top 100"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> BlTagOptions =
+    [
+        new("Tags/ZhuGongWen_BL",       "Seme (主攻文)"),
+        new("Tags/ZhuShouWen_BL",       "Uke (主受文)"),
+        new("Tags/HuGongWen_BL",        "Switch (互攻文)"),
+        new("Tags/WuCp_BL",             "No CP (无CP)"),
+        new("Tags/ABO_BL",              "ABO"),
+        new("Tags/ShaoXiang_BL",        "Guideverse (哨向)"),
+        new("Tags/KuaiChuanWen_BL",     "Quick Transmigration (快穿)"),
+        new("Tags/ChuanShu_BL",         "Transmigrated into Book (穿书)"),
+        new("Tags/WuXianLiu_BL",        "Infinite Flow (无限流)"),
+        new("Tags/XiTongWen_BL",        "System (系统文)"),
+        new("Tags/YuLeQuan_BL",         "Entertainment (娱乐圈)"),
+        new("Tags/XiaoYuanWen_BL",      "Campus (校园文)"),
+        new("Tags/ZhongTianWen_BL",     "Farming (种田文)"),
+        new("Tags/XianXiaWen_BL",       "Xianxia (仙侠文)"),
+        new("Tags/XingJiWen_BL",        "Interstellar (星际文)"),
+        new("Tags/MoShiWen_BL",         "Apocalypse (末世文)"),
+        new("Tags/ChongZuWen_BL",       "Zerg (虫族文)"),
+        new("Tags/TianChongWen_BL",     "Sweet Romance (甜宠文)"),
+        new("Tags/ShuangWen_BL",        "Power Fantasy (爽文)"),
+        new("Tags/NveWen_BL",           "Angst (虐恋)"),
+        new("Tags/PoJingChongYuan_BL",  "Broken Mirror Reunited (破镜重圆)"),
+        new("Tags/HunHouWen_BL",        "Marriage First (先婚后爱)"),
+        new("Tags/QiangQiangWen_BL",    "Strong x Strong (强强文)"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> BgTagOptions =
+    [
+        new("Tags/XianYan_BG",          "Modern Romance (现言)"),
+        new("Tags/GuYan_BG",            "Ancient Romance (古言)"),
+        new("Tags/NianDai70_BG",        "1970s Era (七零年代)"),
+        new("Tags/KuaiChuanWen_BG",     "Quick Transmigration (快穿)"),
+        new("Tags/GongDouWen_BG",       "Palace Intrigue (宫斗)"),
+        new("Tags/NvPeiWen_BG",         "Female Supporting (女配文)"),
+        new("Tags/TianChongWen_BG",     "Sweet Romance (甜宠文)"),
+        new("Tags/ShuangWen_BG",        "Power Fantasy (爽文)"),
+        new("Tags/WuCp_BG",             "No CP (无CP)"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "xiandaidushi" : key.Trim().Trim('/');
+        if (k.StartsWith("tuijian/", StringComparison.OrdinalIgnoreCase))
+        {
+            return page == 1
+                ? $"https://www.52shuku.net/{k}.html"
+                : $"https://www.52shuku.net/{k}_{page}.html";
+        }
+
+        return page == 1
+            ? $"https://www.52shuku.net/{k}/"
+            : $"https://www.52shuku.net/{k}/index_{page}.html";
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => new SourceFilter[]
     {
-        new("Modern Danmei",        page => page == 1 ? "https://www.52shuku.net/xiandaidushi/" : $"https://www.52shuku.net/xiandaidushi/index_{page}.html"),
-        new("Transmigration Danmei", page => page == 1 ? "https://www.52shuku.net/chuanyue/"     : $"https://www.52shuku.net/chuanyue/index_{page}.html"),
-        new("Ancient Danmei",       page => page == 1 ? "https://www.52shuku.net/jiakong/"      : $"https://www.52shuku.net/jiakong/index_{page}.html"),
-        new("GL / Baihe",           page => page == 1 ? "https://www.52shuku.net/gl/"           : $"https://www.52shuku.net/gl/index_{page}.html"),
-        new("BL / Fanfic",          page => page == 1 ? "https://www.52shuku.net/bl/"           : $"https://www.52shuku.net/bl/index_{page}.html"),
-        new("Top 500",              page => page == 1 ? "https://www.52shuku.net/tuijian/gl_top.html" : $"https://www.52shuku.net/tuijian/gl_top_{page}.html"),
+        new("Modern Danmei",        page => BuildUrlForKey("xiandaidushi", page)),
+        new("Transmigration Danmei", page => BuildUrlForKey("chuanyue", page)),
+        new("Ancient Danmei",       page => BuildUrlForKey("jiakong", page)),
+        new("GL / Baihe",           page => BuildUrlForKey("gl", page)),
+        new("BL / Fanfic",          page => BuildUrlForKey("bl", page)),
+        new("Romance",              page => BuildUrlForKey("yanqing", page)),
+        new("Top 500",              page => BuildUrlForKey("tuijian/gl_top", page)),
     };
 
     // Search is disabled on the site — fall back to recent listing but include query for local filtering

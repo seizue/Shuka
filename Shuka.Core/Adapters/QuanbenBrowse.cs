@@ -21,16 +21,50 @@ public class QuanbenBrowse : IBrowsableAdapter
     public string IconGlyph => "\uE894"; // language (globe)
     public bool RequiresCfBypass => false;
 
-    // Browse the 玄幻 (xuanhuan/fantasy) category as the default "popular" listing
-    public string GetRecentUrl(int page = 1) =>
-        page == 1
-            ? "https://www.quanben.io/c/xuanhuan.html"
-            : $"https://www.quanben.io/c/xuanhuan_{page}.html";
+    public static readonly IReadOnlyList<BrowseFilterOption> PopularGenreOptions =
+    [
+        new("xuanhuan", "Xuanhuan (玄幻)"),
+        new("dushi",    "Urban (都市)"),
+        new("yanqing",  "Romance (言情)"),
+        new("xianyan",  "Modern Romance (现言)"),
+        new("chuanyue", "Transmigration (穿越)"),
+        new("danmei",   "BL / Danmei (耽美)"),
+        new("xianxia",  "Xianxia (仙侠)"),
+        new("qingchun", "Youth / Campus (青春)"),
+    ];
 
-    public string GetPopularUrl(int page = 1) =>
-        page == 1
-            ? "https://www.quanben.io/c/dushi.html"
-            : $"https://www.quanben.io/c/dushi_{page}.html";
+    public static readonly IReadOnlyList<BrowseFilterOption> MoreGenreOptions =
+    [
+        new("lingyi",    "Supernatural (灵异)"),
+        new("xuanyi",    "Mystery (悬疑)"),
+        new("lishi",     "Historical (历史)"),
+        new("junshi",    "Military (军事)"),
+        new("youxi",     "Gaming (游戏)"),
+        new("jingji",    "Sports (竞技)"),
+        new("kehuan",    "Sci-Fi (科幻)"),
+        new("zhichang",  "Workplace (职场)"),
+        new("guanchang", "Officialdom (官场)"),
+        new("qita",      "Other (其它)"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "xuanhuan" : key.Trim().Trim('/');
+        return page == 1
+            ? $"https://www.quanben.io/c/{k}.html"
+            : $"https://www.quanben.io/c/{k}_{page}.html";
+    }
+
+    public IReadOnlyList<SourceFilter>? Filters =>
+        PopularGenreOptions.Concat(MoreGenreOptions)
+            .Select(o => new SourceFilter(o.Label.Split(" (")[0], page => BuildUrlForKey(o.Value, page)))
+            .ToArray();
+
+    // Browse the 玄幻 (xuanhuan/fantasy) category as the default "popular" listing
+    public string GetRecentUrl(int page = 1) => BuildUrlForKey("xuanhuan", page);
+
+    public string GetPopularUrl(int page = 1) => BuildUrlForKey("dushi", page);
 
     public string GetSearchUrl(string query, int page = 1) =>
         $"https://www.quanben.io/index.php?c=book&a=search&keywords={Uri.EscapeDataString(query)}";

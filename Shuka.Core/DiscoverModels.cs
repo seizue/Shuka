@@ -86,6 +86,29 @@ public record SourceFilter(
 public sealed record BrowseFilterOption(string Value, string Label);
 
 /// <summary>
+/// Filter state for sources whose grouped sections (categories, rankings, tags) select a single
+/// destination endpoint key.
+/// </summary>
+public sealed class SingleTargetFilterState
+{
+    public string DefaultKey { get; }
+    public string SelectedKey { get; set; }
+
+    public SingleTargetFilterState(string defaultKey)
+    {
+        DefaultKey = defaultKey;
+        SelectedKey = defaultKey;
+    }
+
+    public bool IsDefault => string.Equals(SelectedKey, DefaultKey, StringComparison.Ordinal);
+    public int ActiveFilterCount => IsDefault ? 0 : 1;
+
+    public SingleTargetFilterState Clone() => new(DefaultKey) { SelectedKey = SelectedKey };
+    public void CopyFrom(SingleTargetFilterState other) => SelectedKey = other.SelectedKey;
+    public void Reset() => SelectedKey = DefaultKey;
+}
+
+/// <summary>
 /// A per-source global search result including status information.
 /// </summary>
 public record SourceSearchResult(

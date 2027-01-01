@@ -39,23 +39,62 @@ public class ShubaowBrowse : IBrowsableAdapter
         return ($"searchkey={encoded}", "gbk");
     }
 
+    public static readonly IReadOnlyList<BrowseFilterOption> RankingOptions =
+    [
+        new("top/monthvisit", "Monthly Views"),
+        new("top/monthvote",  "Monthly Recs"),
+        new("top/weekvisit",  "Weekly Views"),
+        new("top/weekvote",   "Weekly Recs"),
+        new("top/allvisit",   "All-Time Views"),
+        new("top/allvote",    "All-Time Recs"),
+        new("top/goodnum",    "Top Favorites"),
+        new("top/toptime",    "Site Recs"),
+        new("top/size",       "Word Count"),
+        new("top/lastupdate", "Recent Updates"),
+        new("top/postdate",   "New Releases"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("list/1", "Romance"),
+        new("list/2", "BL / Danmei"),
+        new("list/3", "GL / Baihe"),
+        new("list/4", "Others"),
+    ];
+
+    public static string BuildUrlForKey(string key, int page = 1)
+    {
+        if (page < 1) page = 1;
+        string k = string.IsNullOrWhiteSpace(key) ? "top/postdate" : key.Trim().Trim('/');
+        if (k.StartsWith("list/", StringComparison.OrdinalIgnoreCase))
+        {
+            return page == 1
+                ? $"https://www.shubaow.net/{k}.html"
+                : $"https://www.shubaow.net/{k}/{page}.html";
+        }
+
+        return page == 1
+            ? $"https://www.shubaow.net/{k}/"
+            : $"https://www.shubaow.net/{k}/{page}.html";
+    }
+
     public IReadOnlyList<SourceFilter>? Filters => new SourceFilter[]
     {
-        new("Monthly Views", page => page == 1 ? "https://www.shubaow.net/top/monthvisit/" : $"https://www.shubaow.net/top/monthvisit/{page}.html"),
-        new("Monthly Recs", page => page == 1 ? "https://www.shubaow.net/top/monthvote/" : $"https://www.shubaow.net/top/monthvote/{page}.html"),
-        new("Weekly Views", page => page == 1 ? "https://www.shubaow.net/top/weekvisit/" : $"https://www.shubaow.net/top/weekvisit/{page}.html"),
-        new("Weekly Recs", page => page == 1 ? "https://www.shubaow.net/top/weekvote/" : $"https://www.shubaow.net/top/weekvote/{page}.html"),
-        new("All-Time Views", page => page == 1 ? "https://www.shubaow.net/top/allvisit/" : $"https://www.shubaow.net/top/allvisit/{page}.html"),
-        new("All-Time Recs", page => page == 1 ? "https://www.shubaow.net/top/allvote/" : $"https://www.shubaow.net/top/allvote/{page}.html"),
-        new("Top Favorites", page => page == 1 ? "https://www.shubaow.net/top/goodnum/" : $"https://www.shubaow.net/top/goodnum/{page}.html"),
-        new("Site Recs", page => page == 1 ? "https://www.shubaow.net/top/toptime/" : $"https://www.shubaow.net/top/toptime/{page}.html"),
-        new("Word Count", page => page == 1 ? "https://www.shubaow.net/top/size/" : $"https://www.shubaow.net/top/size/{page}.html"),
-        new("Recent Updates", page => page == 1 ? "https://www.shubaow.net/top/lastupdate/" : $"https://www.shubaow.net/top/lastupdate/{page}.html"),
-        new("New Releases", page => page == 1 ? "https://www.shubaow.net/top/postdate/" : $"https://www.shubaow.net/top/postdate/{page}.html"),
-        new("Romance", page => page == 1 ? "https://www.shubaow.net/list/1.html" : $"https://www.shubaow.net/list/1/{page}.html"),
-        new("BL / Danmei", page => page == 1 ? "https://www.shubaow.net/list/2.html" : $"https://www.shubaow.net/list/2/{page}.html"),
-        new("GL / Baihe", page => page == 1 ? "https://www.shubaow.net/list/3.html" : $"https://www.shubaow.net/list/3/{page}.html"),
-        new("Others", page => page == 1 ? "https://www.shubaow.net/list/4.html" : $"https://www.shubaow.net/list/4/{page}.html"),
+        new("Monthly Views",  page => BuildUrlForKey("top/monthvisit", page)),
+        new("Monthly Recs",   page => BuildUrlForKey("top/monthvote", page)),
+        new("Weekly Views",   page => BuildUrlForKey("top/weekvisit", page)),
+        new("Weekly Recs",    page => BuildUrlForKey("top/weekvote", page)),
+        new("All-Time Views", page => BuildUrlForKey("top/allvisit", page)),
+        new("All-Time Recs",  page => BuildUrlForKey("top/allvote", page)),
+        new("Top Favorites",  page => BuildUrlForKey("top/goodnum", page)),
+        new("Site Recs",      page => BuildUrlForKey("top/toptime", page)),
+        new("Word Count",     page => BuildUrlForKey("top/size", page)),
+        new("Recent Updates", page => BuildUrlForKey("top/lastupdate", page)),
+        new("New Releases",   page => BuildUrlForKey("top/postdate", page)),
+        new("Romance",        page => BuildUrlForKey("list/1", page)),
+        new("BL / Danmei",    page => BuildUrlForKey("list/2", page)),
+        new("GL / Baihe",     page => BuildUrlForKey("list/3", page)),
+        new("Others",         page => BuildUrlForKey("list/4", page)),
     };
 
     public ListingPage ParseListing(string html, string pageUrl)

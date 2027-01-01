@@ -3,9 +3,56 @@ using System.Text.RegularExpressions;
 namespace Shuka.Core.Adapters;
 
 /// <summary>
+/// Combinable filter state matching <c>https://sto9.com/novels/{sort}_{cat}_{status}_{page}.html</c>.
+/// </summary>
+public sealed class Sto9FilterState
+{
+    public string Sort { get; set; } = "newhot";
+    public string Category { get; set; } = "0";
+    public string Status { get; set; } = "0";
+
+    public bool IsDefault =>
+        string.Equals(Sort, "newhot", StringComparison.Ordinal) &&
+        string.Equals(Category, "0", StringComparison.Ordinal) &&
+        string.Equals(Status, "0", StringComparison.Ordinal);
+
+    public int ActiveFilterCount
+    {
+        get
+        {
+            int count = 0;
+            if (!string.Equals(Sort, "newhot", StringComparison.Ordinal)) count++;
+            if (!string.Equals(Category, "0", StringComparison.Ordinal)) count++;
+            if (!string.Equals(Status, "0", StringComparison.Ordinal)) count++;
+            return count;
+        }
+    }
+
+    public Sto9FilterState Clone() => new() { Sort = Sort, Category = Category, Status = Status };
+
+    public void CopyFrom(Sto9FilterState other)
+    {
+        Sort = other.Sort;
+        Category = other.Category;
+        Status = other.Status;
+    }
+
+    public void Reset()
+    {
+        Sort = "newhot";
+        Category = "0";
+        Status = "0";
+    }
+
+    public string BuildUrl(int page = 1) =>
+        Sto9Browse.BuildFilterUrl(Sort, Category, Status, page);
+}
+
+/// <summary>
 /// Browse/discover support for sto9.com (思兔閱讀).
 ///
 /// Hot / New: https://sto9.com/novels/hot (page 1) -> https://sto9.com/novels/newhot_0_0_{page}.html
+/// Filtered:  https://sto9.com/novels/{sort}_{cat}_{status}_{page}.html
 /// Search:    POST to https://sto9.com/search with body "searchkey={query}&amp;searchtype=all"
 /// </summary>
 public class Sto9Browse : IBrowsableAdapter
@@ -17,11 +64,65 @@ public class Sto9Browse : IBrowsableAdapter
 
     public string HomeUrl => "https://sto9.com/novels/hot";
 
+    public static readonly IReadOnlyList<BrowseFilterOption> SortOptions =
+    [
+        new("newhot",     "Hot & New"),
+        new("weekvisit",  "Weekly Popular"),
+        new("allvisit",   "All-Time Views"),
+        new("allvote",    "Recommended"),
+        new("goodnum",    "Top Favorites"),
+        new("lastupdate", "Recently Updated"),
+        new("postdate",   "New Releases"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> StatusOptions =
+    [
+        new("0", "All"),
+        new("1", "Completed"),
+    ];
+
+    public static readonly IReadOnlyList<BrowseFilterOption> CategoryOptions =
+    [
+        new("0",  "All"),
+        new("1",  "Fantasy"),
+        new("2",  "Wuxia & Xianxia"),
+        new("3",  "Modern Urban"),
+        new("4",  "History & Military"),
+        new("5",  "Sci-Fi"),
+        new("6",  "Gaming & Esports"),
+        new("7",  "Horror & Mystery"),
+        new("8",  "Romance"),
+        new("9",  "Anime & Fanfic"),
+        new("10", "Other"),
+    ];
+
+    public static string BuildFilterUrl(
+        string sort = "newhot",
+        string category = "0",
+        string status = "0",
+        int page = 1)
+    {
+        if (page < 1) page = 1;
+        string safeSort = string.IsNullOrWhiteSpace(sort) ? "newhot" : sort.Trim();
+        string safeCat = string.IsNullOrWhiteSpace(category) ? "0" : category.Trim();
+        string safeStatus = string.IsNullOrWhiteSpace(status) ? "0" : status.Trim();
+
+        if (page == 1 &&
+            string.Equals(safeSort, "newhot", StringComparison.Ordinal) &&
+            string.Equals(safeCat, "0", StringComparison.Ordinal) &&
+            string.Equals(safeStatus, "0", StringComparison.Ordinal))
+        {
+            return "https://sto9.com/novels/hot";
+        }
+
+        return $"https://sto9.com/novels/{safeSort}_{safeCat}_{safeStatus}_{page}.html";
+    }
+
     public string GetRecentUrl(int page = 1) =>
         page == 1 ? "https://sto9.com/novels/hot" : $"https://sto9.com/novels/newhot_0_0_{page}.html";
 
     public string GetPopularUrl(int page = 1) =>
-        page == 1 ? "https://sto9.com/novels/hot" : $"https://sto9.com/novels/newhot_0_0_{page}.html";
+        BuildFilterUrl("weekvisit", "0", "0", page);
 
     public string GetSearchUrl(string query, int page = 1) =>
         "https://sto9.com/search";
@@ -33,13 +134,17 @@ public class Sto9Browse : IBrowsableAdapter
     {
         new("Hot & Trending",       page => page == 1 ? "https://sto9.com/novels/hot" : $"https://sto9.com/novels/newhot_0_0_{page}.html"),
         new("Weekly Popular",       page => $"https://sto9.com/novels/weekvisit_0_0_{page}.html"),
-        new("Most Recommended",    page => $"https://sto9.com/novels/allvote_0_0_{page}.html"),
-        new("Completed",           page => $"https://sto9.com/novels/newhot_0_1_{page}.html"),
-        new("Fantasy",             page => $"https://sto9.com/novels/newhot_1_0_{page}.html"),
-        new("Wuxia & Xianxia",     page => $"https://sto9.com/novels/newhot_2_0_{page}.html"),
-        new("Urban Life",          page => $"https://sto9.com/novels/newhot_3_0_{page}.html"),
-        new("History & Military",  page => $"https://sto9.com/novels/newhot_4_0_{page}.html"),
-        new("Sci-Fi & Future",     page => $"https://sto9.com/novels/newhot_6_0_{page}.html"),
+        new("Most Recommended",     page => $"https://sto9.com/novels/allvote_0_0_{page}.html"),
+        new("Completed",            page => $"https://sto9.com/novels/newhot_0_1_{page}.html"),
+        new("Fantasy",              page => $"https://sto9.com/novels/newhot_1_0_{page}.html"),
+        new("Wuxia & Xianxia",      page => $"https://sto9.com/novels/newhot_2_0_{page}.html"),
+        new("Modern Urban",         page => $"https://sto9.com/novels/newhot_3_0_{page}.html"),
+        new("History & Military",   page => $"https://sto9.com/novels/newhot_4_0_{page}.html"),
+        new("Sci-Fi",               page => $"https://sto9.com/novels/newhot_5_0_{page}.html"),
+        new("Gaming & Esports",     page => $"https://sto9.com/novels/newhot_6_0_{page}.html"),
+        new("Horror & Mystery",     page => $"https://sto9.com/novels/newhot_7_0_{page}.html"),
+        new("Romance",              page => $"https://sto9.com/novels/newhot_8_0_{page}.html"),
+        new("Anime & Fanfic",       page => $"https://sto9.com/novels/newhot_9_0_{page}.html"),
     };
 
     public ListingPage ParseListing(string html, string pageUrl)

@@ -282,56 +282,7 @@ internal sealed class GroupedFilterSheetController<TState> : ISourceFilterSheetC
     private View CreateSingleChoiceSection(FilterGroupSpec spec)
     {
         var section = CreateSectionShell(spec);
-        var chipRefs = new List<(string Value, Action<bool> UpdateVisual)>();
-
-        section.BuildBody = () =>
-        {
-            var flex = new FlexLayout
-            {
-                Wrap = FlexWrap.Wrap,
-                Direction = FlexDirection.Row,
-                Margin = new Thickness(0, 6, 0, 0),
-            };
-
-            foreach (var opt in spec.Options)
-            {
-                string val = opt.Value;
-                bool isSelected = string.Equals(spec.GetSingleValue?.Invoke() ?? "", val, StringComparison.Ordinal);
-                var (chip, updateVisual) = BuildChip(opt.Label, isSelected, radioStyle: true, () =>
-                {
-                    spec.SetSingleValue?.Invoke(val);
-                    SyncAllSectionsFromDraft();
-                    UpdateDraftSummary();
-                });
-                chipRefs.Add((val, updateVisual));
-                flex.Children.Add(chip);
-            }
-
-            section.BodyHost.Children.Add(flex);
-        };
-
-        section.SyncUi = () =>
-        {
-            string current = spec.GetSingleValue?.Invoke() ?? "";
-            if (section.IsBuilt)
-            {
-                foreach (var (v, upd) in chipRefs)
-                    upd(string.Equals(v, current, StringComparison.Ordinal));
-            }
-            string fallback = spec.Options.Count > 0 ? spec.Options[0].Label : "All";
-            string label = LookupLabel(spec.Options, current, fallback);
-            UpdateGroupSummary(section, label, !string.Equals(current, spec.DefaultSingleValue, StringComparison.Ordinal));
-        };
-
-        _sections[spec.Key] = section;
-        return WrapSectionCard(section);
-    }
-
-    private View CreateMultiChoiceSection(FilterGroupSpec spec)
-    {
-        var section = CreateSectionShell(spec);
         var chipEntries = new List<(BrowseFilterOption Option, Border Chip, Action<bool> UpdateVisual)>();
-        string filterQuery = "";
 
         section.BuildBody = () =>
         {
@@ -343,36 +294,63 @@ internal sealed class GroupedFilterSheetController<TState> : ISourceFilterSheetC
             };
 
             if (spec.Searchable)
+                AttachSearchBox(section.BodyHost, spec.Title, chipEntries);
+
+            foreach (var opt in spec.Options)
             {
-                var searchEntry = new Entry
+                string val = opt.Value;
+                bool isSelected = string.Equals(spec.GetSingleValue?.Invoke() ?? "", val, StringComparison.Ordinal);
+                var (chip, updateVisual) = BuildChip(opt.Label, isSelected, radioStyle: true, () =>
                 {
-                    Placeholder = $"Search {spec.Title.ToLowerInvariant()}...",
-                    FontSize = 12,
-                    HeightRequest = 36,
-                    ClearButtonVisibility = ClearButtonVisibility.WhileEditing,
-                };
-                searchEntry.SetDynamicResource(Entry.TextColorProperty, "TextPrimary");
-                searchEntry.SetDynamicResource(Entry.PlaceholderColorProperty, "TextMuted");
-
-                var searchBox = new Border
-                {
-                    StrokeThickness = 1,
-                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
-                    Padding = new Thickness(10, 0),
-                    Margin = new Thickness(0, 8, 0, 4),
-                    Content = searchEntry,
-                };
-                searchBox.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
-                searchBox.SetDynamicResource(Border.StrokeProperty, "Stroke");
-
-                searchEntry.TextChanged += (_, e) =>
-                {
-                    filterQuery = e.NewTextValue?.Trim() ?? "";
-                    ApplyFilterVisibility();
-                };
-
-                section.BodyHost.Children.Add(searchBox);
+                    spec.SetSingleValue?.Invoke(val);
+                    SyncAllSectionsFromDraft();
+                    UpdateDraftSummary();
+                });
+                chipEntries.Add((opt, chip, updateVisual));
+                flex.Children.Add(chip);
             }
+
+            section.BodyHost.Children.Add(flex);
+        };
+
+        section.SyncUi = () =>
+        {
+            string current = spec.GetSingleValue?.Invoke() ?? "";
+            bool belongsToSection = spec.Options.Any(o => string.Equals(o.Value, current, StringComparison.Ordinal));
+            if (section.IsBuilt)
+            {
+                foreach (var (opt, _, upd) in chipEntries)
+                    upd(string.Equals(opt.Value, current, StringComparison.Ordinal));
+            }
+            string label = belongsToSection
+                ? LookupLabel(spec.Options, current, spec.Options[0].Label)
+                : "—";
+            UpdateGroupSummary(
+                section,
+                label,
+                belongsToSection && !string.Equals(current, spec.DefaultSingleValue, StringComparison.Ordinal));
+        };
+
+        _sections[spec.Key] = section;
+        return WrapSectionCard(section);
+    }
+
+    private View CreateMultiChoiceSection(FilterGroupSpec spec)
+    {
+        var section = CreateSectionShell(spec);
+        var chipEntries = new List<(BrowseFilterOption Option, Border Chip, Action<bool> UpdateVisual)>();
+
+        section.BuildBody = () =>
+        {
+            var flex = new FlexLayout
+            {
+                Wrap = FlexWrap.Wrap,
+                Direction = FlexDirection.Row,
+                Margin = new Thickness(0, 6, 0, 0),
+            };
+
+            if (spec.Searchable)
+                AttachSearchBox(section.BodyHost, spec.Title, chipEntries);
 
             foreach (var opt in spec.Options)
             {
@@ -399,17 +377,6 @@ internal sealed class GroupedFilterSheetController<TState> : ISourceFilterSheetC
             }
 
             section.BodyHost.Children.Add(flex);
-
-            void ApplyFilterVisibility()
-            {
-                foreach (var (opt, chip, _) in chipEntries)
-                {
-                    bool visible = string.IsNullOrEmpty(filterQuery) ||
-                        opt.Label.Contains(filterQuery, StringComparison.OrdinalIgnoreCase) ||
-                        opt.Value.Contains(filterQuery, StringComparison.OrdinalIgnoreCase);
-                    chip.IsVisible = visible;
-                }
-            }
         };
 
         section.SyncUi = () =>
@@ -426,6 +393,46 @@ internal sealed class GroupedFilterSheetController<TState> : ISourceFilterSheetC
 
         _sections[spec.Key] = section;
         return WrapSectionCard(section);
+    }
+
+    private static void AttachSearchBox(
+        VerticalStackLayout host,
+        string title,
+        List<(BrowseFilterOption Option, Border Chip, Action<bool> UpdateVisual)> chipEntries)
+    {
+        var searchEntry = new Entry
+        {
+            Placeholder = $"Search {title.ToLowerInvariant()}...",
+            FontSize = 12,
+            HeightRequest = 36,
+            ClearButtonVisibility = ClearButtonVisibility.WhileEditing,
+        };
+        searchEntry.SetDynamicResource(Entry.TextColorProperty, "TextPrimary");
+        searchEntry.SetDynamicResource(Entry.PlaceholderColorProperty, "TextMuted");
+
+        var searchBox = new Border
+        {
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 },
+            Padding = new Thickness(10, 0),
+            Margin = new Thickness(0, 8, 0, 4),
+            Content = searchEntry,
+        };
+        searchBox.SetDynamicResource(Border.BackgroundColorProperty, "BgCard");
+        searchBox.SetDynamicResource(Border.StrokeProperty, "Stroke");
+
+        searchEntry.TextChanged += (_, e) =>
+        {
+            string q = e.NewTextValue?.Trim() ?? "";
+            foreach (var (opt, chip, _) in chipEntries)
+            {
+                chip.IsVisible = string.IsNullOrEmpty(q) ||
+                    opt.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    opt.Value.Contains(q, StringComparison.OrdinalIgnoreCase);
+            }
+        };
+
+        host.Children.Add(searchBox);
     }
 
     private static GroupSection CreateSectionShell(FilterGroupSpec spec)
