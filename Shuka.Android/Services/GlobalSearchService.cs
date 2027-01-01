@@ -30,6 +30,7 @@ public sealed class GlobalSearchService
 
     private static readonly ConcurrentDictionary<SearchCacheKey, SearchCacheValue> _searchCache = new();
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(5);
+    private const int MaxCacheEntries = 15;
 
     private readonly DiscoverService _discoverService;
 
@@ -38,12 +39,15 @@ public sealed class GlobalSearchService
 
     public bool TryGetCached(SearchCacheKey key, out SearchCacheValue? value)
     {
-        if (_searchCache.TryGetValue(key, out var cached) &&
-            cached != null &&
-            DateTime.UtcNow - cached.Timestamp < CacheDuration)
+        if (_searchCache.TryGetValue(key, out var cached) && cached != null)
         {
-            value = cached;
-            return true;
+            if (DateTime.UtcNow - cached.Timestamp < CacheDuration)
+            {
+                value = cached;
+                return true;
+            }
+
+            _searchCache.TryRemove(key, out _);
         }
         value = null;
         return false;
@@ -56,10 +60,17 @@ public sealed class GlobalSearchService
     {
         var now = DateTime.UtcNow;
 
-        // Enumerating a ConcurrentDictionary is safe; evict expired entries, then publish.
+        // Enumerating a ConcurrentDictionary is safe; evict expired entries, then cap size.
         foreach (var kvp in _searchCache)
             if (now - kvp.Value.Timestamp > CacheDuration)
                 _searchCache.TryRemove(kvp.Key, out _);
+
+        while (_searchCache.Count >= MaxCacheEntries)
+        {
+            var oldest = _searchCache.OrderBy(kvp => kvp.Value.Timestamp).FirstOrDefault();
+            if (oldest.Key == null || !_searchCache.TryRemove(oldest.Key, out _))
+                break;
+        }
 
         _searchCache[key] = new SearchCacheValue(sourceResults, mergedResults, now);
     }

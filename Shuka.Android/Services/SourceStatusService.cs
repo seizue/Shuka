@@ -167,7 +167,9 @@ public sealed class SourceStatusService
         lock (_lock)
         {
             bool hadPrevious = _statusCache.TryGetValue(source.SiteName, out bool prev);
-            changed = !hadPrevious || prev != isUp;
+            bool wasDown = hadPrevious && !prev;
+            bool isDown = !isUp;
+            changed = wasDown != isDown;
             _statusCache[source.SiteName] = isUp;
         }
 

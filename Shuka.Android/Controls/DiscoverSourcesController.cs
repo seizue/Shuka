@@ -110,53 +110,61 @@ internal sealed class DiscoverSourcesController
             .ToList();
 
         var container = _page.UiDiscoverSourceList;
-        container.Children.Clear();
-
-        if (sorted.Count == 0)
+        container.BatchBegin();
+        try
         {
-            var empty = new Label
-            {
-                Text = "No sources match your filter.",
-                FontSize = 13,
-                HorizontalOptions = LayoutOptions.Center,
-                Margin = new Thickness(0, 24),
-            };
-            empty.SetDynamicResource(Label.TextColorProperty, "TextMuted");
-            container.Children.Add(empty);
-            return;
-        }
+            container.Children.Clear();
 
-        bool shownBrowseHeader = false;
-        bool shownPinnedHeader = false;
-        bool shownAllHeader = false;
-
-        foreach (var source in sorted)
-        {
-            if (source is JjwxcBrowse)
+            if (sorted.Count == 0)
             {
-                if (!shownBrowseHeader)
+                var empty = new Label
                 {
-                    container.Children.Add(MakeSectionHeader("BROWSE"));
-                    shownBrowseHeader = true;
+                    Text = "No sources match your filter.",
+                    FontSize = 13,
+                    HorizontalOptions = LayoutOptions.Center,
+                    Margin = new Thickness(0, 24),
+                };
+                empty.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                container.Children.Add(empty);
+                return;
+            }
+
+            bool shownBrowseHeader = false;
+            bool shownPinnedHeader = false;
+            bool shownAllHeader = false;
+
+            foreach (var source in sorted)
+            {
+                if (source is JjwxcBrowse)
+                {
+                    if (!shownBrowseHeader)
+                    {
+                        container.Children.Add(MakeSectionHeader("BROWSE"));
+                        shownBrowseHeader = true;
+                    }
+                    container.Children.Add(BuildSourceCard(source, pinned: false));
+                    continue;
                 }
-                container.Children.Add(BuildSourceCard(source, pinned: false));
-                continue;
-            }
 
-            bool pinned = pins.Contains(source.SiteName);
+                bool pinned = pins.Contains(source.SiteName);
 
-            if (pinned && !shownPinnedHeader)
-            {
-                container.Children.Add(MakeSectionHeader("PINNED"));
-                shownPinnedHeader = true;
-            }
-            else if (!pinned && !shownAllHeader)
-            {
-                container.Children.Add(MakeSectionHeader("ALL SOURCES"));
-                shownAllHeader = true;
-            }
+                if (pinned && !shownPinnedHeader)
+                {
+                    container.Children.Add(MakeSectionHeader("PINNED"));
+                    shownPinnedHeader = true;
+                }
+                else if (!pinned && !shownAllHeader)
+                {
+                    container.Children.Add(MakeSectionHeader("ALL SOURCES"));
+                    shownAllHeader = true;
+                }
 
-            container.Children.Add(BuildSourceCard(source, pinned));
+                container.Children.Add(BuildSourceCard(source, pinned));
+            }
+        }
+        finally
+        {
+            container.BatchCommit();
         }
     }
 

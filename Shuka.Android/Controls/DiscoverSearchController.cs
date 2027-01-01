@@ -73,21 +73,35 @@ internal sealed class DiscoverSearchController
         _page.UiSearchResultsCollectionView.HandlerChanged += OnSearchResultsHandlerChanged;
     }
 
+#if ANDROID
+    private AndroidX.RecyclerView.Widget.RecyclerView? _attachedRecyclerView;
+    private EventHandler<AndroidX.RecyclerView.Widget.RecyclerView.ChildViewAttachedToWindowEventArgs>? _recyclerAttachedHandler;
+#endif
+
     private void OnSearchResultsHandlerChanged(object? sender, EventArgs e)
     {
 #if ANDROID
+        if (_attachedRecyclerView != null && _recyclerAttachedHandler != null)
+        {
+            _attachedRecyclerView.ChildViewAttachedToWindow -= _recyclerAttachedHandler;
+            _attachedRecyclerView = null;
+            _recyclerAttachedHandler = null;
+        }
+
         if (_page.UiSearchResultsCollectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
         {
             rv.SetItemAnimator(null);
             rv.SetItemViewCacheSize(6);
             var pool = rv.GetRecycledViewPool();
             var tunedViewTypes = new HashSet<int>();
-            rv.ChildViewAttachedToWindow += (_, args) =>
+            _attachedRecyclerView = rv;
+            _recyclerAttachedHandler = (_, args) =>
             {
                 var vh = rv.GetChildViewHolder(args.View);
                 if (vh != null && tunedViewTypes.Add(vh.ItemViewType))
                     pool.SetMaxRecycledViews(vh.ItemViewType, 18);
             };
+            rv.ChildViewAttachedToWindow += _recyclerAttachedHandler;
         }
 #endif
     }
@@ -114,13 +128,24 @@ internal sealed class DiscoverSearchController
     public void ShowSourceList()
     {
         _activeSearchId++;
+        _searchCts?.Cancel();
         _pendingHeaderItem = null;
         _pendingSourceItems.Clear();
         _pendingItemsBySource.Clear();
+        _loadedMirrorPairs.Clear();
+        _currentFailedItems.Clear();
+        _jjwxcNovels.Clear();
+        _jjwxcCardItems.Clear();
+        _jjwxcHintItem = null;
+        _activeLoadMoreItem = null;
+        _progressTrackers.Clear();
+        _page.UiSearchProgressList.Children.Clear();
+        _displayedItems.Reset(Array.Empty<SearchDisplayItem>());
         _isShowingJjwxcResults = false;
         _cameFromJjwxcResults = false;
         _page.UiJjwxcBackBanner.IsVisible = false;
         _page.UiSearchProgressScrollView.IsVisible = false;
+        _page.UiSearchProgressSpinner.IsRunning = false;
         _page.UiSearchResultsView.IsVisible = false;
         _page.UiDiscoverSourceScrollView.IsVisible = true;
     }
@@ -273,6 +298,7 @@ internal sealed class DiscoverSearchController
         DiscoverSearchScope? scopeOverride = null)
     {
         long searchId = ++_activeSearchId;
+        CancellationTokenSource? cts = null;
 
         try
         {
@@ -280,9 +306,9 @@ internal sealed class DiscoverSearchController
 
             var effectiveScope = scopeOverride ?? _currentScope;
             _searchCts?.Cancel();
-            _searchCts?.Dispose();
-            _searchCts = new CancellationTokenSource();
-            var ct = _searchCts.Token;
+            cts = new CancellationTokenSource();
+            _searchCts = cts;
+            var ct = cts.Token;
 
             _isShowingJjwxcResults = false;
             _cameFromJjwxcResults = cameFromJjwxc;
@@ -628,6 +654,8 @@ internal sealed class DiscoverSearchController
 
                 _page.UiSearchProgressScrollView.IsVisible = false;
                 _page.UiSearchProgressSpinner.IsRunning = false;
+                _progressTrackers.Clear();
+                _page.UiSearchProgressList.Children.Clear();
                 _page.UiSearchResultsView.IsVisible = true;
             });
         }
@@ -645,6 +673,15 @@ internal sealed class DiscoverSearchController
                 _page.UiSearchProgressHeader.Text = "Search failed";
                 await _page.DisplayAlertAsync("Search Error", $"An error occurred during search:\n{ex.Message}", "OK");
             });
+        }
+        finally
+        {
+            if (cts != null)
+            {
+                if (ReferenceEquals(_searchCts, cts))
+                    _searchCts = null;
+                cts.Dispose();
+            }
         }
     }
 
@@ -669,15 +706,16 @@ internal sealed class DiscoverSearchController
     private async Task RunJjwxcZhugongSearchAsync(string query, bool isLoadMore = false)
     {
         long searchId = ++_activeSearchId;
+        CancellationTokenSource? cts = null;
 
         try
         {
             if (string.IsNullOrWhiteSpace(query)) return;
 
             _searchCts?.Cancel();
-            _searchCts?.Dispose();
-            _searchCts = new CancellationTokenSource();
-            var ct = _searchCts.Token;
+            cts = new CancellationTokenSource();
+            _searchCts = cts;
+            var ct = cts.Token;
 
             _pendingHeaderItem = null;
             _pendingSourceItems.Clear();
@@ -737,6 +775,15 @@ internal sealed class DiscoverSearchController
                 _page.UiSearchProgressHeader.Text = "JJWXC search failed";
                 await _page.DisplayAlertAsync("JJWXC Search Error", $"Could not search JJWXC 主攻:\n{ex.Message}", "OK");
             });
+        }
+        finally
+        {
+            if (cts != null)
+            {
+                if (ReferenceEquals(_searchCts, cts))
+                    _searchCts = null;
+                cts.Dispose();
+            }
         }
     }
 
@@ -813,6 +860,8 @@ internal sealed class DiscoverSearchController
 
         _page.UiSearchProgressScrollView.IsVisible = false;
         _page.UiSearchProgressSpinner.IsRunning = false;
+        _progressTrackers.Clear();
+        _page.UiSearchProgressList.Children.Clear();
         _page.UiSearchResultsView.IsVisible = true;
     }
 

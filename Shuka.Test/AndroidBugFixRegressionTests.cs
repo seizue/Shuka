@@ -664,4 +664,33 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("SyncNovelRowsInDisplayItems", searchCtrl);
         Assert.Contains("_pendingSourceItems", searchCtrl);
     }
+
+    [Fact]
+    public void DiscoverTab_prewarms_and_animates_without_mid_slide_rebuild_and_cleans_up_search_resources()
+    {
+        string mainCs       = Read("Shuka.Android/Pages/MainPage.xaml.cs");
+        string sourcesCs    = Read("Shuka.Android/Controls/DiscoverSourcesController.cs");
+        string statusCs     = Read("Shuka.Android/Services/SourceStatusService.cs");
+        string searchCtrl   = Read("Shuka.Android/Controls/DiscoverSearchController.cs");
+        string searchCells  = Read("Shuka.Android/Controls/SearchResultCells.cs");
+        string globalSearch = Read("Shuka.Android/Services/GlobalSearchService.cs");
+
+        // Pre-warm and build before sliding; use native ViewPropertyAnimator on Android and guard inset updates.
+        Assert.Contains("EnsureDiscoverBuilt()", mainCs);
+        Assert.Contains("_panelAnimGeneration", mainCs);
+        Assert.Contains("_lastDiscoverBottomInset", mainCs);
+        Assert.DoesNotContain("Dispatcher.Dispatch(() => _sourcesController.RebuildSourceList())", mainCs);
+
+        // Batch card insertion and only notify UI when IsDown visibility changes.
+        Assert.Contains("container.BatchBegin()", sourcesCs);
+        Assert.Contains("container.BatchCommit()", sourcesCs);
+        Assert.Contains("wasDown != isDown", statusCs);
+
+        // Search cleanup & bounded cache & CTS disposal.
+        Assert.Contains("MaxCacheEntries", globalSearch);
+        Assert.Contains("cts.Dispose()", searchCtrl);
+        Assert.Contains("_attachedRecyclerView.ChildViewAttachedToWindow -= _recyclerAttachedHandler", searchCtrl);
+        Assert.Contains("Interlocked.CompareExchange(ref _coverCts, null, cts) == cts", searchCells);
+        Assert.Contains("OnHandlerChanging(HandlerChangingEventArgs args)", searchCells);
+    }
 }

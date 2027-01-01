@@ -29,6 +29,8 @@ public partial class MainPage : ContentPage
     private bool _sourcesDirty = true;
     private bool _tabInitialized;
     private bool _suppressDraftWrites;
+    private int _panelAnimGeneration;
+    private double _lastDiscoverBottomInset = -1;
 
     private CancellationTokenSource? _discoverQueuedCts;
 
@@ -181,6 +183,18 @@ public partial class MainPage : ContentPage
 
         await TabTransition.SlideInAsync(RootGrid);
 
+        // Pre-warm the hidden Discover source list once the initial Download view has settled,
+        // so tapping Discover after launch slides an already-populated list with no mid-slide bump.
+        if (!_discoverBuilt || _sourcesDirty)
+        {
+            Dispatcher.Dispatch(async () =>
+            {
+                await Task.Delay(80);
+                if (Handler != null && (!_discoverBuilt || _sourcesDirty) && DownloadPanel.IsVisible)
+                    EnsureDiscoverBuilt();
+            });
+        }
+
         _ = Task.Run(async () =>
         {
             await Task.Delay(300);
@@ -208,18 +222,23 @@ public partial class MainPage : ContentPage
 
     // ── Top tab switching ────────────────────────────────────────────────────
 
+    private void EnsureDiscoverBuilt()
+    {
+        if (_discoverBuilt && !_sourcesDirty)
+            return;
+
+        _discoverBuilt = true;
+        _sourcesDirty = false;
+        _sourcesController.RebuildSourceList();
+    }
+
     private void OnTabDownloadTapped(object sender, TappedEventArgs e) => SetActiveTab(download: true);
 
     private void OnTabDiscoverTapped(object sender, TappedEventArgs e)
     {
+        // Build before starting the panel slide so layout work never stalls the animation mid-flight.
+        EnsureDiscoverBuilt();
         SetActiveTab(download: false);
-        if (!_discoverBuilt || _sourcesDirty)
-        {
-            _discoverBuilt = true;
-            _sourcesDirty = false;
-            // Let the panel switch animation begin before constructing the source cards.
-            Dispatcher.Dispatch(() => _sourcesController.RebuildSourceList());
-        }
     }
 
     private async void OnAllBookmarksTapped(object sender, TappedEventArgs e)
@@ -286,17 +305,84 @@ public partial class MainPage : ContentPage
     private async Task AnimatePanelSwitchAsync(bool download)
     {
         var incoming = download ? (View)DownloadPanel : DiscoverPanel;
+        var outgoing = download ? (View)DiscoverPanel : DownloadPanel;
+        int gen = ++_panelAnimGeneration;
+
+        CancelPanelAnimator(outgoing);
+        CancelPanelAnimator(incoming);
+        outgoing.Opacity = 1.0;
+        outgoing.TranslationX = 0;
 
         // Download sits to the left of Discover, so the incoming panel travels in from its side.
-        const double travel = 60;
+        double travel = 36;
+        try
+        {
+            var info = DeviceDisplay.Current.MainDisplayInfo;
+            double widthDp = info.Width / info.Density;
+            travel = Math.Clamp(widthDp * 0.10, 28, 52);
+        }
+        catch { }
+
         double from = download ? -travel : travel;
 
         try
         {
-            incoming.CancelAnimations();
             incoming.Opacity = 0;
             incoming.TranslationX = from;
 
+#if ANDROID
+            if (incoming.Handler?.PlatformView is global::Android.Views.View pv)
+            {
+                var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                pv.Post(() =>
+                {
+                    if (_panelAnimGeneration != gen)
+                    {
+                        tcs.TrySetResult();
+                        return;
+                    }
+
+                    try
+                    {
+                        pv.Animate()?.Cancel();
+                        pv.Alpha = 0.55f;
+
+                        var anim = pv.Animate();
+                        if (anim == null)
+                        {
+                            tcs.TrySetResult();
+                            return;
+                        }
+
+                        anim.TranslationX(0f)
+                            .Alpha(1f)
+                            .SetDuration(TabTransition.SlideDurationMs)
+                            .SetInterpolator(new global::Android.Views.Animations.DecelerateInterpolator(1.25f))
+                            .WithEndAction(new Java.Lang.Runnable(() =>
+                            {
+                                if (_panelAnimGeneration == gen)
+                                {
+                                    incoming.Opacity = 1.0;
+                                    incoming.TranslationX = 0;
+                                }
+                                tcs.TrySetResult();
+                            }))
+                            .Start();
+                    }
+                    catch
+                    {
+                        tcs.TrySetResult();
+                    }
+                });
+
+                var completed = await Task.WhenAny(tcs.Task, Task.Delay((int)TabTransition.SlideDurationMs + 150));
+                if (completed != tcs.Task)
+                    tcs.TrySetResult();
+                return;
+            }
+#endif
+
+            incoming.Opacity = 0.4;
             await Task.WhenAll(
                 incoming.TranslateToAsync(0, 0, TabTransition.SlideDurationMs, Easing.CubicOut),
                 incoming.FadeToAsync(1.0, TabTransition.SlideDurationMs, Easing.CubicOut));
@@ -307,9 +393,23 @@ public partial class MainPage : ContentPage
         }
         finally
         {
-            incoming.Opacity = 1.0;
-            incoming.TranslationX = 0;
+            if (_panelAnimGeneration == gen)
+            {
+                incoming.Opacity = 1.0;
+                incoming.TranslationX = 0;
+            }
         }
+    }
+
+    private static void CancelPanelAnimator(View view)
+    {
+        view.CancelAnimations();
+#if ANDROID
+        if (view.Handler?.PlatformView is global::Android.Views.View pv)
+        {
+            try { pv.Animate()?.SetListener(null)?.Cancel(); } catch { }
+        }
+#endif
     }
 
     private void UpdateDiscoverBottomInset()
@@ -319,6 +419,10 @@ public partial class MainPage : ContentPage
         if (MainActivity.Instance is { } activity)
             bottomInset = Math.Max(bottomInset, activity.GetOverlayBottomInsetDip(8));
 #endif
+        if (Math.Abs(_lastDiscoverBottomInset - bottomInset) < 0.1)
+            return;
+
+        _lastDiscoverBottomInset = bottomInset;
         var sourcePad = DiscoverSourceList.Padding;
         DiscoverSourceList.Padding = new Thickness(sourcePad.Left, sourcePad.Top, sourcePad.Right, bottomInset);
 

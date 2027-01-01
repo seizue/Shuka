@@ -320,6 +320,16 @@ internal sealed class SearchResultRowView : ContentView
             }
         }
     }
+
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null)
+        {
+            for (int c = 0; c < _cards.Length; c++)
+                _cards[c].Bind(null, null, 0);
+        }
+    }
 }
 
 internal sealed class SearchResultCardView : ContentView
@@ -738,6 +748,7 @@ internal sealed class SearchResultCardView : ContentView
             _lilyImg.Source = PlaceholderLilySource;
         _lilyImg.Opacity = 0.35;
 
+        CancelCoverLoad();
         var cts = new CancellationTokenSource();
         _coverCts = cts;
         var token = cts.Token;
@@ -768,6 +779,11 @@ internal sealed class SearchResultCardView : ContentView
             }
             catch (OperationCanceledException) { }
             catch { }
+            finally
+            {
+                if (Interlocked.CompareExchange(ref _coverCts, null, cts) == cts)
+                    cts.Dispose();
+            }
         }, token);
     }
 
@@ -811,6 +827,16 @@ internal sealed class SearchJjwxcHintView : ContentView
         {
             _item.PropertyChanged += OnItemChanged;
             _label.Text = _item.Text;
+        }
+    }
+
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
         }
     }
 
@@ -1055,6 +1081,16 @@ internal sealed class SearchJjwxcCardView : ContentView
         Apply();
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
+        }
+    }
+
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SearchJjwxcCardItem.ScopeLabel) && _item != null)
@@ -1183,6 +1219,16 @@ internal sealed class SearchFailedSourceView : ContentView
         Apply();
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
+        }
+    }
+
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SearchFailedSourceItem.IsRetrying))
@@ -1289,6 +1335,16 @@ internal sealed class SearchLoadMoreView : ContentView
         Apply();
     }
 
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
+        }
+    }
+
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SearchLoadMoreItem.IsLoading))
@@ -1358,6 +1414,16 @@ internal sealed class SearchPendingHeaderView : ContentView
 
         _item.PropertyChanged += OnItemChanged;
         Apply();
+    }
+
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
+        }
     }
 
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
@@ -1459,6 +1525,16 @@ internal sealed class SearchPendingSourceView : ContentView
 
         _item.PropertyChanged += OnItemChanged;
         Apply();
+    }
+
+    protected override void OnHandlerChanging(HandlerChangingEventArgs args)
+    {
+        base.OnHandlerChanging(args);
+        if (args.NewHandler == null && _item != null)
+        {
+            _item.PropertyChanged -= OnItemChanged;
+            _item = null;
+        }
     }
 
     private void OnItemChanged(object? sender, PropertyChangedEventArgs e)
