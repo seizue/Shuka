@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Shuka.Test;
 
 /// <summary>
@@ -890,5 +892,40 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("x:Key=\"BackupContentTemplate\"", setXaml);
         Assert.Contains("x:Key=\"EngineSheetTemplate\"", setXaml);
         Assert.Contains("EnsureSectionContent(", settings);
+    }
+
+    [Fact]
+    public void WtrLab_no_content_chapters_are_retryable_not_silently_skipped()
+    {
+        string src = Read("Shuka.Android/Platform/WebViewCloudflareBypass.cs").Replace("\r\n", "\n");
+
+        // The chapter wait reports an outcome so the wtr-lab paths can tell a rendered or
+        // genuinely locked/not-released chapter from a transient Turnstile (no-content) result.
+        Assert.Contains("private enum WtrLabChapterWaitResult", src);
+        Assert.Contains("ContentReady,", src);
+        Assert.Contains("Locked,", src);
+        Assert.Contains("Retryable,", src);
+        Assert.Contains("private static async Task<WtrLabChapterWaitResult> WaitForWtrLabChapterAsync(", src);
+
+        // The DOM probe distinguishes a locked / not-logged-in page from rendered content.
+        Assert.Contains("return 'locked';", src);
+        Assert.Contains("? 'content' : 'wait';", src);
+        Assert.Contains("return WtrLabChapterWaitResult.Retryable;", src);
+
+        // Both wtr-lab call sites (persistent + one-shot WebView) consume the result.
+        Assert.Equal(2, Regex.Matches(src, @"var wtrWait = await WaitForWtrLabChapterAsync\(").Count);
+
+        // For a genuine locked/not-released chapter the raw page is still returned (BookService
+        // skips it as before); every other no-content outcome raises a retryable Cloudflare
+        // condition instead of dropping the chapter from the EPUB.
+        var branches = Regex.Matches(src,
+            @"else if \(wtrWait == WtrLabChapterWaitResult\.Locked\)\s*\{(?<locked>[\s\S]*?)\n\s*\}\n\s*else\s*\{(?<retry>[\s\S]*?)\n\s*\}");
+        Assert.Equal(2, branches.Count);
+        foreach (Match m in branches)
+        {
+            Assert.Contains("GetPageHtmlAsync", m.Groups["locked"].Value);
+            Assert.Contains("CloudflareExpiredException", m.Groups["retry"].Value);
+            Assert.Contains("return;", m.Groups["retry"].Value);
+        }
     }
 }

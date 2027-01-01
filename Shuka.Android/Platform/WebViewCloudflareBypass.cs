@@ -1066,13 +1066,30 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     // wtr-lab.com chapter pages (?service=web): wait for client-side translation
                     if (WtrLabAdapter.IsWtrLabChapterUrl(url))
                     {
-                        await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct);
+                        var wtrWait = await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct);
                         ct.ThrowIfCancellationRequested();
                         string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
                             _persistentWebView, WtrLabAdapter.GetChapterOrder(url));
-                        html = !string.IsNullOrEmpty(wtrHtml)
-                            ? wtrHtml
-                            : await GetPageHtmlAsync(_persistentWebView);
+                        if (!string.IsNullOrEmpty(wtrHtml))
+                        {
+                            html = wtrHtml;
+                        }
+                        else if (wtrWait == WtrLabChapterWaitResult.Locked)
+                        {
+                            // Genuine locked / not-released chapter: keep the page HTML so
+                            // BookService skips it exactly as before.
+                            html = await GetPageHtmlAsync(_persistentWebView);
+                        }
+                        else
+                        {
+                            // Turnstile still unresolved or no chapter text rendered: this is a
+                            // transient bot-check, not a paywall. Surface it as a retryable
+                            // Cloudflare condition so the chapter is retried, not dropped.
+                            HideOverlayForThisFetch();
+                            tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
+                                new Uri(url).Host, url, false));
+                            return;
+                        }
                     }
 
                     // 69shuba-only: wait for server-rendered content to appear.
@@ -1369,13 +1386,27 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 // For wtr-lab.com chapter pages (?service=web), wait for client-side translation
                 if (!timedOut && WtrLabAdapter.IsWtrLabChapterUrl(url))
                 {
-                    await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct);
+                    var wtrWait = await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct);
                     ct.ThrowIfCancellationRequested();
                     string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
                         webView, WtrLabAdapter.GetChapterOrder(url));
-                    html = !string.IsNullOrEmpty(wtrHtml)
-                        ? wtrHtml
-                        : await GetPageHtmlAsync(webView);
+                    if (!string.IsNullOrEmpty(wtrHtml))
+                    {
+                        html = wtrHtml;
+                    }
+                    else if (wtrWait == WtrLabChapterWaitResult.Locked)
+                    {
+                        // Genuine locked / not-released chapter: keep the page HTML so
+                        // BookService skips it exactly as before.
+                        html = await GetPageHtmlAsync(webView);
+                    }
+                    else
+                    {
+                        // Transient Turnstile / no-content result: retryable, not a paywall.
+                        tcs.TrySetException(new Shuka.Core.CloudflareExpiredException(
+                            new Uri(url).Host, url, false));
+                        return;
+                    }
                 }
 
                 // For noveldex.io series index pages, wait for series title and chapter list to hydrate
@@ -1691,7 +1722,20 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
     /// wrapping them into &lt;div id=&quot;shuka-extracted&quot;&gt; and completely omitting
     /// page headers, navbars, and footers (RSS, comments, about us).
     /// </summary>
-    private static async Task WaitForWtrLabChapterAsync(
+    /// <summary>
+    /// Outcome of waiting for a wtr-lab.com chapter to render.
+    /// <see cref="ContentReady"/> and <see cref="Locked"/> are terminal; <see cref="Retryable"/>
+    /// marks a transient Turnstile / no-content result that the caller should surface as a
+    /// retryable Cloudflare condition rather than skip.
+    /// </summary>
+    private enum WtrLabChapterWaitResult
+    {
+        ContentReady,
+        Locked,
+        Retryable,
+    }
+
+    private static async Task<WtrLabChapterWaitResult> WaitForWtrLabChapterAsync(
         WebView webView, string targetHost, bool interactive, CancellationToken ct)
     {
         const int pollMs = 600;
@@ -1722,22 +1766,24 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
             string? state = await EvaluateWithTimeoutAsync(webView,
                 "(function(){ " +
                 "  var bodyText = document.body ? (document.body.innerText || '') : ''; " +
-                "  if (/You are not logged in|CHAPTER_LOCKED/i.test(bodyText)) return 'done'; " +
-                "  var isTurnstile = !!document.querySelector('.turnstile-challenge') || /Please complete the security check|unusual reading activity/i.test(bodyText); " +
+                "  if (/You are not logged in|CHAPTER_LOCKED/i.test(bodyText)) return 'locked'; " +
+                "  var isTurnstile = !!document.querySelector('.turnstile-challenge') || /Please complete the (?:security check|Turnstile challenge)|unusual reading activity/i.test(bodyText); " +
                 "  if (isTurnstile) return 'turnstile'; " +
                 "  var lines = document.querySelectorAll('.chapter-body .wtr-line'); " +
                 "  if (!lines || lines.length === 0) return 'wait'; " +
                 "  var text = ''; " +
                 "  for (var i = 0; i < lines.length; i++) text += (lines[i].innerText || ''); " +
-                "  return (text.trim().length > 50 && !/[\\u4e00-\\u9fff]/.test(text)) ? 'done' : 'wait'; " +
+                "  return (text.trim().length > 50 && !/[\\u4e00-\\u9fff]/.test(text)) ? 'content' : 'wait'; " +
                 "})()", TimeSpan.FromSeconds(5));
 
             state = state?.Trim('"');
-            if (state == "done")
+            if (state == "content" || state == "locked")
             {
                 if (overlayRevealed)
                     await MainThread.InvokeOnMainThreadAsync(HidePersistentOverlay);
-                return;
+                return state == "content"
+                    ? WtrLabChapterWaitResult.ContentReady
+                    : WtrLabChapterWaitResult.Locked;
             }
 
             if (state == "turnstile")
@@ -1747,7 +1793,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     // Allow up to 15s for silent off-screen auto-verification before surfacing a prompt.
                     turnstileWaited += pollMs;
                     if (turnstileWaited >= silentTurnstileMaxWaitMs)
-                        return;
+                        return WtrLabChapterWaitResult.Retryable;
                     continue;
                 }
 
@@ -1766,6 +1812,11 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 turnstileWaited = 0;
             }
         }
+
+        // No chapter line rendered and no locked/not-released marker appeared — this is the
+        // transient wtr-lab Turnstile / bot-check case. Report it as retryable so the caller
+        // raises a Cloudflare condition instead of silently dropping the chapter from the EPUB.
+        return WtrLabChapterWaitResult.Retryable;
     }
 
     private static async Task<string?> ExtractWtrLabChapterHtmlAsync(WebView webView, int chapterOrder)
