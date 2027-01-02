@@ -139,9 +139,9 @@ public class DownloadCard : ContentView
                             ? $"Chapter {_item.FailedChapters[0]}"
                             : $"Chapters {string.Join(", ", _item.FailedChapters.Take(4))}{(_item.FailedChapters.Count > 4 ? "..." : "")}";
                         bool confirm = await page.DisplayAlertAsync(
-                            "Translate Again",
-                            $"'{_item.Title}' has {_item.UntranslatedCount} untranslated chapter(s) ({chStr}).\n\nTranslate again now?",
-                            "Translate Again",
+                            _item.RetryActionLabel,
+                            $"'{_item.Title}' has {_item.FailedChaptersSummary} ({chStr}).\n\n{(_item.Translates ? "Translate again now?" : "Retry now?")}",
+                            _item.RetryActionLabel,
                             "Cancel");
                         if (confirm)
                         {
@@ -473,9 +473,7 @@ public class DownloadCard : ContentView
 
         if (hasFailed)
         {
-            _retranslateLabel.Text = _item.UntranslatedCount > 0
-                ? $"Translate {_item.UntranslatedCount} Failed Chapter{(_item.UntranslatedCount > 1 ? "s" : "")}"
-                : "Translate Again";
+            _retranslateLabel.Text = _item.RetryActionPill;
         }
 
         bool progressVisible = _item.Status is DownloadStatus.Downloading or DownloadStatus.Resuming or DownloadStatus.Paused;

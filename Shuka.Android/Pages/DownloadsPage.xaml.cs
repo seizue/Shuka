@@ -276,9 +276,9 @@ public partial class DownloadsPage : ContentPage
                         ? $"Chapter {target.FailedChapters[0]}"
                         : $"Chapters {string.Join(", ", target.FailedChapters.Take(4))}{(target.FailedChapters.Count > 4 ? "..." : "")}";
                     bool confirm = await DisplayAlertAsync(
-                        "Translate Again",
-                        $"'{target.Title}' has {target.UntranslatedCount} untranslated chapter(s) ({chStr}).\n\nTranslate again now?",
-                        "Translate Again",
+                        target.RetryActionLabel,
+                        $"'{target.Title}' has {target.FailedChaptersSummary} ({chStr}).\n\n{(target.Translates ? "Translate again now?" : "Retry now?")}",
+                        target.RetryActionLabel,
                         "Cancel");
                     if (confirm)
                     {
@@ -726,14 +726,16 @@ public partial class DownloadsPage : ContentPage
         OptionsSheetShareBtn.IsVisible = isCompleted;
 
         bool hasFailedChs = item.HasFailedChapters ||
-            (item.StatusText != null && item.StatusText.Contains("untranslated", StringComparison.OrdinalIgnoreCase));
+            (item.StatusText != null &&
+             (item.StatusText.Contains("untranslated", StringComparison.OrdinalIgnoreCase) ||
+              item.StatusText.Contains("failed to download", StringComparison.OrdinalIgnoreCase)));
         OptionsSheetRetranslateBtn.IsVisible = isCompleted && hasFailedChs;
         if (OptionsSheetRetranslateBtn.IsVisible)
         {
             int count = item.UntranslatedCount > 0 ? item.UntranslatedCount : item.FailedChapters.Count;
             OptionsSheetRetranslateLabel.Text = count > 0
-                ? $"Retranslate {count} Failed Chapter(s)"
-                : "Retranslate Failed Chapters";
+                ? (item.Translates ? $"Retranslate {count} Failed Chapter(s)" : $"Retry {count} Failed Chapter(s)")
+                : item.RetryActionLabel;
         }
 
         OptionsSheetRedownloadBtn.IsVisible = isCompleted;

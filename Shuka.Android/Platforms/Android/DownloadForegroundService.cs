@@ -163,7 +163,7 @@ public class DownloadForegroundService : Service
     /// Post a "download complete" heads-up notification with an "Open" action.
     /// Safe to call from any thread.
     /// </summary>
-    public static void NotifyDone(string title, string epubPath, int untranslatedCount = 0, IList<int>? failedChapters = null, string? itemId = null)
+    public static void NotifyDone(string title, string epubPath, int untranslatedCount = 0, IList<int>? failedChapters = null, string? itemId = null, bool translated = true)
     {
         var ctx = global::Android.App.Application.Context;
         EnsureDoneChannel(ctx);
@@ -225,7 +225,7 @@ public class DownloadForegroundService : Service
         }
 
         string notifTitle = untranslatedCount > 0
-            ? $"Download complete ({untranslatedCount} untranslated)"
+            ? $"Download complete ({untranslatedCount} {(translated ? "untranslated" : "failed")})"
             : "Download complete";
 
         string notifText;
@@ -234,7 +234,9 @@ public class DownloadForegroundService : Service
             string chStr = (failedChapters != null && failedChapters.Count > 0)
                 ? (failedChapters.Count == 1 ? $"Chapter {failedChapters[0]}" : $"Chapters {string.Join(", ", failedChapters.Take(4))}{(failedChapters.Count > 4 ? "..." : "")}")
                 : $"{untranslatedCount} chapter(s)";
-            notifText = $"{title} — {chStr} is not translated. Translate again?";
+            notifText = translated
+                ? $"{title} — {chStr} is not translated. Translate again?"
+                : $"{title} — {chStr} could not be downloaded. Retry?";
         }
         else
         {
@@ -250,7 +252,7 @@ public class DownloadForegroundService : Service
             .SetContentIntent(launchPendingIntent)
             .SetPriority(NotificationCompat.PriorityDefault);
 
-        // Add "Translate Again" action button if chapters were untranslated
+        // Add a recover action if chapters were untranslated or could not be downloaded
         if (untranslatedCount > 0)
         {
             var retransIntent = CreateDownloadsLaunchIntent(ctx);
@@ -264,7 +266,7 @@ public class DownloadForegroundService : Service
             {
                 builder.AddAction(
                     global::Android.Resource.Drawable.StatNotifySync,
-                    "Translate Again",
+                    translated ? "Translate Again" : "Retry Failed Chapters",
                     retransPending);
             }
         }

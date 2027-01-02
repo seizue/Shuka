@@ -432,4 +432,117 @@ public class RetranslateFailedChaptersTests
             if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
         }
     }
+
+    // ── English-only sources (wtr-lab, noveldex, …) ─────────────────────────
+
+    /// <summary>Throws for one URL (simulated network failure), serves HTML for the rest.</summary>
+    private sealed class FailOneFetcher : IBrowserFetcher
+    {
+        private readonly string _failUrl;
+        public FailOneFetcher(string failUrl) => _failUrl = failUrl;
+
+        public Task<string> FetchAsync(string url, Action<string>? log = null,
+            CancellationToken ct = default, bool forceBypass = false) =>
+            url == _failUrl
+                ? throw new InvalidOperationException("simulated network failure")
+                : Task.FromResult($"English body of chapter {url}.");
+    }
+
+    private static BookInfo MakeEnglishOnlyBook(int chapterCount)
+    {
+        var adapter = new FakeAdapter();
+        var refs = Enumerable.Range(1, chapterCount)
+            .Select(i => new ChapterRef($"https://wtr-lab.com/en/serie/1/ch{i}", $"Chapter {i}"))
+            .ToList();
+        return new BookInfo("https://wtr-lab.com/en/serie/1/test", "Test Novel", "Test Author",
+            refs, refs.Count, 0, null, adapter)
+        {
+            TitleEn = "Test Novel",
+            AuthorEn = "Test Author",
+        };
+    }
+
+    private static string EnglishChapterHtml(string url)
+    {
+        int n = int.Parse(Regex.Match(url, @"ch(\d+)").Groups[1].Value);
+        return $"English body of chapter {n}.";
+    }
+
+    [Fact]
+    public async Task ProcessBook_EnglishOnlySource_FetchFailureIsRecordedAndCheckpointed()
+    {
+        // Regression: for English-only sources (which force translate=false) a chapter that
+        // failed to download was neither recorded nor checkpointed, so the checkpoint was
+        // deleted on completion and the only way to recover the chapter was a full re-download
+        // from chapter 1. The miss must now be recorded and kept so it can be retried alone.
+        string cacheDir = Path.Combine(Path.GetTempPath(),
+            "shuka-english-checkpoint-" + Guid.NewGuid().ToString("N"));
+        var book = MakeEnglishOnlyBook(3);
+        string checkpointPath = CheckpointService.GetCheckpointPath(cacheDir, book.IndexUrl);
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-english-checkpoint-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            var fetcher = new FailOneFetcher("https://wtr-lab.com/en/serie/1/ch2");
+            using var service = new BookService(fetcher, new ResumeTranslator());
+
+            await service.ProcessBook(book, outPath, checkpointPath: checkpointPath);
+
+            Assert.Contains(2, service.LastTranslationFailures);
+            Assert.NotNull(service.LastChapters);
+            Assert.Equal(3, service.LastChapters!.Count);
+            Assert.Equal(Placeholder, service.LastChapters[1].Text);
+
+            // The checkpoint must survive completion (it holds the placeholder) so the failed
+            // chapter can be re-fetched on its own instead of re-downloading the whole book.
+            var saved = await CheckpointService.LoadAsync(checkpointPath, 3);
+            Assert.NotNull(saved[1]);
+            Assert.True(BookService.IsDownloadFailurePlaceholder(saved[1]!.Value.text));
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
+            CheckpointService.Delete(checkpointPath);
+            if (Directory.Exists(cacheDir)) Directory.Delete(cacheDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Retranslate_EnglishOnlySource_RefetchesWithoutTranslating()
+    {
+        // For an English-only source the "retry" is a re-download, not a re-translation: the
+        // failed chapter is re-fetched and kept verbatim. The translator must never be called.
+        var fetched = new ConcurrentQueue<string>();
+        var translator = new ScriptedTranslator(_ =>
+            throw new InvalidOperationException("English-only source must not be translated"));
+        using var service = new BookService(new StubFetcher(EnglishChapterHtml, fetched), translator);
+
+        var book = MakeEnglishOnlyBook(2);
+        var chapters = new List<(int Idx, string Title, string Text)>
+        {
+            (1, "Chapter 1", "English body of chapter 1."),
+            (2, "Chapter 2", Placeholder),
+        };
+        service.LastTranslationFailures.Add(2);
+
+        string outPath = Path.Combine(Path.GetTempPath(),
+            "shuka-english-retry-test-" + Guid.NewGuid().ToString("N") + ".epub");
+        try
+        {
+            var (resolved, remaining) = await service.RetranslateFailedChaptersAsync(
+                book, chapters, outPath, checkpointPath: null);
+
+            Assert.Equal(1, resolved);
+            Assert.Equal(0, remaining);
+            Assert.Empty(service.LastTranslationFailures);
+            Assert.Contains("https://wtr-lab.com/en/serie/1/ch2", fetched);
+            Assert.Equal("English body of chapter 2.", chapters[1].Text);
+        }
+        finally
+        {
+            if (File.Exists(outPath)) File.Delete(outPath);
+            if (File.Exists(outPath + ".tmp")) File.Delete(outPath + ".tmp");
+        }
+    }
 }

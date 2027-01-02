@@ -519,6 +519,10 @@ public class BookService : IDisposable
         if (book == null || chapters == null || LastTranslationFailures.Count == 0)
             return (0, 0);
 
+        // English-only sources are never translated; their "retry" is a plain re-fetch, so a
+        // failed chapter is recovered without sending English text through the translator.
+        bool doTranslate = ShouldTranslate(book.IndexUrl, true);
+
         var stillFailed = new List<int>();
         int resolved = 0;
         var writeLock = new SemaphoreSlim(1, 1);
@@ -576,29 +580,38 @@ public class BookService : IDisposable
             string text = "";
             bool success = false;
 
-            // Mirror the download path's retry policy (5× with exponential backoff; fewer when
-            // already rate-limited) so retranslation survives a weak/intermittent connection
-            // instead of giving up after a single failed attempt.
-            int maxAttempts = _translator.IsRateLimited ? 2 : 5;
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            if (!doTranslate)
             {
-                try
+                // English-only source: keep the freshly fetched body verbatim — no translation.
+                text = rawChinese;
+                success = true;
+            }
+            else
+            {
+                // Mirror the download path's retry policy (5× with exponential backoff; fewer when
+                // already rate-limited) so retranslation survives a weak/intermittent connection
+                // instead of giving up after a single failed attempt.
+                int maxAttempts = _translator.IsRateLimited ? 2 : 5;
+                for (int attempt = 1; attempt <= maxAttempts; attempt++)
                 {
-                    (chapterTitle, text) = await TranslateChapterOnceAsync(chRef.Title, rawChinese, log, ct);
-                    success = true;
-                    break;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (TranslationFatalException) { throw; }
-                catch (Exception ex)
-                {
-                    if (attempt == maxAttempts)
-                        log?.Invoke($"[retranslate ch {chNum} failed after {maxAttempts} attempts] {ex.Message}");
-                    else
+                    try
                     {
-                        int delaySec = Math.Min((int)Math.Pow(2, attempt), 15);
-                        log?.Invoke($"[retranslate retry {attempt}/{maxAttempts} ch {chNum}] waiting {delaySec}s...");
-                        await Task.Delay(delaySec * 1000, ct);
+                        (chapterTitle, text) = await TranslateChapterOnceAsync(chRef.Title, rawChinese, log, ct);
+                        success = true;
+                        break;
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (TranslationFatalException) { throw; }
+                    catch (Exception ex)
+                    {
+                        if (attempt == maxAttempts)
+                            log?.Invoke($"[retranslate ch {chNum} failed after {maxAttempts} attempts] {ex.Message}");
+                        else
+                        {
+                            int delaySec = Math.Min((int)Math.Pow(2, attempt), 15);
+                            log?.Invoke($"[retranslate retry {attempt}/{maxAttempts} ch {chNum}] waiting {delaySec}s...");
+                            await Task.Delay(delaySec * 1000, ct);
+                        }
                     }
                 }
             }
@@ -612,7 +625,7 @@ public class BookService : IDisposable
                     EnsureCheckpointDirectory(checkpointPath);
                     await CheckpointService.SaveChapterAsync(
                         checkpointPath, book.IndexUrl, urlIdx, chapterTitle, text, writeLock,
-                        translate: true, book.ChapterFrom, book.ChapterLimit);
+                        translate: doTranslate, book.ChapterFrom, book.ChapterLimit);
                 }
             }
             else
@@ -628,7 +641,7 @@ public class BookService : IDisposable
         {
             log?.Invoke("Rebuilding EPUB with retranslated chapters...");
             BuildAndValidateEpub(outputPath, book.Title, book.TitleEn!, book.Author, book.AuthorEn!,
-                chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", true, LastLockedFromChapter, log);
+                chapters, LastCoverBytes, LastCoverMime ?? "image/jpeg", doTranslate, LastLockedFromChapter, log);
 
             if (LastTranslationFailures.Count == 0 && checkpointPath != null && !keepCheckpointOnSuccess)
             {
@@ -823,22 +836,22 @@ public class BookService : IDisposable
             if (fetchFailed)
             {
                 // Never silently drop a chapter: keep it as a visible placeholder so the EPUB is
-                // not missing pages. In translation mode the placeholder is checkpointed and
-                // recorded as a failure so the retranslate flow can re-fetch and translate it; a
-                // resumed download also re-fetches it, since a placeholder never counts as "done".
+                // not missing pages. The miss is recorded and the placeholder checkpointed
+                // regardless of translation mode — in translation mode so the retranslate flow can
+                // re-fetch and translate it, and for English-only sources (wtr-lab, noveldex, …)
+                // so the checkpoint survives and the retry flow can re-fetch just this chapter
+                // instead of forcing a full re-download from chapter 1. A resumed download also
+                // re-fetches it, since a placeholder never counts as "done".
                 log?.Invoke($"[Warning] Chapter {i + 1} could not be downloaded after 5 attempts — inserting placeholder.");
                 results.Add((i + 1, ch.Title, ChapterDownloadFailedPlaceholder));
 
-                if (translate)
+                LastTranslationFailures.Add(i + 1);
+                if (checkpointPath != null)
                 {
-                    LastTranslationFailures.Add(i + 1);
-                    if (checkpointPath != null)
-                    {
-                        EnsureCheckpointDirectory(checkpointPath);
-                        await CheckpointService.SaveChapterAsync(
-                            checkpointPath, book.IndexUrl, i, ch.Title, ChapterDownloadFailedPlaceholder,
-                            writeLock, translate, book.ChapterFrom, book.ChapterLimit);
-                    }
+                    EnsureCheckpointDirectory(checkpointPath);
+                    await CheckpointService.SaveChapterAsync(
+                        checkpointPath, book.IndexUrl, i, ch.Title, ChapterDownloadFailedPlaceholder,
+                        writeLock, translate, book.ChapterFrom, book.ChapterLimit);
                 }
 
                 progress?.Report(new ProgressEventArgs

@@ -76,6 +76,34 @@ public class DownloadItem : INotifyPropertyChanged
 
     public List<int> FailedChapters { get; set; } = new();
 
+    /// <summary>
+    /// True when this item's chapters are translated. Failed chapters are then "untranslated";
+    /// for English-only sources (wtr-lab, noveldex, …) a failed chapter is a download miss instead,
+    /// so the retry UI is worded as a re-download rather than a re-translation.
+    /// </summary>
+    [JsonIgnore]
+    public bool Translates => Translate;
+
+    /// <summary>Action label (confirm title/button) for recovering failed chapters, worded for this item's mode.</summary>
+    [JsonIgnore]
+    public string RetryActionLabel => Translate ? "Translate Again" : "Retry Failed Chapters";
+
+    /// <summary>Short pill label for the "recover failed chapters" action.</summary>
+    [JsonIgnore]
+    public string RetryActionPill => _untranslatedCount > 0
+        ? $"{(Translate ? "Translate" : "Retry")} {_untranslatedCount} Failed Chapter{(_untranslatedCount > 1 ? "s" : "")}"
+        : RetryActionLabel;
+
+    /// <summary>Human description of the failed chapters used in confirm dialogs.</summary>
+    [JsonIgnore]
+    public string FailedChaptersSummary => Translate
+        ? $"{_untranslatedCount} untranslated chapter(s)"
+        : $"{_untranslatedCount} chapter(s) that failed to download";
+
+    /// <summary>Noun for the failed-chapter count used in status/progress text.</summary>
+    [JsonIgnore]
+    public string FailedChaptersNoun => Translate ? "untranslated" : "failed to download";
+
     public string StatusText
     {
         get => _statusText;

@@ -1020,18 +1020,18 @@ public class DownloadManager
                         item.Progress = 1.0;
                         if (remaining == 0)
                         {
-                            item.StatusText = "Done (all retranslated)";
+                            item.StatusText = item.Translate ? "Done (all retranslated)" : "Done (all chapters downloaded)";
                         }
                         else
                         {
                             string chStr = item.FailedChapters.Count == 1
                                 ? $"Ch {item.FailedChapters[0]}"
                                 : (item.FailedChapters.Count <= 3 ? $"Ch {string.Join(", ", item.FailedChapters)}" : $"{remaining} ch");
-                            // resolved == 0 means nothing could be translated this run
+                            // resolved == 0 means nothing could be recovered this run
                             // (e.g. endpoints rate-limited) — say so instead of implying success.
                             item.StatusText = resolved == 0
-                                ? $"Retranslate failed ({chStr} still untranslated — tap to retry)"
-                                : $"Done ({chStr} untranslated — tap to retry)";
+                                ? $"Retry failed ({chStr} still {item.FailedChaptersNoun} — tap to retry)"
+                                : $"Done ({chStr} {item.FailedChaptersNoun} — tap to retry)";
                         }
                         item.Status = DownloadStatus.Completed;
                     });
@@ -1042,7 +1042,8 @@ public class DownloadManager
                         finalPath,
                         remaining,
                         item.FailedChapters,
-                        item.Id.ToString());
+                        item.Id.ToString(),
+                        item.Translate);
 #endif
 
                     Log($"Retranslation complete: {resolved} resolved, {remaining} remaining.");
@@ -1381,7 +1382,9 @@ public class DownloadManager
             var failedList = new List<int>(service.LastTranslationFailures);
             if (untranslatedCount > 0)
             {
-                Log($"Completed with {untranslatedCount} untranslated chapter(s) due to translation limits.");
+                Log(item.Translate
+                    ? $"Completed with {untranslatedCount} untranslated chapter(s) due to translation limits."
+                    : $"Completed with {untranslatedCount} chapter(s) that failed to download.");
             }
 
             await MainThread.InvokeOnMainThreadAsync(() =>
@@ -1402,7 +1405,7 @@ public class DownloadManager
                     string chStr = failedList.Count == 1
                         ? $"Ch {failedList[0]}"
                         : (failedList.Count <= 3 ? $"Ch {string.Join(", ", failedList)}" : $"{untranslatedCount} ch");
-                    statusMsg = $"Done ({chStr} untranslated — tap to retry)";
+                    statusMsg = $"Done ({chStr} {item.FailedChaptersNoun} — tap to retry)";
                 }
                 else
                 {
@@ -1421,7 +1424,8 @@ public class DownloadManager
                 finalPath,
                 untranslatedCount,
                 failedList,
-                item.Id.ToString());
+                item.Id.ToString(),
+                item.Translate);
 
             // In-app alert if download finishes while user is inside the app
             if (untranslatedCount > 0)
@@ -1431,13 +1435,17 @@ public class DownloadManager
                     var mainPage = Application.Current?.Windows.FirstOrDefault()?.Page;
                     if (mainPage != null)
                     {
-                        string chStr = failedList.Count == 1
-                            ? $"Chapter {failedList[0]} is not translated."
-                            : $"Chapters {string.Join(", ", failedList.Take(5))}{(failedList.Count > 5 ? "..." : "")} are not translated.";
+                        string chStr = item.Translate
+                            ? (failedList.Count == 1
+                                ? $"Chapter {failedList[0]} is not translated."
+                                : $"Chapters {string.Join(", ", failedList.Take(5))}{(failedList.Count > 5 ? "..." : "")} are not translated.")
+                            : (failedList.Count == 1
+                                ? $"Chapter {failedList[0]} could not be downloaded."
+                                : $"Chapters {string.Join(", ", failedList.Take(5))}{(failedList.Count > 5 ? "..." : "")} could not be downloaded.");
                         bool retranslate = await mainPage.DisplayAlertAsync(
-                            "Translation Incomplete",
-                            $"{book.TitleEn ?? book.Title}\n{chStr}\n\nTranslate again now?",
-                            "Translate Again",
+                            item.Translate ? "Translation Incomplete" : "Download Incomplete",
+                            $"{book.TitleEn ?? book.Title}\n{chStr}\n\n{(item.Translate ? "Translate again now?" : "Retry now?")}",
+                            item.RetryActionLabel,
                             "Later");
                         if (retranslate)
                         {
