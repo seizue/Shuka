@@ -3,14 +3,10 @@ using System.Runtime.CompilerServices;
 namespace Shuka.Android.Behaviors;
 
 /// <summary>
-/// Plays a directional slide-in animation on the page content when switching tabs.
-/// The tab bar and header are NOT animated — only the content view slides.
+/// Fades the page content in when switching tabs.
+/// The tab bar and header are NOT animated — only the content view fades.
 ///
-/// The motion mirrors Mochy-Music's tab transition (Jetpack Compose):
-///   enter = fadeIn(tween(250)) + slideInHorizontally { it / 2 }
-/// i.e. the incoming page slides in from the side by roughly half the screen while it fades
-/// up, over a gentle CubicOut settle. Shell only ever attaches the incoming page, so the
-/// page slides in over the page background (the classic single-page slide).
+/// Shell only ever attaches the incoming page, so the page fades in over the page background.
 ///
 /// Usage in OnAppearing:
 ///
@@ -18,18 +14,15 @@ namespace Shuka.Android.Behaviors;
 ///   {
 ///       base.OnAppearing();
 ///       TabTransition.Prepare(BodyGrid, myTabIndex: N);
-///       await TabTransition.SlideInAsync(BodyGrid);
+///       await TabTransition.FadeInAsync(BodyGrid);
 ///   }
 ///
 /// Pass the specific content view (e.g. BodyGrid, BodyScrollView) — not the page itself.
 /// </summary>
 public static class TabTransition
 {
-    /// <summary>Shared slide duration so every tab switch (and matching motion) keeps the same cadence.</summary>
+    /// <summary>Shared transition duration so every tab switch keeps the same cadence.</summary>
     public const uint SlideDurationMs = 140;
-
-    /// <summary>Fast opacity ramp so the incoming page is visible almost immediately instead of showing blank background.</summary>
-    private const uint FadeDurationMs = 70;
 
     private sealed class TransitionState
     {
@@ -45,10 +38,10 @@ public static class TabTransition
     private static bool _hasPendingSlide = false;
     private static int _activeAnimations = 0;
 
-    /// <summary>True while any tab slide-in transition is currently running.</summary>
+    /// <summary>True while any tab fade-in transition is currently running.</summary>
     public static bool IsAnimating => Volatile.Read(ref _activeAnimations) > 0;
 
-    /// <summary>Waits until any active tab slide-in completes (or up to <paramref name="maxWaitMs"/>).</summary>
+    /// <summary>Waits until any active tab fade-in completes (or up to <paramref name="maxWaitMs"/>).</summary>
     public static async Task WaitForIdleAsync(int maxWaitMs = 450)
     {
         if (!IsAnimating)
@@ -73,7 +66,7 @@ public static class TabTransition
 
     /// <summary>
     /// Updates the target index of the tab transition and marks a tab switch as pending.
-    /// Used to filter out intermediate tabs and avoid re-sliding when popping a subpage.
+    /// Used to filter out intermediate tabs and avoid re-animating when popping a subpage.
     /// </summary>
     public static void SetTargetIndex(int index)
     {
@@ -83,7 +76,7 @@ public static class TabTransition
 
     /// <summary>
     /// Hides the outgoing tab's content view when navigating away to another tab so
-    /// returning to it later never flashes at (0, 0) before <see cref="Prepare"/> runs.
+    /// returning to it later never flashes opaque before <see cref="Prepare"/> runs.
     /// Leaves the view untouched when pushing a subpage or backgrounding the app.
     /// </summary>
     public static void PrepareForTabLeave(int myTabIndex, View contentView)
@@ -99,24 +92,6 @@ public static class TabTransition
         CancelPlatformAnimator(contentView, state);
         contentView.CancelAnimations();
         contentView.Opacity = 0;
-    }
-
-    /// <summary>
-    /// Subtle lateral travel for the slide so incoming content fills the viewport quickly
-    /// without exposing a large blank background gap.
-    /// </summary>
-    private static double SlideDistance()
-    {
-        try
-        {
-            var info = DeviceDisplay.Current.MainDisplayInfo;
-            double widthDp = info.Width / info.Density;
-            return Math.Clamp(widthDp * 0.10, 28, 52);
-        }
-        catch
-        {
-            return 36;
-        }
     }
 
     private static void CancelPlatformAnimator(View contentView, TransitionState? state = null)
@@ -137,8 +112,8 @@ public static class TabTransition
 
     /// <summary>
     /// Call synchronously at the top of OnAppearing (no await).
-    /// Captures the slide direction and applies initial layout properties synchronously
-    /// on the UI thread to prevent any momentary split-second flashing.
+    /// Applies the initial (transparent) state synchronously on the UI thread to prevent any
+    /// momentary split-second flashing.
     /// </summary>
     public static void Prepare(View contentView, int myTabIndex)
     {
@@ -185,21 +160,18 @@ public static class TabTransition
             return;
         }
 
-        bool goingRight = to > from;
         state.ShouldAnimate = true;
 
-        // Apply the starting state synchronously to prevent layout flashing. Slide from the
-        // direction of travel and start faded out, so the page slides in as it fades up.
+        // Apply the starting state synchronously to prevent layout flashing: hidden, then faded up.
         contentView.Opacity      = 0;
-        contentView.TranslationX = goingRight ? SlideDistance() : -SlideDistance();
+        contentView.TranslationX = 0;
         contentView.Scale        = 1.0;
     }
 
     /// <summary>
-    /// Animates the view into place: a half-width horizontal slide paired with a fade at the
-    /// same duration and easing, so it reads as one continuous glide (Mochy's tab transition).
+    /// Fades the view into place from transparent to opaque over <see cref="SlideDurationMs"/>.
     /// </summary>
-    public static async Task SlideInAsync(View contentView)
+    public static async Task FadeInAsync(View contentView)
     {
         if (!_states.TryGetValue(contentView, out var state) || !state.ShouldAnimate)
             return;
@@ -216,7 +188,7 @@ public static class TabTransition
 #if ANDROID
             if (contentView.Handler?.PlatformView is global::Android.Views.View pv)
             {
-                void StartNativeSlide()
+                void StartNativeFade()
                 {
                     state.CancelPendingStart = null;
                     if (state.Generation != gen)
@@ -228,7 +200,7 @@ public static class TabTransition
                     try
                     {
                         pv.Animate()?.SetListener(null)?.Cancel();
-                        pv.Alpha = 0.55f;
+                        pv.Alpha = 0f;
 
                         var anim = pv.Animate();
                         if (anim == null)
@@ -237,8 +209,7 @@ public static class TabTransition
                             return;
                         }
 
-                        anim.TranslationX(0f)
-                            .Alpha(1f)
+                        anim.Alpha(1f)
                             .SetDuration(SlideDurationMs)
                             .SetInterpolator(new global::Android.Views.Animations.DecelerateInterpolator(1.5f))
                             .WithLayer()
@@ -264,7 +235,7 @@ public static class TabTransition
                 // Measure/Layout pass before starting the animator clock. Starting via Post()
                 // before layout on a first tab visit causes the duration to expire while the
                 // UI thread inflates/measures the page, producing a visible snap/bump.
-                ScheduleSlideAfterLayout(pv, state, gen, StartNativeSlide);
+                ScheduleSlideAfterLayout(pv, state, gen, StartNativeFade);
 
                 // Safety net in case the view is detached before WithEndAction fires.
                 var completed = await Task.WhenAny(tcs.Task, Task.Delay((int)SlideDurationMs + 450));
@@ -278,12 +249,9 @@ public static class TabTransition
                 return;
 
             contentView.CancelAnimations();
-            contentView.Opacity = 0.4;
+            contentView.Opacity = 0;
 
-            await Task.WhenAll(
-                contentView.TranslateToAsync(0, 0, SlideDurationMs, Easing.CubicOut),
-                contentView.FadeToAsync(1.0, FadeDurationMs, Easing.CubicOut)
-            );
+            await contentView.FadeToAsync(1.0, SlideDurationMs, Easing.CubicOut);
         }
         finally
         {

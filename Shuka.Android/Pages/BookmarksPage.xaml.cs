@@ -76,7 +76,9 @@ public partial class BookmarksPage : ContentPage
             OnLongPressBookmarkRequested,
             OnBookmarkMenuRequested));
 
-        ConfigureCollectionViewRecycler(BookmarksListCollectionView, fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 10);
+        // Both views prewarm spare ViewHolders now that the prewarm gate is visibility-only: the
+        // default (grouped list) view has a header + row view type, so it needs spares too.
+        ConfigureCollectionViewRecycler(BookmarksListCollectionView, fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 10, prewarmPoolCount: 6);
         ConfigureCollectionViewRecycler(BookmarksGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);
 
         RefreshToggleViewPill();
@@ -896,7 +898,8 @@ public partial class BookmarksPage : ContentPage
             await Task.Delay(120);
 
             int batch = 0;
-            while (_isVisible && _isCompactView && rv.IsAttachedToWindow)
+            // Gate on visibility only — the list view prewarms its pool too (not just the grid).
+            while (_isVisible && rv.IsAttachedToWindow)
             {
                 var adapter = rv.GetAdapter();
                 if (adapter == null || adapter.ItemCount <= 8)

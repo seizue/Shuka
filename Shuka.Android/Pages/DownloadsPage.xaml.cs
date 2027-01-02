@@ -206,6 +206,12 @@ public partial class DownloadsPage : ContentPage
         // Apply lightweight selector state; list filtering runs either during background
         // prewarm or in OnAppearing after the tab slide completes.
         UpdateCategorySelectorUI(_activeCategory);
+
+        // Same RecyclerView tuning the History grid uses: no reset animator, an item-view cache,
+        // a per-type recycled pool and a few spare ViewHolders. Without it the 100+ completed
+        // cards are re-inflated on every scroll and every ItemsSource reset animates each cell.
+        ConfigureCollectionViewRecycler(DownloadsCollectionView,
+            fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 12, prewarmPoolCount: 6);
     }
 
     internal void PrewarmData()
@@ -228,7 +234,7 @@ public partial class DownloadsPage : ContentPage
         SubscribeDownloadEvents();
         UpdateCategorySelectorUI(_activeCategory);
 
-        await TabTransition.SlideInAsync(RootGrid);
+        await TabTransition.FadeInAsync(RootGrid);
 
         RefreshUI(immediate: true);
 
@@ -1449,4 +1455,97 @@ public partial class DownloadsPage : ContentPage
             await ShowLogSheetAsync(item);
         }
     }
+
+    // ── RecyclerView Tuning ─────────────────────────────────────────────────────
+
+    private void ConfigureCollectionViewRecycler(
+        CollectionView collectionView,
+        bool fixedItemSize,
+        int itemCacheSize,
+        int maxPoolPerType,
+        int prewarmPoolCount = 0)
+    {
+#if ANDROID
+        AndroidX.RecyclerView.Widget.RecyclerView? attachedRv = null;
+        EventHandler<AndroidX.RecyclerView.Widget.RecyclerView.ChildViewAttachedToWindowEventArgs>? attachedHandler = null;
+#endif
+        collectionView.HandlerChanged += (_, _) =>
+        {
+#if ANDROID
+            if (attachedRv != null && attachedHandler != null)
+            {
+                attachedRv.ChildViewAttachedToWindow -= attachedHandler;
+                attachedRv = null;
+                attachedHandler = null;
+            }
+
+            if (collectionView.Handler?.PlatformView is AndroidX.RecyclerView.Widget.RecyclerView rv)
+            {
+                rv.SetItemAnimator(null);
+                rv.HasFixedSize = fixedItemSize;
+                rv.SetItemViewCacheSize(itemCacheSize);
+
+                var configuredTypes = new HashSet<int>();
+                var prewarmedTypes = new HashSet<int>();
+                var pool = rv.GetRecycledViewPool();
+                attachedRv = rv;
+                attachedHandler = (_, args) =>
+                {
+                    if (pool == null) return;
+                    var vh = rv.GetChildViewHolder(args.View);
+                    if (vh == null) return;
+
+                    int viewType = vh.ItemViewType;
+                    if (configuredTypes.Add(viewType))
+                        pool.SetMaxRecycledViews(viewType, maxPoolPerType);
+
+                    if (prewarmPoolCount > 0 && prewarmedTypes.Add(viewType))
+                        _ = PrewarmRecyclerPoolAsync(rv, pool, viewType, prewarmPoolCount);
+                };
+                rv.ChildViewAttachedToWindow += attachedHandler;
+            }
+#endif
+        };
+    }
+
+#if ANDROID
+    private async Task PrewarmRecyclerPoolAsync(
+        AndroidX.RecyclerView.Widget.RecyclerView rv,
+        AndroidX.RecyclerView.Widget.RecyclerView.RecycledViewPool pool,
+        int viewType,
+        int targetCount)
+    {
+        try
+        {
+            // Let the first frame settle before creating spare ViewHolders.
+            await Task.Delay(120);
+
+            int batch = 0;
+            while (rv.IsAttachedToWindow)
+            {
+                var adapter = rv.GetAdapter();
+                if (adapter == null || adapter.ItemCount <= 8)
+                    break;
+
+                if (pool.GetRecycledViewCount(viewType) >= targetCount)
+                    break;
+
+                if (adapter.CreateViewHolder(rv, viewType) is not AndroidX.RecyclerView.Widget.RecyclerView.ViewHolder vh)
+                    break;
+
+                pool.PutRecycledView(vh);
+
+                if (++batch >= 2)
+                {
+                    batch = 0;
+                    await Task.Delay(16);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[DownloadsPage] PrewarmRecyclerPoolAsync error: {ex.Message}");
+        }
+    }
+#endif
 }

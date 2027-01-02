@@ -361,10 +361,10 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         MainActivity.Instance?.SetTabBarVisible(true);
         TabTransition.Prepare(RootGrid, myTabIndex: 3);
-        var animationTask = TabTransition.SlideInAsync(RootGrid);
+        var animationTask = TabTransition.FadeInAsync(RootGrid);
 
-        // Decrypt the BYOK keys off the UI thread while the slide plays, then populate the
-        // fields only after the slide finishes. Refreshing the controls (radios, update status,
+        // Decrypt the BYOK keys off the UI thread while the fade plays, then populate the
+        // fields only after the fade finishes. Refreshing the controls (radios, update status,
         // translation section) while the animation ran competed for the UI thread and made the
         // Settings transition visibly stutter.
         await TranslationSettings.LoadKeysAsync();

@@ -281,7 +281,7 @@ public partial class MainPage : ContentPage
             _suppressDraftWrites = false;
         }
 
-        await TabTransition.SlideInAsync(RootGrid);
+        await TabTransition.FadeInAsync(RootGrid);
 
         if (!_firstFrameSignaled)
         {

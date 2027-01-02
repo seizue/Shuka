@@ -7,7 +7,11 @@ namespace Shuka.Android.Services;
 public static class CoverImageCacheService
 {
     private const int MaxCachedCovers = 150;
-    private const int MaxCachedThumbnails = 200;
+
+    // Evicting a thumbnail from this cache also deletes its on-disk file (see RegisterThumbnailPath),
+    // so the cap must clear a full personal library. Below the bookmark count, scrolling past the
+    // cap evicts and deletes covers you already loaded — scrolling back then re-downloads them.
+    private const int MaxCachedThumbnails = 600;
     public const int BrowseThumbMaxWidth = 180;
     public const int BrowseThumbMaxHeight = 260;
 

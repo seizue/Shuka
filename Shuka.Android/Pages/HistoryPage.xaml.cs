@@ -306,7 +306,7 @@ public partial class HistoryPage : ContentPage
         UpdateTagsFilterPillUI();
 
         // Show loading skeleton initially; defer data loading to background prewarm or OnAppearing
-        // (after SlideInAsync) so constructing HistoryPage never stalls an incoming slide.
+        // (after FadeInAsync) so constructing HistoryPage never stalls an incoming fade.
         ShowLoadingSkeleton();
     }
 
@@ -344,7 +344,7 @@ public partial class HistoryPage : ContentPage
         {
             MainActivity.Instance?.SetTabBarVisible(true);
             TabTransition.Prepare(RootGrid, myTabIndex: 2);
-            await TabTransition.SlideInAsync(RootGrid);
+            await TabTransition.FadeInAsync(RootGrid);
 
             // Smoothly auto-reconcile any EPUB files moved to another folder
             _ = ReconcileMissingFilesAsync();

@@ -434,6 +434,23 @@ public class AndroidBugFixRegressionTests
     }
 
     [Fact]
+    public void DownloadsList_uses_tuned_recycler_pool_and_disables_reset_animator()
+    {
+        string pageCs = Read("Shuka.Android/Pages/DownloadsPage.xaml.cs");
+
+        // The Downloads list recycles 100+ completed cards, so it needs the same RecyclerView
+        // tuning as the History grid: no reset animator, an item-view cache, a per-type recycled
+        // pool and a few spare ViewHolders.
+        Assert.Contains("ConfigureCollectionViewRecycler(DownloadsCollectionView,", pageCs);
+        Assert.Contains("fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 12, prewarmPoolCount: 6);", pageCs);
+        Assert.Contains("PrewarmRecyclerPoolAsync", pageCs);
+        Assert.Contains("SetItemAnimator(null);", pageCs);
+        Assert.Contains("rv.HasFixedSize = fixedItemSize;", pageCs);
+        Assert.Contains("SetItemViewCacheSize(itemCacheSize);", pageCs);
+        Assert.Contains("SetMaxRecycledViews(viewType, maxPoolPerType);", pageCs);
+    }
+
+    [Fact]
     public void BookmarksGrid_uses_tuned_recycler_pool_file_backed_thumbnails_and_opacity_swaps()
     {
         string xaml   = Read("Shuka.Android/Pages/BookmarksPage.xaml");
@@ -444,6 +461,8 @@ public class AndroidBugFixRegressionTests
         Assert.DoesNotContain("RemainingItemsThresholdReached", xaml);
 
         Assert.Contains("ConfigureCollectionViewRecycler(BookmarksGridCollectionView, fixedItemSize: true, itemCacheSize: 8, maxPoolPerType: 28, prewarmPoolCount: 12);", pageCs);
+        Assert.Contains("ConfigureCollectionViewRecycler(BookmarksListCollectionView, fixedItemSize: false, itemCacheSize: 6, maxPoolPerType: 10, prewarmPoolCount: 6);", pageCs);
+        Assert.Contains("while (_isVisible && rv.IsAttachedToWindow)", pageCs);
         Assert.Contains("PrewarmRecyclerPoolAsync", pageCs);
         Assert.Contains("_displayedEntries.Reset(_allDisplayEntries);", pageCs);
         Assert.Contains("GetCachedThumbnailImage", pageCs);
@@ -454,6 +473,18 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("_coverImg.WidthRequest = innerW;", card);
         Assert.Contains("_coverImg.HeightRequest = innerH;", card);
         Assert.Contains("_checkOverlay.Opacity = isSelected ? 1 : 0;", card);
+    }
+
+    [Fact]
+    public void BookmarkCoverThumbnailCache_holds_a_full_library_without_evicting_disk_thumbs()
+    {
+        string cacheService = Read("Shuka.Android/Services/CoverImageCacheService.cs");
+
+        // Eviction from the thumbnail LRU also deletes the on-disk thumbnail (RegisterThumbnailPath),
+        // so the cap must exceed a full bookmark library. Below the bookmark count, scrolling past the
+        // cap deletes covers already loaded and scrolling back re-downloads them over the network.
+        Assert.Contains("private const int MaxCachedThumbnails = 600;", cacheService);
+        Assert.Contains("File.Delete(evictedPath);", cacheService);
     }
 
     [Fact]
