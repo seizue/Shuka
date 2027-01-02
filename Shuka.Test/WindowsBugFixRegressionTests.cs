@@ -221,4 +221,21 @@ public class WindowsBugFixRegressionTests
         Assert.Contains("UnloadLocalModelAsync", settings);
         Assert.Contains("UnloadLocalModelAsync = downloader.Translator.ReloadEnginesAsync", tui);
     }
+
+    [Fact]
+    public void PlaywrightFetcher_establishes_the_reader_session_on_401_like_the_Android_fetcher()
+    {
+        // ishuku.net answers 401 (chapter_session_required) for chapters past the first until the
+        // client POSTs /api/reader/session (204 + books_reader cookie scoped Path=/api/). The
+        // Windows fetcher must mirror Shuka.Core's HttpFetcher or ishuku downloads still 401 here.
+        string fetcher = Read("Shuka.Windows/PlaywrightFetcher.cs").Replace("\r\n", "\n");
+
+        Assert.Contains("(int)resp.StatusCode == 401 && !sessionRefreshed &&", fetcher);
+        Assert.Contains("ReaderSessionUrlFor(url) is { } sessionUrl", fetcher);
+        Assert.Contains("await EstablishReaderSessionAsync(sessionUrl, log, ct);", fetcher);
+        Assert.Contains("ctx.APIRequest.PostAsync(sessionUrl", fetcher);
+        // Cookies are read against the session URL so the path-scoped /api/ cookie is not filtered out.
+        Assert.Contains("ctx.CookiesAsync(new[] { sessionUrl })", fetcher);
+        Assert.Contains("_readerCookies[uri.Host] = string.Join(\"; \", cookies.Select(", fetcher);
+    }
 }

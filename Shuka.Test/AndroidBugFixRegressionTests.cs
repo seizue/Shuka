@@ -994,4 +994,28 @@ public class AndroidBugFixRegressionTests
         Assert.Contains("int sourcePaceMs = book.Adapter.ChapterFetchDelayMs;", book);
         Assert.Contains("int delayMs = Math.Max(chDelayMs, sourcePaceMs);", book);
     }
+
+    [Fact]
+    public void Ishuku_reader_session_is_declared_by_the_adapter_and_established_by_the_fetcher_on_401()
+    {
+        // ishuku.net serves the first chapter without a session but answers 401
+        // (chapter_session_required) for every later chapter until the client POSTs
+        // /api/reader/session, which replies 204 with a books_reader cookie scoped Path=/api/.
+        // Without this handshake the Android download/redownload path failed with
+        // "Response status code does not indicate success: 401 (Unauthorized)".
+        Assert.Equal("https://ishuku.net/api/reader/session",
+            new Shuka.Core.Adapters.IshukuAdapter().ReaderSessionUrl);
+
+        string iface = Read("Shuka.Core/Models.cs");
+        Assert.Contains("string? ReaderSessionUrl => null;", iface);
+
+        // HttpFetcher establishes the session on the first 401 and retries, then replays the
+        // captured cookie (via the per-host jar) on the follow-up request.
+        string fetcher = Read("Shuka.Core/HttpFetcher.cs").Replace("\r\n", "\n");
+        Assert.Contains("(int)resp.StatusCode == 401 && !sessionRefreshed", fetcher);
+        Assert.Contains("string? sessionUrl = ReaderSessionUrlFor(url);", fetcher);
+        Assert.Contains("await EstablishReaderSessionAsync(sessionUrl, log, ct);", fetcher);
+        Assert.Contains("_readerCookies[uri.Host] = cookie;", fetcher);
+        Assert.Contains("req.Headers.TryAddWithoutValidation(\"Cookie\", cookieHeader);", fetcher);
+    }
 }

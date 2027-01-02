@@ -16,6 +16,16 @@ public interface ISiteAdapter
     bool StopOnFirstLockedChapter => false;
 
     /// <summary>
+    /// Optional endpoint that must be POSTed once to obtain an anonymous reader session before
+    /// chapter content is served. ishuku.net answers the first chapter without a session but
+    /// returns 401 (chapter_session_required) for the rest until the client POSTs
+    /// <c>/api/reader/session</c>, which replies 204 with a <c>books_reader</c> cookie scoped
+    /// <c>Path=/api/</c>. The fetcher establishes the session on the first 401 and retries.
+    /// <see langword="null"/> (default) means no session handshake is needed.
+    /// </summary>
+    string? ReaderSessionUrl => null;
+
+    /// <summary>
     /// Optional per-chapter delay applied between chapter fetches, independent of
     /// translation. Sources that rate-limit per request and answer with a bot-check
     /// when hammered (e.g. wtr-lab.com) return a positive value so downloads are paced

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 
 namespace Shuka.Core;
@@ -11,6 +12,13 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
 {
     private readonly HttpClient _site;
     private readonly ICloudflareBypass? _cfBypass;
+
+    // Reader-session cookies captured from a site's ISiteAdapter.ReaderSessionUrl handshake
+    // (e.g. ishuku.net's books_reader, scoped Path=/api/). Held in a small per-host jar and
+    // replayed on later requests rather than relying on the handler's own cookie store, so the
+    // change stays limited to sites that opt in by declaring a ReaderSessionUrl. A stale cookie
+    // surfaces as 401, which triggers a fresh handshake.
+    private readonly ConcurrentDictionary<string, string> _readerCookies = new(StringComparer.OrdinalIgnoreCase);
 
     // Register extended encodings (GBK, GB2312, Big5, etc.) once per process
     static HttpFetcher()
@@ -59,6 +67,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
 
         int delay = 500;
         Exception? last = null;
+        bool sessionRefreshed = false;
 
         for (int i = 0; i <= retries; i++)
         {
@@ -73,8 +82,13 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                 // This allows bot-checked sites (e.g. noveldex.io) to be fetched via fast
                 // HttpClient after the first WebView challenge establishes the session.
                 string? bypassCookies = _cfBypass is not null ? await _cfBypass.GetCookiesAsync(uri.Host, ct) : null;
-                if (!string.IsNullOrEmpty(bypassCookies))
-                    req.Headers.TryAddWithoutValidation("Cookie", bypassCookies);
+
+                // Plus any reader-session cookie captured from a ReaderSessionUrl handshake.
+                _readerCookies.TryGetValue(uri.Host, out string? readerCookie);
+                string cookieHeader = string.Join("; ",
+                    new[] { bypassCookies, readerCookie }.Where(c => !string.IsNullOrEmpty(c)));
+                if (cookieHeader.Length > 0)
+                    req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
 
 
                 // 10s per attempt — fast enough to detect dead connections,
@@ -107,6 +121,21 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                         string bypassed = await FetchWithBypassAsync(url, log, ct);
                         log?.Invoke($"[CF bypass] got {bypassed.Length}b, cf={bypassed.Contains("cf-chl-opt")}");
                         return bypassed;
+                    }
+                }
+
+                // Some reader backends (e.g. ishuku.net) serve the first chapter without a session
+                // and answer 401 for the rest until the client POSTs a reader-session endpoint; the
+                // Set-Cookie it returns is stored and replayed on the immediate retry below.
+                if ((int)resp.StatusCode == 401 && !sessionRefreshed)
+                {
+                    string? sessionUrl = ReaderSessionUrlFor(url);
+                    if (sessionUrl is not null)
+                    {
+                        sessionRefreshed = true;
+                        log?.Invoke($"[reader-session] 401 — establishing reader session at {sessionUrl}");
+                        await EstablishReaderSessionAsync(sessionUrl, log, ct);
+                        continue;
                     }
                 }
 
@@ -322,6 +351,60 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
     private static bool IsCfProtectedSite(string url) =>
         BookService.Adapters.Any(a => a.RequiresCfBypass && a.Matches(url)) ||
         DiscoverService.Sources.Any(s => s.RequiresCfBypass && url.Contains(s.SiteName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Returns the reader-session endpoint declared by the adapter matching <paramref name="url"/>,
+    /// or null when the site needs no session handshake.
+    /// </summary>
+    private static string? ReaderSessionUrlFor(string url)
+    {
+        foreach (var adapter in BookService.Adapters)
+            if (adapter.ReaderSessionUrl is { Length: > 0 } sessionUrl && adapter.Matches(url))
+                return sessionUrl;
+        return null;
+    }
+
+    /// <summary>
+    /// POSTs <paramref name="sessionUrl"/> and stores the Set-Cookie it returns (e.g. ishuku.net's
+    /// books_reader) in the per-host reader-cookie jar so the follow-up retry carries it. A failure
+    /// here is logged rather than thrown — the retry decides whether the session actually worked.
+    /// </summary>
+    private async Task EstablishReaderSessionAsync(string sessionUrl, Action<string>? log, CancellationToken ct)
+    {
+        var uri = new Uri(sessionUrl);
+        using var req = new HttpRequestMessage(HttpMethod.Post, sessionUrl);
+        req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
+        req.Content = new ByteArrayContent(Array.Empty<byte>());
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linked.CancelAfter(TimeSpan.FromSeconds(10));
+        using var resp = await _site.SendAsync(req, linked.Token);
+
+        string? cookie = ExtractSessionCookie(resp);
+        if (cookie is not null)
+            _readerCookies[uri.Host] = cookie;
+        else
+            _readerCookies.TryRemove(uri.Host, out _);
+
+        log?.Invoke($"[reader-session] {(int)resp.StatusCode} (cookie {(cookie is null ? "absent" : "captured")})");
+    }
+
+    /// <summary>
+    /// Returns the first "name=value" pair from the response's Set-Cookie headers — the Path,
+    /// Max-Age, HttpOnly and Secure attributes are irrelevant because the cookie is replayed on
+    /// the same host/path by the reader-cookie jar — or null when no cookie was set.
+    /// </summary>
+    private static string? ExtractSessionCookie(HttpResponseMessage resp)
+    {
+        if (!resp.Headers.TryGetValues("Set-Cookie", out var values)) return null;
+        foreach (var raw in values)
+        {
+            int semi = raw.IndexOf(';');
+            string pair = (semi >= 0 ? raw[..semi] : raw).Trim();
+            if (pair.Contains('=')) return pair;
+        }
+        return null;
+    }
 
     public void Dispose() => _site.Dispose();
 }

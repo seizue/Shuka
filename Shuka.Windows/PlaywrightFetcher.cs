@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -39,6 +40,12 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     private IBrowserContext? _noveldexContext;  // visible (non-headless) context for noveldex
     private IPage? _noveldexWarmPage;           // kept open to maintain session activity
     private int _disposed;
+
+    // Reader-session cookies captured from a site's ISiteAdapter.ReaderSessionUrl handshake
+    // (e.g. ishuku.net's books_reader, scoped Path=/api/). Playwright's CookiesAsync(host) only
+    // returns cookies matching the bare host URL, so a path-scoped /api/ cookie would be missed;
+    // capturing it against the session URL and replaying it here keeps the retry authenticated.
+    private readonly ConcurrentDictionary<string, string> _readerCookies = new(StringComparer.OrdinalIgnoreCase);
 
     // Set once a headless fetch is stuck on a Cloudflare challenge that only clears in a visible
     // browser (e.g. xbanxia.cc's managed challenge). From then on the shared context is launched
@@ -91,6 +98,7 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
         int delay = 1000;
         Exception? last = null;
+        bool sessionRefreshed = false;
         for (int i = 0; i <= retries; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -100,13 +108,17 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                 var uri = new Uri(url);
                 req.Headers.Add("Referer", $"{uri.Scheme}://{uri.Host}/");
 
-                // Reuse any clearance cookies already obtained by an active Playwright session.
+                // Reuse any clearance cookies already obtained by an active Playwright session,
+                // plus any reader-session cookie captured from a ReaderSessionUrl handshake.
+                string? clearanceCookies = null;
                 if (_context != null || _noveldexContext != null)
-                {
-                    string? cookies = await GetCookiesAsync(uri.Host, ct).ConfigureAwait(false);
-                    if (!string.IsNullOrEmpty(cookies))
-                        req.Headers.TryAddWithoutValidation("Cookie", cookies);
-                }
+                    clearanceCookies = await GetCookiesAsync(uri.Host, ct).ConfigureAwait(false);
+
+                _readerCookies.TryGetValue(uri.Host, out string? readerCookie);
+                string cookieHeader = string.Join("; ",
+                    new[] { clearanceCookies, readerCookie }.Where(c => !string.IsNullOrEmpty(c)));
+                if (cookieHeader.Length > 0)
+                    req.Headers.TryAddWithoutValidation("Cookie", cookieHeader);
 
                 using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
@@ -122,6 +134,17 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
                     if (((int)resp.StatusCode is 403 or 503) && (isCf || IsCfProtectedSite(url)))
                     {
                         usePlaywright = true;
+                    }
+                    // Some reader backends (e.g. ishuku.net) serve the first chapter without a
+                    // session and answer 401 for the rest until the client POSTs a reader-session
+                    // endpoint; the cookie is captured and replayed by the injection above on retry.
+                    else if ((int)resp.StatusCode == 401 && !sessionRefreshed &&
+                             ReaderSessionUrlFor(url) is { } sessionUrl)
+                    {
+                        sessionRefreshed = true;
+                        log?.Invoke($"[reader-session] 401 — establishing reader session at {sessionUrl}");
+                        await EstablishReaderSessionAsync(sessionUrl, log, ct);
+                        continue;
                     }
                     else
                     {
@@ -174,6 +197,66 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
     private static bool IsCfProtectedSite(string url) =>
         BookService.Adapters.Any(a => a.RequiresCfBypass && a.Matches(url)) ||
         DiscoverService.Sources.Any(s => s.RequiresCfBypass && url.Contains(s.SiteName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Returns the reader-session endpoint declared by the adapter matching <paramref name="url"/>,
+    /// or null when the site needs no session handshake.
+    /// </summary>
+    private static string? ReaderSessionUrlFor(string url)
+    {
+        foreach (var adapter in BookService.Adapters)
+            if (adapter.ReaderSessionUrl is { Length: > 0 } sessionUrl && adapter.Matches(url))
+                return sessionUrl;
+        return null;
+    }
+
+    /// <summary>
+    /// POSTs a site's reader-session endpoint (e.g. ishuku.net's /api/reader/session) through the
+    /// Playwright context so the Set-Cookie it returns lands in that context's cookie jar, then
+    /// captures it for the host. The cookie is replayed by FetchAsync's Cookie-header injection on
+    /// the retry. A failure here is logged rather than thrown — the retry decides if it worked.
+    /// </summary>
+    private async Task EstablishReaderSessionAsync(string sessionUrl, Action<string>? log, CancellationToken ct)
+    {
+        await _sem.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_context == null && _noveldexContext == null)
+                await EnsureBrowserAsync(log).ConfigureAwait(false);
+
+            var ctx = _noveldexContext ?? _context;
+            if (ctx == null) return;
+
+            var uri = new Uri(sessionUrl);
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
+
+            await using var resp = await ctx.APIRequest.PostAsync(sessionUrl, new APIRequestContextOptions
+            {
+                Headers = new Dictionary<string, string> { ["Referer"] = $"{uri.Scheme}://{uri.Host}/" },
+                Timeout = 30000,
+                FailOnStatusCode = false,
+            }).WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+
+            // Read the cookies against the session URL (not the bare host) so a path-scoped
+            // /api/ cookie is included; CookiesAsync(host) would filter it out.
+            var cookies = await ctx.CookiesAsync(new[] { sessionUrl }).ConfigureAwait(false);
+            if (cookies is { Count: > 0 })
+                _readerCookies[uri.Host] = string.Join("; ", cookies.Select(c => $"{c.Name}={c.Value}"));
+            else
+                _readerCookies.TryRemove(uri.Host, out _);
+
+            log?.Invoke($"[reader-session] {(int)resp.Status} (cookie {(cookies is { Count: > 0 } ? "captured" : "absent")})");
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"[reader-session] failed: {ex.Message}");
+        }
+        finally
+        {
+            _sem.Release();
+        }
+    }
 
     Task<string> IBrowserFetcher.FetchAsync(string url, Action<string>? log, CancellationToken ct, bool forceBypass) =>
         forceBypass

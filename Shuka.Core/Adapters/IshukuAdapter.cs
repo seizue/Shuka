@@ -16,6 +16,14 @@ public class IshukuAdapter : ISiteAdapter
     public string SiteName => "ishuku.net";
     public bool RequiresCfBypass => false;
 
+    /// <summary>
+    /// ishuku.net gates chapter content behind an anonymous reader session: the first chapter is
+    /// served without one, but every later chapter returns 401 (chapter_session_required) until
+    /// the client POSTs this endpoint, which replies 204 with a books_reader cookie. HttpFetcher
+    /// performs the handshake on the first 401 and retries the GET.
+    /// </summary>
+    public string? ReaderSessionUrl => "https://ishuku.net/api/reader/session";
+
     public bool Matches(string url) =>
         url.Contains("ishuku.net", StringComparison.OrdinalIgnoreCase);
 
