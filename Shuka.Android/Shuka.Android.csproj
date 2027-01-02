@@ -24,8 +24,8 @@
 
     <!-- App identity -->
     <ApplicationId>com.seizue.shuka</ApplicationId>
-    <ApplicationVersion>110</ApplicationVersion>
-    <ApplicationDisplayVersion>1.1.20</ApplicationDisplayVersion>
+    <ApplicationVersion>111</ApplicationVersion>
+    <ApplicationDisplayVersion>1.1.21</ApplicationDisplayVersion>
 
     <!-- Android -->
     <SupportedOSPlatformVersion>21.0</SupportedOSPlatformVersion>
