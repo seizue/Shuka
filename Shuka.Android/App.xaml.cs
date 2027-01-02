@@ -95,24 +95,39 @@ public partial class App : Application
         {
             bool versionChanged = UpdateService.DetectAndRecordVersionChange();
             if (!versionChanged) return;
-            if (!UpdateService.IsSafPermissionRevoked()) return;
 
-            // Version changed and the SAF permission is gone — prompt the user once.
+            bool downloadRevoked = UpdateService.IsDownloadSafPermissionRevoked();
+            bool backupRevoked = UpdateService.IsAutoBackupSafPermissionRevoked();
+            if (!downloadRevoked && !backupRevoked) return;
+
+            // Version changed and at least one SAF folder lost its permission — prompt once.
+            string affected = downloadRevoked && backupRevoked
+                ? "download and backup folder permissions"
+                : downloadRevoked
+                    ? "download folder permission"
+                    : "backup folder permission";
+
+            string restoreHint = downloadRevoked && backupRevoked
+                ? "Go to Settings → Download Path and tap your folder, then Settings → Auto-backup → Change Backup Folder, to restore both."
+                : downloadRevoked
+                    ? "Go to Settings → Download Path and tap your folder to restore it."
+                    : "Go to Settings → Auto-backup → Change Backup Folder and tap your folder to restore it.";
+
             await MainThread.InvokeOnMainThreadAsync(async () =>
             {
                 var page = Application.Current?.Windows.FirstOrDefault()?.Page;
                 if (page == null) return;
 
                 bool goToSettings = await page.DisplayAlertAsync(
-                    "Download Folder Access Lost",
-                    "Shuka was updated and Android revoked the download folder permission. " +
+                    "Folder Access Lost",
+                    $"Shuka was updated and Android revoked the {affected}. " +
                     "Your folder setting is unchanged, but you need to grant access again.\n\n" +
-                    "Go to Settings → Download Path and tap your folder to restore it.",
+                    restoreHint,
                     "Go to Settings", "Later");
 
                 if (goToSettings)
                 {
-                    // Navigate to Settings tab — the user can tap the folder row there
+                    // Navigate to Settings tab — the user can re-grant the folders there
                     await Shell.Current.GoToAsync("//SettingsPage", animate: false);
                 }
             });

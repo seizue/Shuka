@@ -177,6 +177,23 @@ public class AndroidBugFixRegressionTests
     }
 
     [Fact]
+    public void UpdateRecovery_prompts_for_both_download_and_auto_backup_folder_grants()
+    {
+        string updateService = Read("Shuka.Android/Services/UpdateService.cs");
+        string app           = Read("Shuka.Android/App.xaml.cs");
+
+        // The revocation check must cover the auto-backup folder, not just the download folder.
+        Assert.Contains("PrefKeyAutoBackupTreeUri = \"auto_backup_tree_uri\"", updateService);
+        Assert.Contains("IsDownloadSafPermissionRevoked()", updateService);
+        Assert.Contains("IsAutoBackupSafPermissionRevoked()", updateService);
+
+        // The post-update prompt must consult both folders and guide the user to re-grant each.
+        Assert.Contains("UpdateService.IsDownloadSafPermissionRevoked()", app);
+        Assert.Contains("UpdateService.IsAutoBackupSafPermissionRevoked()", app);
+        Assert.Contains("Auto-backup → Change Backup Folder", app);
+    }
+
+    [Fact]
     public void HistoryCards_and_HistoryPage_support_reading_progress_percentage()
     {
         string entry    = Read("Shuka.Android/Services/HistoryEntry.cs");

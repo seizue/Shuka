@@ -116,14 +116,33 @@ public static class UpdateService
     }
 
 #if ANDROID
+    private const string PrefKeyDownloadTreeUri = "download_tree_uri";
+    private const string PrefKeyAutoBackupTreeUri = "auto_backup_tree_uri";
+
     /// <summary>
-    /// Returns true if a SAF tree URI is saved but is no longer valid
+    /// Returns true if the download folder's SAF tree URI is saved but is no longer valid
     /// (permission was revoked — typically after an in-app APK update).
     /// </summary>
+    public static bool IsDownloadSafPermissionRevoked()
+        => IsTreeUriPermissionRevoked(PrefKeyDownloadTreeUri);
+
+    /// <summary>
+    /// Returns true if the automatic-backup folder's SAF tree URI is saved but is no longer
+    /// valid (permission was revoked — typically after an in-app APK update).
+    /// </summary>
+    public static bool IsAutoBackupSafPermissionRevoked()
+        => IsTreeUriPermissionRevoked(PrefKeyAutoBackupTreeUri);
+
+    /// <summary>
+    /// Returns true if any saved SAF tree URI (download or automatic-backup folder) is no
+    /// longer valid, so the user can be prompted to re-grant access after an update.
+    /// </summary>
     public static bool IsSafPermissionRevoked()
+        => IsDownloadSafPermissionRevoked() || IsAutoBackupSafPermissionRevoked();
+
+    private static bool IsTreeUriPermissionRevoked(string prefKey)
     {
-        const string PrefKeyDownloadTreeUri = "download_tree_uri";
-        string treeUriStr = Preferences.Default.Get(PrefKeyDownloadTreeUri, "");
+        string treeUriStr = Preferences.Default.Get(prefKey, "");
         if (string.IsNullOrWhiteSpace(treeUriStr)) return false;
 
         try
