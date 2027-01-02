@@ -10,6 +10,18 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
+    <!--
+      Compile XAML to C# at build time instead of parsing it with reflection at runtime.
+      The MAUI default is Runtime for Debug and XamlC for Release; SourceGen is faster than
+      both and keeps XAML Hot Reload / debugging working, which cuts the first-inflation cost
+      of the content-heavy pages (MainPage, History, Settings, Downloads) at startup.
+    -->
+    <MauiXamlInflator>SourceGen</MauiXamlInflator>
+    <!-- CS8622: the generated XAML code wires handlers such as (object sender, ...) to
+         EventHandler<T>, whose sender parameter is nullable. Those signatures are the
+         project convention, so the warning is pure generated-code noise. -->
+    <NoWarn>$(NoWarn);CS8622</NoWarn>
+
     <!-- App identity -->
     <ApplicationId>com.seizue.shuka</ApplicationId>
     <ApplicationVersion>110</ApplicationVersion>
