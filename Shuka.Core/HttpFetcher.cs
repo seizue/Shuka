@@ -51,7 +51,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
         if (forceBypass && _cfBypass != null)
         {
             log?.Invoke($"[CF bypass] Forcing bypass on {url}");
-            string bypassed = await _cfBypass.FetchAsync(url, ct);
+            string bypassed = await _cfBypass.FetchAsync(url, log, ct);
             if (CloudflareHelper.IsChallenge(bypassed))
                 throw new CloudflareExpiredException(new Uri(url).Host, url, false);
             return bypassed;
@@ -90,7 +90,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                     if (_cfBypass != null)
                     {
                         log?.Invoke("[cloudflare] Using bypass...");
-                        return await FetchWithBypassAsync(url, ct);
+                        return await FetchWithBypassAsync(url, log, ct);
                     }
                     last = new Exception("Cloudflare blocked the request and no bypass is configured.");
                     break;
@@ -104,7 +104,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                     if (isKnownCfSite && _cfBypass != null)
                     {
                         log?.Invoke($"[CF bypass] {(int)resp.StatusCode} (no CF header) on {url}");
-                        string bypassed = await FetchWithBypassAsync(url, ct);
+                        string bypassed = await FetchWithBypassAsync(url, log, ct);
                         log?.Invoke($"[CF bypass] got {bypassed.Length}b, cf={bypassed.Contains("cf-chl-opt")}");
                         return bypassed;
                     }
@@ -134,7 +134,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                             log?.Invoke(isCfChallenge
                                 ? "[cloudflare] JS challenge detected, using bypass..."
                                 : "[cloudflare] Login wall detected, using bypass...");
-                            return await FetchWithBypassAsync(url, ct);
+                            return await FetchWithBypassAsync(url, log, ct);
                         }
                         last = new Exception("Cloudflare/login wall detected and no bypass is configured.");
                         break;
@@ -163,7 +163,7 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
                     log?.Invoke($"[CF bypass] Request/connection failed on {url} ({ex.Message}). Falling back to CF bypass...");
                     try
                     {
-                        return await FetchWithBypassAsync(url, ct);
+                        return await FetchWithBypassAsync(url, log, ct);
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -311,9 +311,9 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
         throw new Exception($"FetchPostAsync failed: {url} — {last?.Message}");
     }
 
-    private async Task<string> FetchWithBypassAsync(string url, CancellationToken ct)
+    private async Task<string> FetchWithBypassAsync(string url, Action<string>? log, CancellationToken ct)
     {
-        string bypassed = await _cfBypass!.FetchAsync(url, ct);
+        string bypassed = await _cfBypass!.FetchAsync(url, log, ct);
         if (CloudflareHelper.IsChallenge(bypassed))
             throw new CloudflareExpiredException(new Uri(url).Host, url, false);
         return bypassed;
@@ -332,7 +332,13 @@ public class HttpFetcher : IBrowserFetcher, IPostFetcher, IBinaryFetcher, IDispo
 /// </summary>
 public interface ICloudflareBypass
 {
-    Task<string> FetchAsync(string url, CancellationToken ct = default);
+    /// <summary>
+    /// Fetches <paramref name="url"/> through the platform's bypassed browser session.
+    /// <paramref name="log"/> receives progress/warning lines for the caller's log (e.g. the
+    /// download log) — for instance when a hidden-WebView fetch has to wait for the app to
+    /// come back to the foreground.
+    /// </summary>
+    Task<string> FetchAsync(string url, Action<string>? log = null, CancellationToken ct = default);
 
     /// <summary>
     /// Returns the current cookies stored for the given host (e.g. "noveldex.io")

@@ -199,8 +199,8 @@ internal sealed class PlaywrightFetcher : IBrowserFetcher, IPostFetcher, ICloudf
 
     // ICloudflareBypass — used by Shuka.Core's HttpFetcher on Android;
     // on Windows we call FetchWithPlaywrightVerified directly.
-    Task<string> ICloudflareBypass.FetchAsync(string url, CancellationToken ct) =>
-        FetchWithPlaywrightVerified(url, ct: ct, log: _defaultLog);
+    Task<string> ICloudflareBypass.FetchAsync(string url, Action<string>? log = null, CancellationToken ct = default) =>
+        FetchWithPlaywrightVerified(url, ct: ct, log: log ?? _defaultLog);
 
     // ── IBinaryFetcher — raw bytes through the cleared browser session ────────
 

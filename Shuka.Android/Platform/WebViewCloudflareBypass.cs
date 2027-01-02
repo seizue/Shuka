@@ -139,7 +139,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
         try
         {
             var helper = new WebViewCloudflareBypass(interactiveOnChallenge: true);
-            await helper.FetchWithPersistentWebViewAsync(url, ct, verifyOnly: true);
+            await helper.FetchWithPersistentWebViewAsync(url, log: null, ct, verifyOnly: true);
         }
         finally
         {
@@ -301,7 +301,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
 #endif
     }
 
-    public async Task<string> FetchAsync(string url, CancellationToken ct = default)
+    public async Task<string> FetchAsync(string url, Action<string>? log = null, CancellationToken ct = default)
     {
         bool skipCookieFastPath = WtrLabAdapter.IsWtrLabChapterUrl(url);
 
@@ -355,7 +355,18 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
             bool isWtrLab  = WtrLabAdapter.IsWtrLabUrl(url);
 
             if (isNoveldexChapter || is69shuba || isShubaow || isWtrLab)
-                return await FetchWithPersistentWebViewRetryAsync(url, ct);
+            {
+                // wtr-lab renders its English chapter client-side (?service=web) after a
+                // Turnstile bot-check, which needs a *visible* page. Android throttles JS and
+                // stops rendering hidden WebViews, so a fetch started while Shuka is
+                // backgrounded never completes — it just times out and burns the retry
+                // budget, leaving the chapter as a "could not be downloaded" placeholder.
+                // Pause until the app is foregrounded again; the download then resumes and
+                // finishes on its own without the user babysitting it.
+                if (isWtrLab)
+                    await WaitForForegroundAsync(log, ct);
+                return await FetchWithPersistentWebViewRetryAsync(url, log, ct);
+            }
 
             return await FetchInternalAsync(url, ct);
         }
@@ -373,16 +384,16 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
     /// challenge extra chances. Interactive runs are never retried here — the user is
     /// already solving it, and a dismissal must propagate.
     /// </summary>
-    private async Task<string> FetchWithPersistentWebViewRetryAsync(string url, CancellationToken ct)
+    private async Task<string> FetchWithPersistentWebViewRetryAsync(string url, Action<string>? log, CancellationToken ct)
     {
         if (_interactiveOnChallenge)
-            return await FetchWithPersistentWebViewAsync(url, ct);
+            return await FetchWithPersistentWebViewAsync(url, log, ct);
 
         for (int attempt = 1; ; attempt++)
         {
             try
             {
-                return await FetchWithPersistentWebViewAsync(url, ct);
+                return await FetchWithPersistentWebViewAsync(url, log, ct);
             }
             catch (CloudflareExpiredException ex)
                 when (!ex.UserDismissed && attempt < SilentAttempts && !ct.IsCancellationRequested)
@@ -827,7 +838,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
     /// many chapters (e.g. Noveldex, 69shuba), so WebKit never accumulates stale DOM trees
     /// from hundreds of separate instances.
     /// </summary>
-    private Task<string> FetchWithPersistentWebViewAsync(string url, CancellationToken ct, bool verifyOnly = false)
+    private Task<string> FetchWithPersistentWebViewAsync(string url, Action<string>? log, CancellationToken ct, bool verifyOnly = false)
     {
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1066,7 +1077,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                     // wtr-lab.com chapter pages (?service=web): wait for client-side translation
                     if (WtrLabAdapter.IsWtrLabChapterUrl(url))
                     {
-                        var wtrWait = await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct);
+                        var wtrWait = await WaitForWtrLabChapterAsync(_persistentWebView, targetHost, _interactiveOnChallenge, ct, log);
                         ct.ThrowIfCancellationRequested();
                         string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
                             _persistentWebView, WtrLabAdapter.GetChapterOrder(url));
@@ -1388,7 +1399,7 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
                 // For wtr-lab.com chapter pages (?service=web), wait for client-side translation
                 if (!timedOut && WtrLabAdapter.IsWtrLabChapterUrl(url))
                 {
-                    var wtrWait = await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct);
+                    var wtrWait = await WaitForWtrLabChapterAsync(webView, new Uri(url).Host, interactive: false, ct, log: null);
                     ct.ThrowIfCancellationRequested();
                     string? wtrHtml = await ExtractWtrLabChapterHtmlAsync(
                         webView, WtrLabAdapter.GetChapterOrder(url));
@@ -1738,8 +1749,28 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
         Retryable,
     }
 
+    /// <summary>
+    /// Blocks while Shuka is in the background. Android throttles JavaScript and stops
+    /// rendering for a WebView whose window is not visible, so a hidden-WebView fetch such as
+    /// wtr-lab.com's client-side <c>?service=web</c> translation (and its Turnstile check)
+    /// makes no progress until the app is visible again. Waiting here — instead of letting
+    /// the fetch time out and fail — keeps the chapter downloadable and lets the download
+    /// resume automatically the moment the user returns, so it finishes unattended.
+    /// </summary>
+    private static Task WaitForForegroundAsync(Action<string>? log, CancellationToken ct) =>
+        Shuka.Core.BackgroundPauseGate.WaitUntilForegroundAsync(
+            () => MainActivity.IsAppInForeground,
+            onPauseChanged: paused =>
+            {
+                if (paused)
+                    log?.Invoke("[wtr-lab] App moved to the background. Pausing the chapter fetch until Shuka is visible again.");
+                try { Shuka.Android.Platforms.Android.DownloadForegroundService.SetBackgroundPaused(paused); }
+                catch { }
+            },
+            ct);
+
     private static async Task<WtrLabChapterWaitResult> WaitForWtrLabChapterAsync(
-        WebView webView, string targetHost, bool interactive, CancellationToken ct)
+        WebView webView, string targetHost, bool interactive, CancellationToken ct, Action<string>? log)
     {
         const int pollMs = 600;
         const int silentTurnstileMaxWaitMs = 15000;
@@ -1751,6 +1782,13 @@ public class WebViewCloudflareBypass : ICloudflareBypass, IBinaryFetcher
         while (waited < maxWait)
         {
             ct.ThrowIfCancellationRequested();
+
+            // Don't count time spent backgrounded against the render budget: the hidden
+            // WebView can't render — or clear its Turnstile — while Shuka isn't visible, so
+            // waiting here lets the chapter finish on the next foreground instead of timing
+            // out and being turned into a "could not be downloaded" placeholder.
+            await WaitForForegroundAsync(log, ct);
+
             await Task.Delay(pollMs, ct);
             waited += pollMs;
 

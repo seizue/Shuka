@@ -106,7 +106,7 @@ public class BookServiceCoverFailureTests
         public string? LastReferer { get; private set; }
         public BinaryBypass(byte[] bytes) => _bytes = bytes;
 
-        public Task<string> FetchAsync(string url, CancellationToken ct = default) => Task.FromResult("");
+        public Task<string> FetchAsync(string url, Action<string>? log = null, CancellationToken ct = default) => Task.FromResult("");
         public Task<string?> GetCookiesAsync(string host, CancellationToken ct = default) => Task.FromResult<string?>(null);
 
         public Task<byte[]?> FetchBinaryAsync(string url, string? referer = null,

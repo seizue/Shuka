@@ -37,6 +37,11 @@ public class DownloadForegroundService : Service
     // downloads no longer overwrite each other and make the notification flicker.
     private static readonly ConcurrentDictionary<Guid, DownloadProgress> _progress = new();
 
+    // Set while a hidden-WebView fetch (wtr-lab) is waiting for the app to return to the
+    // foreground. Android can't render/clear the Turnstile for a WebView that isn't visible,
+    // so the download is paused rather than failed; this only explains why progress stopped.
+    private static volatile bool _backgroundPaused;
+
     private readonly record struct DownloadProgress(string Title, int Current, int Total);
 
     public static void Start()
@@ -55,6 +60,7 @@ public class DownloadForegroundService : Service
     {
         var ctx = global::Android.App.Application.Context;
         ctx.StopService(new Intent(ctx, typeof(DownloadForegroundService)));
+        _backgroundPaused = false;
         _progress.Clear();
     }
 
@@ -83,6 +89,21 @@ public class DownloadForegroundService : Service
         _lastNotificationMs = now;
 
         RefreshNotification();
+    }
+
+    /// <summary>
+    /// Flags the ongoing notification as paused because a hidden-WebView fetch (wtr-lab) can't
+    /// render while Shuka is backgrounded. The download resumes automatically once the app
+    /// returns, so this only tells the user why progress stopped. Safe to call from any thread.
+    /// </summary>
+    public static void SetBackgroundPaused(bool paused)
+    {
+        if (_backgroundPaused == paused) return;
+        _backgroundPaused = paused;
+        // Only touch the notification when a download is actually in flight — the WebView
+        // fetcher is also used by the reader, which must not post a stray "paused" notice.
+        if (!_progress.IsEmpty)
+            RefreshNotification();
     }
 
     private static Intent CreateDownloadsLaunchIntent(global::Android.Content.Context ctx)
@@ -143,6 +164,22 @@ public class DownloadForegroundService : Service
         var active = _progress.Values.ToList();
         if (active.Count == 0)
             return ("Downloading novel\u2026", "Preparing\u2026", 0, 0);
+
+        // Paused while backgrounded because a hidden-WebView chapter (wtr-lab) can't render
+        // until the app is visible again. Say so instead of showing a frozen chapter count.
+        if (_backgroundPaused)
+        {
+            if (active.Count == 1)
+            {
+                var p = active[0];
+                return ("Download paused",
+                    p.Total > 0
+                        ? $"Chapter {p.Current} of {p.Total} \u2014 return to Shuka to continue"
+                        : "Return to Shuka to continue",
+                    p.Current, p.Total);
+            }
+            return ($"Downloading {active.Count} novels", "Paused \u2014 return to Shuka to continue", 0, 0);
+        }
 
         if (active.Count == 1)
         {
